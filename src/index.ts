@@ -25,6 +25,7 @@ import { startSelfUpdateNotifications, stopSelfUpdateNotifications } from "./mod
 import { getPushConfig } from "./modules/notifications/push/transport";
 import { pushDeliveryWorker } from "./modules/notifications/push/worker";
 import { ensureInstanceIdentity } from "./modules/backup/instance";
+import { scheduledBackupWorker } from "./modules/backup/scheduledBackups";
 import { peerMonitor } from "./modules/peers/monitor";
 import { logger } from "./shared/logger";
 import { getNetworkHeadroom } from "./modules/maintenance/networkHeadroom";
@@ -74,6 +75,7 @@ try {
   certbotRenewalMonitor.start();
   startSelfUpdateNotifications();
   peerMonitor.start();
+  scheduledBackupWorker.start();
 
   const httpServer = createServer(app);
 
@@ -103,8 +105,8 @@ try {
     certbotRenewalMonitor.stop();
     stopSelfUpdateNotifications();
     peerMonitor.stop();
-    const pushDrained = pushDeliveryWorker.stop();
-    httpServer.close(() => { void pushDrained.then(() => {
+    const workersDrained = Promise.allSettled([pushDeliveryWorker.stop(), scheduledBackupWorker.stop()]);
+    httpServer.close(() => { void workersDrained.then(() => {
       healthChecker.stop();
       closeDatabase();
       // eslint-disable-next-line no-console

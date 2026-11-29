@@ -16,6 +16,8 @@ import { listProjectDomains, setProjectDomainSsl } from "../ingress/domains";
 import { writeNginxConfig } from "../ingress/nginx/configWriter";
 import { currentImage, updaterRunArgs } from "../maintenance/selfUpdate";
 import { ArchiveError, readArchiveAsync, readEntryBufferAsync, writeEntryToAsync } from "./archive";
+import { restoreDir } from "./backupFiles";
+export { restoreDir } from "./backupFiles";
 import { FULL_FORMAT, FULL_MANIFEST, INSTANCE_PART, type FullManifest, type FullProject } from "./fullBackup";
 import { INSTANCE_NAME_KEY } from "./instance";
 import { importProject, type ImportProjectResult } from "./projectArchive";
@@ -42,7 +44,6 @@ export class RestoreError extends Error {
   constructor(readonly status: number, message: string, readonly code = "restore") { super(message); }
 }
 
-export const restoreDir = (): string => path.join(currentVolumeRoots().containerDataRoot, "restore");
 const uploadFile = (): string => path.join(restoreDir(), "upload.spbackup");
 const partsDir = (): string => path.join(restoreDir(), "parts");
 const planFile = (): string => path.join(restoreDir(), "plan.json");
@@ -217,6 +218,10 @@ export async function confirmFull(input: { passphrase: string; mode: RestoreMode
   if (input.confirm !== name) throw new RestoreError(400, `Type the name of this instance (${name}) to confirm that it will be replaced.`, "not-confirmed");
   if (typeof input.passphrase !== "string" || !input.passphrase) throw new RestoreError(400, "The passphrase is required.", "bad-passphrase");
   if (fs.existsSync(planFile())) throw new RestoreError(409, "A restore is already in progress.", "busy");
+  if (db.prepare("SELECT 1 FROM full_backups WHERE state = 'running' OR quiesced_json <> '{}'").get()
+    || db.prepare("SELECT 1 FROM scheduled_backup_runs WHERE archive_state IN ('queued', 'running')").get()) {
+    throw new RestoreError(409, "A backup is running or a project is awaiting backup recovery.", "busy");
+  }
 
   const plan: RestorePlan = { mode: input.mode, startedAt: new Date().toISOString(), source: manifest.source.instance, projects: [...manifest.projects].sort((a, b) => a.id - b.id).map((p) => ({ ...p, file: path.basename(p.name) })) };
   savePlan(plan);

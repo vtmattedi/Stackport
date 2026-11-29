@@ -57,3 +57,10 @@ export function systemUpdateFailedEvent(operationId: string, outcome: "failed" |
     body: outcome === "rolled-back" ? "The new version failed verification and was rolled back. Open Settings for details." : "The update could not complete. Open Settings for details.",
     url: "/settings/general", createdAt: new Date().toISOString() };
 }
+
+export function backupFailedEvent(id: string, stage: "archive" | "upload"): StackportNotification {
+  return { eventKey: `backup_failed:${id}:${stage}`, type: "backup_failed", severity: "error",
+    title: stage === "archive" ? "Scheduled backup failed" : "Offsite backup upload failed",
+    body: "Open Settings → Backup for the latest status and recovery details.",
+    url: "/settings/backup", createdAt: new Date().toISOString() };
+}
