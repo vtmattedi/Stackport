@@ -37,7 +37,7 @@ export function ActionResult({ actionId, running, finished, latestRevision }: {
   latestRevision: ProjectDeploymentRevision | null;
 }) {
   const { text: log } = useActionOutput(actionId);
-  const failed = finished?.ok === false;
+  const failed = !running && finished?.ok === false;
   const [open, setOpen] = useState(running || failed);
   const ref = useRef<HTMLPreElement | null>(null);
 
