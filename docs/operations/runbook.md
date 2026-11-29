@@ -149,8 +149,9 @@ passphrase is the only key and Stackport cannot recover it). It is separate from
 
 Neither level contains application data: databases, volumes, uploaded user files and broker state are **not** recovered by
 a restore, and Git checkouts, certificates, generated nginx config, sessions and history are not included either (the
-archive's manifest lists every exclusion; `stackport backup-verify FILE` prints it). Level 3 (workload data) is not
-available yet. Keep archives off the host and treat them as secrets: they hold the key material for every stored credential.
+archive's manifest lists every exclusion and `stackport backup-verify FILE` prints it). Workload data is covered by the
+[full backup](../engineering/full-backup.md) or a level-3 project archive. Treat archives as secrets because they hold
+the key material for stored credentials.
 
 ```bash
 sudo stackport backup --level 2 --out ~/stackport-l2.spbackup
@@ -168,3 +169,24 @@ replaced directories and `secrets.env` are kept under `/var/lib/stackport/data/b
 - **clone** gives the copy a **new instance id** (the display name may match), ends sessions, removes API tokens and the GitHub App registration, turns GitHub polling, email, web push and webhook scripts off, and pauses every project with its GitHub hooks and automatic-deploy settings cleared. Re-enable each deliberately; two live copies must not process the same webhooks, MQTT writes or OAuth callbacks.
 - Host-specific values (domain, certificates) are shown, never applied. On a different machine check `nginx_app_domain` and re-issue certificates.
 - An archive made by a newer Stackport is refused (update first); an older one is migrated on restore.
+
+## Scheduled backups and Backblaze B2
+
+In **Settings → Backup**, save an archive passphrase and enable a daily configuration backup, a weekly full backup, or both. Configuration backups use level 2. Full backups copy supported project data and stop each running project while its files are copied. Choose a UTC start time and a maintenance window. If the window ends during a copy, Stackport finishes the copy and recovers that project before reporting the run. It starts no further project copies for that run.
+
+Keep the archive passphrase in a password manager or another location available after losing the host. Keep older passphrases for archives created before a change. Server-side storage for this passphrase and the B2 key uses Stackport's encryption key. Portable restores start with both schedules disabled and without the B2 credentials.
+
+Set local retention for each schedule. Stackport keeps that many completed archives per scope and temporarily retains older copies with pending uploads. It stores the files under `data/backups/scheduled/`. An interrupted upload retries from the sealed local copy. Repeated or permanent failures appear in the run history and use the existing browser notification preference.
+
+### Add an offsite copy
+
+Create a private Backblaze B2 bucket. Issue an application key scoped to that bucket and, optionally, to the prefix you enter in Stackport. Give it permission to list, read, and write files. Stackport does not delete remote copies. Use a prefix-scoped [B2 lifecycle rule](https://www.backblaze.com/docs/en/cloud-storage-lifecycle-rules) for remote expiration and cleanup of unfinished uploads.
+
+Enter the B2 region, bucket, prefix, application key ID, and application key in **Settings → Backup → Backblaze B2**. Save and test the connection. The test lists the configured prefix and opens and cancels an empty multipart upload. Run a backup once and check **Uploaded to B2** before relying on the destination. Retain access to the B2 account or a separate read key to retrieve files after losing Stackport.
+
+### Recover after losing the host
+
+1. Sign in to B2 and download the desired `.spbackup` from its bucket, or use an S3-compatible client with independent read credentials. Object paths are `<prefix>/<instance-id>/<scope>/<archive-name>`. The source dashboard lists the object path when it completes an upload.
+2. If you download through the S3 API, compare the file's SHA-256 to its `sha256` object metadata. Use the archive passphrase to verify and open the archive.
+3. Install Stackport at least as new as the release that wrote the archive. For a configuration backup, run `sudo stackport backup-verify FILE`, then `sudo stackport restore FILE --mode recover`. For a full backup, use **Settings → Backup → Restore a full backup here**, inspect the archive, and finish bringing the projects back.
+4. Check the restored routes and application data. Enable schedules and add a B2 key on the recovered host once it owns future backups.
