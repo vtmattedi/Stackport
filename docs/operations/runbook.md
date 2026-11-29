@@ -172,7 +172,7 @@ replaced directories and `secrets.env` are kept under `/var/lib/stackport/data/b
 
 ## Scheduled backups and Backblaze B2
 
-In **Settings → Backup**, save an archive passphrase and enable a daily configuration backup, a weekly full backup, or both. Configuration backups use level 2. Full backups copy supported project data and stop each running project while its files are copied. Choose a UTC start time and a maintenance window. If the window ends during a copy, Stackport finishes the copy and recovers that project before reporting the run. It starts no further project copies for that run.
+In **Settings → Backup**, save an archive passphrase and enable a daily configuration backup, a weekly full backup, or both. Configuration backups use level 2. Full backups stop each project's running containers during the copy and restart those same containers afterwards. Choose a UTC start time and a maintenance window. If the window ends during a copy, Stackport finishes the copy and recovers that project before reporting the run. It starts no further project copies for that run. Scheduled copies check available disk space as they write and fail when they approach the 1 GiB reserve.
 
 Keep the archive passphrase in a password manager or another location available after losing the host. Keep older passphrases for archives created before a change. Server-side storage for this passphrase and the B2 key uses Stackport's encryption key. Portable restores start with both schedules disabled and without the B2 credentials.
 
@@ -183,6 +183,8 @@ Set local retention for each schedule. Stackport keeps that many completed archi
 Create a private Backblaze B2 bucket. Issue an application key scoped to that bucket and, optionally, to the prefix you enter in Stackport. Give it permission to list, read, and write files. Stackport does not delete remote copies. Use a prefix-scoped [B2 lifecycle rule](https://www.backblaze.com/docs/en/cloud-storage-lifecycle-rules) for remote expiration and cleanup of unfinished uploads.
 
 Enter the B2 region, bucket, prefix, application key ID, and application key in **Settings → Backup → Backblaze B2**. Save and test the connection. The test lists the configured prefix and opens and cancels an empty multipart upload. Run a backup once and check **Uploaded to B2** before relying on the destination. Retain access to the B2 account or a separate read key to retrieve files after losing Stackport.
+
+Disconnecting B2 or changing its connection settings cancels the active transfer and keeps the local archive. To retry that archive, use working credentials for its original bucket and prefix.
 
 ### Recover after losing the host
 
