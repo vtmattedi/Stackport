@@ -430,9 +430,9 @@ export const api = {
   getProjectActions: (projectId: number) =>
     request<ProjectActionsSnapshot>(`/projects/${projectId}/actions`),
   listRunningActions: () => request<ActionSummary[]>("/actions/running"),
-  getAction: (id: string) => request<ActionSummary>(`/actions/${encodeURIComponent(id)}`),
-  getActionLog: async (id: string): Promise<string> => {
-    const res = await fetch(`/api/actions/${encodeURIComponent(id)}/log`, { headers: sessionHeaders() });
+  getAction: (id: string, signal?: AbortSignal) => request<ActionSummary>(`/actions/${encodeURIComponent(id)}`, { signal }),
+  getActionLog: async (id: string, signal?: AbortSignal): Promise<string> => {
+    const res = await fetch(`/api/actions/${encodeURIComponent(id)}/log`, { headers: sessionHeaders(), signal });
     return res.ok ? res.text() : "";
   },
   clearProjectActionLogs: (projectId: number) =>
