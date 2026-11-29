@@ -1,7 +1,46 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs/promises";
+import { getDatabase, initializeDatabase } from "../src/config/database";
+import { getProjectComposePolicy } from "../src/modules/deployments/operations";
+import { createProject } from "../src/modules/projects/operations";
+import { createProjectEnvFile, updateProjectEnvFile } from "../src/modules/projects/envFiles";
+import { projectRepoDir } from "../src/modules/projects/workspace";
 import { evaluateResolvedPolicy, formatPolicyViolation, validateComposePolicy, validateResolvedComposePolicy } from "../src/modules/deployments/compose/policy";
+
+test("Compose policy uses saved root env updates before a deploy", async (t) => {
+  if (spawnSync("docker", ["compose", "version"], { timeout: 5_000 }).status !== 0) {
+    t.skip("Docker Compose CLI is unavailable");
+    return;
+  }
+  initializeDatabase();
+  t.after(() => { getDatabase().close(); });
+
+  const project = createProject({ name: "Compose policy fixture", sourceType: "upload" });
+  const checkout = projectRepoDir(project);
+  const envPath = path.join(checkout, ".env");
+  await fs.mkdir(checkout, { recursive: true });
+  await fs.writeFile(path.join(checkout, "compose.yaml"), [
+    "services:",
+    "  db:",
+    "    image: postgres",
+    "    environment:",
+    "      POSTGRES_PASSWORD: ${STACKPORT_POLICY_FIXTURE_PASSWORD:?Configure the project .env}",
+  ].join("\n"));
+
+  getDatabase().prepare("UPDATE projects SET compose_file = ? WHERE id = ?").run("compose.yaml", project.id);
+  const before = await getProjectComposePolicy(project.id);
+  assert.equal(before.resolved.checked, false);
+  assert.match(before.resolved.reason ?? "", /STACKPORT_POLICY_FIXTURE_PASSWORD/);
+  const file = createProjectEnvFile(project.id, ".env", [{ key: "STACKPORT_POLICY_FIXTURE_PASSWORD", value: "test-password" }]);
+  assert.equal((await getProjectComposePolicy(project.id)).resolved.checked, true);
+  await assert.rejects(fs.stat(envPath), { code: "ENOENT" });
+
+  updateProjectEnvFile(file.id, project.id, ".env", [{ key: "STACKPORT_POLICY_FIXTURE_PASSWORD", value: "" }]);
+  assert.equal((await getProjectComposePolicy(project.id)).resolved.checked, false);
+});
 
 test("violations name the service, key and a fix", () => {
   const result = validateComposePolicy({

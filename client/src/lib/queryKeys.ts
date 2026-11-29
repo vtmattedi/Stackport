@@ -8,6 +8,7 @@ export const queryKeys = {
   projectDeploys: (id: number) => ["project", id, "deploys"] as const,
   projectRevisions: (id: number) => ["project", id, "revisions"] as const,
   projectActions: (id: number) => ["project", id, "actions"] as const,
+  projectComposePolicy: (id: number) => ["project", id, "compose-policy"] as const,
   system: ["system"] as const,
   systemActions: ["system", "actions"] as const,
   githubPoller: ["github-poller"] as const,

@@ -5,6 +5,7 @@ import type { EnvVariable, ProjectEnvFile } from "../api/types";
 import { api, ApiError } from "../api/client";
 import { EMPTY_VARIABLE, normalizeEnvRelativePath, parseEnvText } from "../lib/env";
 import { notify } from "../lib/notify";
+import { queryKeys } from "../lib/queryKeys";
 import { cn } from "../lib/utils";
 import { AppSelect, type AppSelectOption } from "./AppSelect";
 import { useConfirm } from "./ConfirmDialog";
@@ -344,6 +345,7 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
         ? envFiles.map((file) => file.id === saved.id ? saved : file)
         : [...envFiles, saved];
       onEnvFilesChange(nextFiles.sort((a, b) => a.relativePath.localeCompare(b.relativePath)));
+      void queryClient.invalidateQueries({ queryKey: queryKeys.projectComposePolicy(projectId) });
       void queryClient.invalidateQueries({ queryKey: ["project", projectId, "compose-variables"] });
       setEditingEnvId(saved.id);
       setEnvPath(saved.relativePath);
@@ -371,6 +373,7 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
       await api.deleteProjectEnvFile(projectId, envFile.id);
       const nextFiles = envFiles.filter((file) => file.id !== envFile.id);
       onEnvFilesChange(nextFiles);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.projectComposePolicy(projectId) });
       void queryClient.invalidateQueries({ queryKey: ["project", projectId, "compose-variables"] });
       const next = nextFiles[0];
       setEditingEnvId(next?.id ?? null);

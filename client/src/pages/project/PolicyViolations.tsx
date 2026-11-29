@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ShieldAlert } from "lucide-react";
 import { api } from "../../api/client";
 import type { PolicyViolation } from "../../api/types";
+import { queryKeys } from "../../lib/queryKeys";
 import styles from "./PolicyViolations.module.scss";
 
 function ViolationTable({ violations }: { violations: PolicyViolation[] }) {
@@ -31,7 +32,7 @@ function ViolationTable({ violations }: { violations: PolicyViolation[] }) {
  *  ends (the ["project", id] prefix is invalidated then). */
 export function PolicyViolations({ projectId }: { projectId: number }) {
   const { data } = useQuery({
-    queryKey: ["project", projectId, "compose-policy"],
+    queryKey: queryKeys.projectComposePolicy(projectId),
     queryFn: () => api.getProjectComposePolicy(projectId),
   });
   if (!data || !data.composeFile) return null;

@@ -2,7 +2,7 @@ import { announceBranchPreview } from "../github/branchPreview";
 import { branchCheckoutConflict } from "../projects/branchDeployments";
 export { isValidBranchName } from "../projects/branchName";
 /* eslint-disable security/detect-non-literal-fs-filename -- paths are inside a project's checkout: its directory plus a Compose file name picked from the files found there; any path a project supplies goes through resolveContainedPath first. */
-import { listProjectEnvFiles } from "../projects/envFiles";
+import { listProjectEnvFiles, renderEnvFile } from "../projects/envFiles";
 import { writeDeploymentEnv } from "./env";
 export { writeEnvFiles } from "./env";
 export { listProjectEnvFiles, createProjectEnvFile, updateProjectEnvFile, deleteProjectEnvFile, normalizeEnvRelativePath, parseEnvVariables, type EnvVariable, type ProjectEnvFile, type ProjectEnvFileRow } from "../projects/envFiles";
@@ -12,6 +12,7 @@ import { execFile, spawn } from "child_process";
 import { randomUUID } from "crypto";
 import { statSync } from "fs";
 import * as fs from "fs/promises";
+import { tmpdir } from "os";
 import * as path from "path";
 import { getDatabase } from "../../config/database";
 import { logger } from "../../shared/logger";
@@ -242,7 +243,23 @@ export async function getProjectComposePolicy(projectId: number): Promise<Projec
   const namespace = expectedComposeProjectName(project);
   const branchNamespace = project.branchParentId ? namespace : undefined;
   const enforced = !!branchNamespace || isComposePolicyEnforced(projectId);
-  const resolution = await resolveComposeConfigDetailed(repoPath, composeFile, namespace);
+  const managedRootEnv = listProjectEnvFiles(projectId).find((file) => file.relativePath === ".env");
+  let resolution: ComposeResolution;
+  if (managedRootEnv?.unreadable) {
+    resolution = { ok: false, reason: "The saved .env values cannot be decrypted with the configured keys." };
+  } else if (managedRootEnv) {
+    // Check the next deployment's interpolation inputs without writing into its checkout.
+    const dir = await fs.mkdtemp(path.join(tmpdir(), "stackport-compose-env-"));
+    try {
+      const envFile = path.join(dir, ".env");
+      await fs.writeFile(envFile, renderEnvFile(managedRootEnv.variables), { mode: 0o600 });
+      resolution = await resolveComposeConfigDetailed(repoPath, composeFile, namespace, envFile);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  } else {
+    resolution = await resolveComposeConfigDetailed(repoPath, composeFile, namespace);
+  }
   if (!resolution.ok) return { composeFile, violations, resolved: { checked: false, reason: resolution.reason, violations: [] }, enforced };
   const fingerprint = (v: PolicyViolation): string => JSON.stringify([v.section ?? "services", v.service, v.key, v.problem]);
   const known = new Set(violations.map(fingerprint));
@@ -475,10 +492,11 @@ const RESOLVE_MAX_BUFFER = 32 * 1024 * 1024;
 /** The Compose file as `docker compose config` resolves it, or why it could not be. Runs
  *  with the same minimal environment as every other Compose call. The document is never
  *  logged: it can contain secrets. Callers decide what an unresolvable file means. */
-export async function resolveComposeConfigDetailed(repoPath: string, composeFile: string, projectName?: string): Promise<ComposeResolution> {
+export async function resolveComposeConfigDetailed(repoPath: string, composeFile: string, projectName?: string, envFile?: string): Promise<ComposeResolution> {
   const compose = await composeCommand();
+  const argsPrefix = envFile ? [...compose.argsPrefix, "--env-file", envFile] : compose.argsPrefix;
   const outcome = await new Promise<{ stdout: string } | { reason: string }>((resolve) => {
-    execFile(compose.cmd, composeConfigArgs(compose.argsPrefix, composeFile, projectName),
+    execFile(compose.cmd, composeConfigArgs(argsPrefix, composeFile, projectName),
       { cwd: repoPath, env: dockerEnv(), timeout: RESOLVE_TIMEOUT_MS, maxBuffer: RESOLVE_MAX_BUFFER },
       (err, stdout, stderr) => {
         if (!err) { resolve({ stdout }); return; }
