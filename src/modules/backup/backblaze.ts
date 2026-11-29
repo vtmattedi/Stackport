@@ -1,0 +1,106 @@
+/* eslint-disable security/detect-non-literal-fs-filename -- file is a Stackport-owned, completed backup artifact. */
+import fs from "node:fs";
+import { randomUUID } from "node:crypto";
+import {
+  AbortMultipartUploadCommand, CreateMultipartUploadCommand, HeadObjectCommand, ListObjectsV2Command, S3Client,
+} from "@aws-sdk/client-s3";
+import { Upload } from "@aws-sdk/lib-storage";
+import type { B2Credentials } from "./scheduledSettings";
+
+export class B2Error extends Error {
+  constructor(message: string, readonly retryable = false) { super(message); }
+}
+
+function clientFor(settings: B2Credentials): S3Client {
+  return new S3Client({
+    region: settings.region,
+    endpoint: `https://s3.${settings.region}.backblazeb2.com`,
+    forcePathStyle: true,
+    credentials: { accessKeyId: settings.keyId, secretAccessKey: settings.applicationKey },
+    requestChecksumCalculation: "WHEN_REQUIRED",
+    responseChecksumValidation: "WHEN_REQUIRED",
+    requestHandler: { connectionTimeout: 10_000, requestTimeout: 180_000, throwOnRequestTimeout: true },
+    maxAttempts: 3,
+  });
+}
+
+/** The transport seam lets integration tests exercise S3 requests against a disposable server. */
+export const backblazeDeps = { client: clientFor };
+
+function httpStatus(error: unknown): number | undefined {
+  return (error as { $metadata?: { httpStatusCode?: number } } | null)?.$metadata?.httpStatusCode;
+}
+
+function transferError(error: unknown): B2Error {
+  if (error instanceof B2Error) return error;
+  const status = httpStatus(error);
+  if (status === 401 || status === 403) return new B2Error("Backblaze B2 denied access. Check the application key and its bucket, prefix, and read/write permissions.");
+  if (status === 404) return new B2Error("Backblaze B2 could not find the bucket. Check the bucket and its region.");
+  const retryable = status === undefined || status === 408 || status === 429 || status >= 500;
+  return new B2Error(status ? `Backblaze B2 returned HTTP ${status}.` : "Could not reach Backblaze B2 or the transfer was interrupted.", retryable);
+}
+
+function scopePrefix(prefix: string): string {
+  return prefix ? `${prefix}/` : "";
+}
+
+/** Check listing and write access without publishing an object or granting delete permission. */
+export async function testB2(settings: B2Credentials): Promise<void> {
+  const client = backblazeDeps.client(settings);
+  const Bucket = settings.bucket;
+  const Prefix = scopePrefix(settings.prefix);
+  const Key = `${Prefix}.stackport-connection-test-${randomUUID()}`;
+  try {
+    await client.send(new ListObjectsV2Command({ Bucket, Prefix, MaxKeys: 1 }), { abortSignal: AbortSignal.timeout(15_000) });
+    const created = await client.send(new CreateMultipartUploadCommand({ Bucket, Key }), { abortSignal: AbortSignal.timeout(15_000) });
+    if (!created.UploadId) throw new B2Error("Backblaze B2 did not return a multipart upload ID.");
+    await client.send(new AbortMultipartUploadCommand({ Bucket, Key, UploadId: created.UploadId }), { abortSignal: AbortSignal.timeout(15_000) });
+  } catch (error) {
+    throw transferError(error);
+  } finally {
+    client.destroy();
+  }
+}
+
+export interface BackupUpload { file: string; key: string; size: number; sha256: string }
+
+export async function uploadBackupToB2(settings: B2Credentials, archive: BackupUpload, signal: AbortSignal): Promise<void> {
+  const client = backblazeDeps.client(settings);
+  const Bucket = settings.bucket;
+  const Key = archive.key;
+  const controller = new AbortController();
+  const abort = () => controller.abort(signal.reason);
+  signal.addEventListener("abort", abort, { once: true });
+  if (signal.aborted) abort();
+  const head = () => client.send(new HeadObjectCommand({ Bucket, Key }), { abortSignal: controller.signal });
+  function verify(remote: { ContentLength?: number; Metadata?: Record<string, string> }): void {
+    if (remote.ContentLength !== archive.size || remote.Metadata?.sha256 !== archive.sha256) {
+      throw new B2Error("The B2 object does not match this archive's size and SHA-256 metadata.");
+    }
+  }
+
+  let stream: fs.ReadStream | undefined;
+  try {
+    // The previous process may have completed the transfer and stopped before recording success.
+    const existing = await head().catch((error: unknown) => {
+      if (httpStatus(error) === 404) return null;
+      throw error;
+    });
+    if (existing) { verify(existing); return; }
+    stream = fs.createReadStream(archive.file);
+    await new Upload({
+      client, params: {
+        Bucket, Key, Body: stream, ContentLength: archive.size, ContentType: "application/octet-stream",
+        Metadata: { sha256: archive.sha256 },
+      },
+      abortController: controller, queueSize: 2, partSize: 32 * 1024 * 1024, leavePartsOnError: false,
+    }).done();
+    verify(await head());
+  } catch (error) {
+    throw transferError(error);
+  } finally {
+    signal.removeEventListener("abort", abort);
+    stream?.destroy();
+    client.destroy();
+  }
+}
