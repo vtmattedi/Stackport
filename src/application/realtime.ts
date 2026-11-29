@@ -88,6 +88,12 @@ export function emitProjectDeploy(event: ProjectDeployEvent): void {
   }
 
   if (event.done) {
+    const active = actionRegistry.get(key);
+    // The enclosing backup owns completion, including when legacy recovery uses Compose.
+    if (active?.kind === "backup" || active?.kind === "backup-recovery") {
+      buildProgressTracker.reset(key);
+      return;
+    }
     // Only a confirmed successful exit ever claims 100% — a failure keeps
     // whatever estimate was last reached.
     const final = buildProgressTracker.finish(key, event.ok ?? false);

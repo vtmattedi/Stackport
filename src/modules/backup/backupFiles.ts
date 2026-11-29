@@ -17,17 +17,38 @@ export const scheduledBackupName = (scope: ScheduledBackupScope, id: string): st
 export const scheduledBackupFile = (scope: ScheduledBackupScope, id: string): string =>
   path.join(scheduledBackupsDir(), scheduledBackupName(scope, id));
 
-export async function sha256Backup(file: string): Promise<string> {
+export async function sha256Backup(file: string, signal?: AbortSignal): Promise<string> {
   const hash = createHash("sha256");
-  for await (const bytes of fs.createReadStream(file)) hash.update(bytes as Buffer);
+  for await (const bytes of fs.createReadStream(file, { signal })) hash.update(bytes as Buffer);
   return hash.digest("hex");
+}
+
+const reserve = 1024n ** 3n;
+function assertSpace({ bavail, bsize }: fs.BigIntStatsFs, estimatedBytes: number): void {
+  if (bavail * bsize < reserve + BigInt(Math.ceil(estimatedBytes))) {
+    throw new Error("There is not enough free space on the backup filesystem to create this archive.");
+  }
 }
 
 export async function ensureBackupSpace(dir: string, estimatedBytes = 0): Promise<void> {
   await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
-  const { bavail, bsize } = await fs.promises.statfs(dir, { bigint: true });
-  const reserve = 1024n ** 3n;
-  if (bavail * bsize < reserve + BigInt(Math.ceil(estimatedBytes))) {
-    throw new Error("There is not enough free space on the backup filesystem to create this archive.");
-  }
+  assertSpace(await fs.promises.statfs(dir, { bigint: true }), estimatedBytes);
+}
+
+export function ensureBackupSpaceSync(dir: string, estimatedBytes: number): void {
+  assertSpace(fs.statfsSync(dir, { bigint: true }), estimatedBytes);
+}
+
+/** Check before the next batch of writes, with room for that batch and buffered output. */
+export function backupWriteGuard(dir: string): (bytes: number) => void {
+  const batch = 4 * 1024 * 1024;
+  let remaining = 0;
+  return (bytes) => {
+    if (bytes > remaining) {
+      const allowance = Math.max(batch, bytes);
+      ensureBackupSpaceSync(dir, allowance + batch);
+      remaining = allowance;
+    }
+    remaining -= bytes;
+  };
 }

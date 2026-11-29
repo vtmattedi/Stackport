@@ -21,6 +21,7 @@ const { restoreBackup } = require('../../src/modules/backup/restore.ts');
 const suffix = randomUUID().slice(0, 8);
 const sourceName = `sp-source-db-${suffix}`;
 const targetName = `sp-target-db-${suffix}`;
+const stoppedName = `sp-stopped-sibling-${suffix}`;
 const helper = new DockerVolumeEngine('stackport:ci');
 const postgres = 'postgres:17-alpine';
 const passphrase = 'disposable archive recovery fixture';
@@ -62,15 +63,16 @@ function query(name, sql) {
     const source = initializeDatabase();
     const project = createProject({ name: `scheduled-postgres-${suffix}`, sourceType: 'github', githubRepo: 'fixture/project' });
     const sourceCompose = expectedComposeProjectName(project);
-    const sourceVolume = `${sourceCompose}_database`;
+    const sourceVolume = `${sourceCompose}_custom_database`;
     volumes.push(sourceVolume);
     docker(['volume', 'create', '--label', `com.docker.compose.project=${sourceCompose}`, '--label', 'com.docker.compose.volume=database', sourceVolume]);
     startPostgres(sourceName, sourceCompose, sourceVolume);
+    docker(['create', '--pull=never', '--name', stoppedName, '--label', `com.docker.compose.project=${sourceCompose}`,
+      '--entrypoint', '/bin/true', 'stackport:ci']);
+    const originalContainerId = docker(['inspect', '--format', '{{.Id}}', sourceName]);
     await until(() => postgresAcceptsConnections(sourceName), 'source PostgreSQL');
     query(sourceName, "CREATE TABLE recovery_probe (value text NOT NULL); INSERT INTO recovery_probe VALUES ('restored from a scheduled backup');");
     fullDeps.engine = async () => helper;
-    fullDeps.stop = async (id) => { assert.equal(id, project.id); docker(['stop', sourceName]); return { ok: true, output: '' }; };
-    fullDeps.start = async (id) => { assert.equal(id, project.id); docker(['start', sourceName]); return { ok: true, output: '' }; };
     saveBackupSettings(source, { passphrase }, Date.now());
     const run = queueBackupNow(source, 'full', Date.now());
     worker.start();
@@ -82,6 +84,8 @@ function query(name, sql) {
     }, 'a verified scheduled full backup');
     await worker.stop();
     await until(() => postgresAcceptsConnections(sourceName), 'source recovery');
+    assert.deepEqual(await helper.runningContainerIds(sourceCompose), [originalContainerId]);
+    assert.equal(docker(['inspect', '--format', '{{.State.Status}}', stoppedName]), 'created');
     const archive = scheduledDownload(source, run.id);
     assert.ok(archive);
 
@@ -95,6 +99,7 @@ function query(name, sql) {
     await receiveUpload(fs.createReadStream(archive.path), archive.size);
     const preview = await inspectFull(passphrase, destination);
     assert.equal(preview.projects.length, 1);
+    assert.ok(preview.findings.some((finding) => finding.message.includes('_custom_database')));
 
     restoreDeps.engine = async () => helper;
     restoreDeps.publish = async () => undefined;
@@ -110,22 +115,22 @@ function query(name, sql) {
     };
     await confirmFull({ passphrase, mode: 'recover', confirm: preview.confirmName }, destination);
     assert.equal(getBackupSettings(getDatabase()).passphraseConfigured, false);
-    restoreDeps.deploy = async (id) => {
-      const compose = expectedComposeProjectName({ id, name: project.name });
-      const volume = `${compose}_database`;
-      volumes.push(volume);
-      assert.ok(await helper.volumeExists(volume));
-      startPostgres(targetName, compose, volume);
-      return { ok: true, output: '' };
-    };
+    restoreDeps.deploy = async () => assert.fail('A restored custom volume requires review before starting');
     await finishProjects(passphrase);
     await until(() => readPlan() === null, 'the full restore');
+    const restored = getDatabase().prepare('SELECT id, paused FROM projects WHERE name = ?').get(project.name);
+    assert.equal(restored.paused, 1);
+    const compose = expectedComposeProjectName({ id: restored.id, name: project.name });
+    const volume = `${compose}_custom_database`;
+    volumes.push(volume);
+    assert.ok(await helper.volumeExists(volume));
+    startPostgres(targetName, compose, volume);
     await until(() => postgresAcceptsConnections(targetName), 'restored PostgreSQL');
     assert.equal(query(targetName, 'SELECT value FROM recovery_probe;'), 'restored from a scheduled backup');
     console.log('Scheduled full backup restored a real PostgreSQL database into a fresh instance.');
   } finally {
     await worker.stop();
-    for (const name of [sourceName, targetName]) spawnSync('docker', ['rm', '-f', name], { encoding: 'utf8', timeout: 15_000 });
+    for (const name of [sourceName, stoppedName, targetName]) spawnSync('docker', ['rm', '-f', name], { encoding: 'utf8', timeout: 15_000 });
     for (const volume of volumes) spawnSync('docker', ['volume', 'rm', volume], { encoding: 'utf8', timeout: 15_000 });
     closeDatabase();
   }

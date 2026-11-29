@@ -8,17 +8,17 @@ import { FULL_BACKUP_MAX_UPLOAD_BYTES } from "../../shared/backupLimits";
 import { auditLog, logger } from "../../shared/logger";
 import { actionRegistry, projectRepoKey } from "../actions/registry";
 import { healthChecker } from "../deployments/health";
-import { composeProject, getProjectById, stopProject } from "../deployments/operations";
+import { composeProject, getProjectById } from "../deployments/operations";
 import { expectedComposeProjectName } from "../projects/workspace";
 import { packageVersion } from "../maintenance/version";
 import { ArchiveWriter } from "./archive";
-import { backupsDir, ensureBackupSpace, restorePlanExists, scheduledBackupFile, scheduledBackupsDir, sha256Backup } from "./backupFiles";
+import { backupWriteGuard, backupsDir, ensureBackupSpace, ensureBackupSpaceSync, restorePlanExists, scheduledBackupFile, scheduledBackupsDir, sha256Backup } from "./backupFiles";
 export { backupsDir } from "./backupFiles";
 import { createBackup } from "./export";
 import { ensureInstanceIdentity } from "./instance";
 import { LATEST_SCHEMA_VERSION } from "./manifest";
 import { exportProject, type SourceHostname } from "./projectArchive";
-import { DockerVolumeEngine, type VolumeEngine } from "./volumeEngine";
+import { DockerVolumeEngine, type FullBackupVolumeEngine } from "./volumeEngine";
 
 /**
  * A full backup: this instance's settings and secrets (level 1) and every project with its data (level 3), in ONE sealed file that another Stackport can
@@ -38,6 +38,7 @@ export interface FullPart { name: string; size: number; sha256: string }
 export interface FullProjectAuth { credentialId: number | null; githubCredentialId: number | null; mode: string | null; installationId: number | null; repositoryId: number | null }
 export interface FullProject extends FullPart {
   branchDeployment?: { parentId: number; sharedEnv: boolean; commentOnPullRequest: boolean };
+  storageNotes?: string[];
   id: number; projectName: string; wasRunning: boolean; paused: boolean; digest: string; hostnames: SourceHostname[]; auth: FullProjectAuth;
 }
 export interface FullManifest {
@@ -53,13 +54,13 @@ export interface FullStep { at: string; text: string }
 export interface FullView { id: string; state: FullState; steps: FullStep[]; file: string | null; size: number | null; error: string | null; createdAt: string }
 
 interface Row { id: string; state: FullState; steps_json: string; quiesced_json: string; file: string | null; size: number | null; error: string | null; created_at: string; updated_at: string; scheduled: number }
-interface Original { wasRunning: boolean; paused: boolean }
+interface Original { wasRunning: boolean; paused: boolean; containerIds?: string[] }
 
 /** What this module calls out to, so a test can stand in for Docker. */
 export const fullDeps = {
-  engine: (): Promise<VolumeEngine | null> => DockerVolumeEngine.create(),
-  stop: (id: number): Promise<{ ok: boolean; output: string }> => stopProject(id),
-  start: (id: number): Promise<{ ok: boolean; output: string }> => composeProject(id),
+  engine: (): Promise<FullBackupVolumeEngine | null> => DockerVolumeEngine.create(),
+  // Backups interrupted on older versions used Compose down and recorded no container IDs.
+  recoverLegacy: (id: number): Promise<{ ok: boolean; output: string }> => composeProject(id),
 };
 
 const now = (): string => new Date().toISOString();
@@ -87,15 +88,25 @@ function step(id: string, text: string, db: Database.Database): void {
 const sha256File = (file: string): string => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 
 /** Gives a project back as it was recorded. */
-async function giveBack(projectId: number, original: Original, engine: VolumeEngine | null, db: Database.Database): Promise<string | null> {
+async function giveBack(projectId: number, original: Original, engine: FullBackupVolumeEngine | null, db: Database.Database): Promise<string | null> {
   const project = getProjectById(projectId);
   if (!project) return null;
   try {
     if (original.wasRunning) {
+      const composeName = expectedComposeProjectName(project);
+      if (original.containerIds) {
+        if (!engine) return `${project.name} could not be restored: Docker is unavailable.`;
+        const running = new Set(await engine.runningContainerIds(composeName));
+        const stopped = original.containerIds.filter((id) => !running.has(id));
+        if (stopped.length) await engine.startContainers(stopped);
+        const restored = new Set(await engine.runningContainerIds(composeName));
+        if (original.containerIds.some((id) => !restored.has(id))) return `${project.name} could not be restored: some original containers are still stopped.`;
+        return null;
+      }
       // Compose refuses paused projects. Keep the action slot while temporarily
       // clearing the backup's pause, including for projects originally paused.
       db.prepare("UPDATE projects SET paused = 0, updated_at = ? WHERE id = ?").run(now(), projectId);
-      const started = await fullDeps.start(projectId);
+      const started = await fullDeps.recoverLegacy(projectId);
       if (!started.ok) return `${project.name} could not be started again: ${started.output.slice(-300)}`;
       if (engine && !(await engine.runningContainers(expectedComposeProjectName(project))).length) return `${project.name} was started again but has no running containers.`;
     }
@@ -153,7 +164,7 @@ export async function startFullBackup(passphrase: string, db: Database.Database 
   return view(row(id, db) as Row);
 }
 
-async function run(id: string, passphrase: string, engine: VolumeEngine | null, db: Database.Database, scheduled?: ScheduledFullBackup): Promise<void> {
+async function run(id: string, passphrase: string, engine: FullBackupVolumeEngine | null, db: Database.Database, scheduled?: ScheduledFullBackup): Promise<void> {
   const dir = workDir(id);
   const quiesced: Record<string, Original> = {};
   const problems: string[] = [];
@@ -163,9 +174,11 @@ async function run(id: string, passphrase: string, engine: VolumeEngine | null, 
   const partial = `${final}.partial`;
   try {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const checkWrite = scheduled ? backupWriteGuard(dir) : undefined;
     step(id, "Backing up this instance's settings and secrets", db);
     const instancePath = path.join(dir, "instance.spbackup");
-    createBackup({ level: 1, outPath: instancePath, passphrase, db });
+    createBackup({ level: 1, outPath: instancePath, passphrase, db, checkWrite,
+      checkSnapshotSpace: scheduled ? (bytes) => ensureBackupSpaceSync(dir, bytes) : undefined });
     const instance: FullPart = { name: INSTANCE_PART, size: fs.statSync(instancePath).size, sha256: sha256File(instancePath) };
 
     const projects: FullProject[] = [];
@@ -180,11 +193,11 @@ async function run(id: string, passphrase: string, engine: VolumeEngine | null, 
         const slot = actionRegistry.tryStart(projectRepoKey(project.id), "backup", { projectId: project.id, triggeredBy: "backup" }, async () => {
           try {
             if (scheduled?.windowEndsAt && Date.now() >= scheduled.windowEndsAt) throw new Error("The maintenance window ended before all projects could be copied.");
-            if (scheduled) await ensureBackupSpace(scheduledBackupsDir());
-            original = {
-              wasRunning: engine ? (await engine.runningContainers(expectedComposeProjectName(project))).length > 0 : false,
-              paused: getProjectById(project.id)?.paused ?? project.paused,
-            };
+            if (scheduled) await ensureBackupSpace(dir);
+            const composeName = expectedComposeProjectName(project);
+            const containerIds = engine ? await engine.runningContainerIds(composeName) : [];
+            const mountedVolumeNames = engine ? await engine.mountedVolumeNames(composeName) : [];
+            original = { wasRunning: containerIds.length > 0, paused: getProjectById(project.id)?.paused ?? project.paused, containerIds };
             if (scheduled?.windowEndsAt && Date.now() >= scheduled.windowEndsAt) throw new Error("The maintenance window ended before all projects could be copied.");
             step(id, `Project ${index + 1} of ${rows.length}: ${project.name}${original.wasRunning ? " (stopped while it is copied)" : ""}`, db);
             let manifest: Awaited<ReturnType<typeof exportProject>> | undefined;
@@ -194,12 +207,11 @@ async function run(id: string, passphrase: string, engine: VolumeEngine | null, 
               setQuiesced(id, quiesced, db); // recorded before anything is touched: a restart now gives the project back
               db.prepare("UPDATE projects SET paused = 1, updated_at = ? WHERE id = ?").run(now(), project.id);
               healthChecker.unschedule(project.id);
-              if (original.wasRunning) {
-                const stopped = await fullDeps.stop(project.id);
-                if (!stopped.ok) throw new Error(`${project.name} could not be stopped: ${stopped.output.slice(-300)}`);
-                if (engine && (await engine.runningContainers(expectedComposeProjectName(project))).length) throw new Error(`${project.name} still has running containers after it was stopped.`);
+              if (engine && containerIds.length) {
+                await engine.stopContainers(containerIds);
+                if ((await engine.runningContainerIds(composeName)).length) throw new Error(`${project.name} still has running containers after it was stopped.`);
               }
-              manifest = await exportProject({ projectId: project.id, outPath: partPath, passphrase, engine, db });
+              manifest = await exportProject({ projectId: project.id, outPath: partPath, passphrase, engine, db, mountedVolumeNames, checkWrite });
             } catch (error) {
               copyError = error;
             }
@@ -226,6 +238,8 @@ async function run(id: string, passphrase: string, engine: VolumeEngine | null, 
       projects.push({
         name: `parts/project-${project.id}.spbackup`, size: fs.statSync(partPath).size, sha256: await sha256Backup(partPath),
         id: project.id, projectName: project.name, wasRunning: original.wasRunning, paused: original.paused, digest: manifest.digest, hostnames: manifest.hostnames, auth: authOf(project.id, db),
+        storageNotes: (manifest.content.volumes ?? []).flatMap((volume) => volume.nameSuffix === undefined ? [] :
+          [`Volume "${volume.key}" is restored with the new project's Compose prefix and suffix "_${volume.nameSuffix}". If its Compose file uses a literal name, update it to the restored volume's name before starting the project.`]),
         ...(project.branchParentId ? { branchDeployment: { parentId: project.branchParentId, sharedEnv: !!project.branchShareEnv, commentOnPullRequest: !!project.branchComment } } : {}),
       });
     }
@@ -247,7 +261,7 @@ async function run(id: string, passphrase: string, engine: VolumeEngine | null, 
       if (partsSize >= FULL_BACKUP_MAX_UPLOAD_BYTES) throw new Error("The full archive would exceed the dashboard restore limit.");
       await ensureBackupSpace(scheduledBackupsDir(), partsSize);
     }
-    const writer = new ArchiveWriter(partial, passphrase);
+    const writer = new ArchiveWriter(partial, passphrase, scheduled ? backupWriteGuard(scheduledBackupsDir()) : undefined);
     try {
       writer.addBuffer(FULL_MANIFEST, Buffer.from(JSON.stringify(manifest), "utf8"));
       await writer.addFileAsync(INSTANCE_PART, instancePath);
