@@ -2,7 +2,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import { splitPortSpec } from "./yaml";
-import { relativeInside } from "../../../shared/hostPath";
+import { rebasePath, relativeInside } from "../../../shared/hostPath";
 import { resolveContainedPath } from "../../../shared/safePath";
 import { INGRESS_NETWORK, ingressAlias, isolatedAlias, isolatedNetworkName, isReservedIngressServiceName } from "../../../shared/ingressNames";
 
@@ -132,6 +132,8 @@ export function validateComposePolicy(doc: unknown): { ok: boolean; violations: 
 export interface ResolvedPolicyContext {
   branchNamespace?: string;
   projectDir: string;
+  /** Compose expands relative preview paths here. Check them against the real checkout. */
+  previewDir?: string;
   /** Lets the ingress alias rules name the project (sp<id>-<service>). */
   projectId?: number;
 }
@@ -145,6 +147,10 @@ function isInsideProject(target: string, projectDir: string): boolean {
   // eslint-disable-next-line security/detect-non-literal-fs-filename -- paths are inside a project's checkout: its directory plus a Compose file name picked from the files found there; any path a project supplies goes through resolveContainedPath first.
   if (path.isAbsolute(projectDir) && fs.existsSync(projectDir)) return resolveContainedPath(projectDir, relative) !== null;
   return true;
+}
+
+function projectPath(target: string, context: ResolvedPolicyContext): string {
+  return context.previewDir ? rebasePath(target, context.previewDir, context.projectDir) : target;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -163,7 +169,7 @@ function checkResolvedVolumes(name: string, service: Record<string, unknown>, co
     if (!mount) continue;
     const type = mount["type"];
     if (type === "volume" || type === "tmpfs") continue;
-    const source = typeof mount["source"] === "string" ? mount["source"] : "";
+    const source = typeof mount["source"] === "string" ? projectPath(mount["source"], context) : "";
     if (type !== "bind") {
       add(name, "volumes", `mount type "${String(type)}" is not allowed for managed projects.`, "Use a named volume or a path inside the project folder.");
     } else if (!isInsideProject(source, context.projectDir) && !isDangerousHostPath(source)) { // the denylist already reports those
@@ -217,7 +223,8 @@ function checkResolvedBuild(name: string, service: Record<string, unknown>, cont
   for (const [alias, value] of Object.entries(asRecord(build["additional_contexts"]) ?? {})) {
     if (typeof value === "string") contexts.push([`build.additional_contexts.${alias}`, value]);
   }
-  for (const [label, value] of contexts) {
+  for (const [label, input] of contexts) {
+    const value = projectPath(input, context);
     if (isLocalPath(value) && !isInsideProject(value, context.projectDir)) {
       add(name, "build", `${label} "${value}" is outside the project folder.`, "Use a context inside the project folder, such as \".\".");
     }
@@ -229,7 +236,8 @@ function checkResolvedBuild(name: string, service: Record<string, unknown>, cont
  *  entries do not read the host and are left alone. */
 function checkTopLevelFiles(section: "secrets" | "configs", entries: Record<string, unknown> | null, context: ResolvedPolicyContext, add: Add): void {
   for (const [name, value] of Object.entries(entries ?? {})) {
-    const file = asRecord(value)?.["file"];
+    const input = asRecord(value)?.["file"];
+    const file = typeof input === "string" ? projectPath(input, context) : null;
     if (typeof file === "string" && !isInsideProject(file, context.projectDir)) {
       add(name, "file", `${section.slice(0, -1)} file "${file}" is outside the project folder.`, "Keep the file inside the project folder, or use environment: or content: instead.", section);
     }
@@ -447,12 +455,14 @@ export function evaluateResolvedPolicy(resolution: ComposeResolution, options: R
  *  project folder. Only the raw YAML still has these paths: the resolved config inlines env
  *  files, so this check cannot be done there. */
 export interface FileReference {
-  kind: "env_file" | "extends" | "dockerfile" | "include" | "include-env_file";
+  kind: "env_file" | "extends" | "dockerfile" | "include" | "include-env_file" | "include-project-directory";
   path: string;
   /** The service the reference belongs to; absent for a top-level `include`. */
   service?: string;
   /** For a Dockerfile: the build context it is relative to. */
   context?: string;
+  /** Override the base directory of an included Compose project. */
+  includeProjectDirectory?: string;
 }
 
 function stringsOf(value: unknown): string[] {
@@ -474,8 +484,9 @@ export function findFileReferences(doc: unknown): FileReference[] {
     if (typeof entry === "string") { refs.push({ kind: "include", path: entry }); continue; }
     const mapping = asRecord(entry);
     if (!mapping) continue;
-    for (const target of stringsOf(mapping["path"])) refs.push({ kind: "include", path: target });
-    for (const target of stringsOf(mapping["project_directory"])) refs.push({ kind: "include", path: target });
+    const includeProjectDirectory = typeof mapping["project_directory"] === "string" ? mapping["project_directory"] : undefined;
+    for (const target of stringsOf(mapping["path"])) refs.push({ kind: "include", path: target, includeProjectDirectory });
+    if (includeProjectDirectory !== undefined) refs.push({ kind: "include-project-directory", path: includeProjectDirectory });
     for (const target of envFilePaths(mapping["env_file"])) refs.push({ kind: "include-env_file", path: target });
   }
   for (const [name, value] of Object.entries(asRecord(root?.["services"]) ?? {})) {
@@ -506,8 +517,8 @@ export function resolveReferencedPath(ref: FileReference, baseDir: string): stri
 
 /** Null when the reference is fine; otherwise what is wrong with it. */
 export function checkFileReference(ref: FileReference, baseDir: string, projectDir: string): PolicyViolation | null {
-  const where = ref.kind === "include" || ref.kind === "include-env_file"
-    ? { section: "include" as const, service: ref.path, key: ref.kind === "include" ? "path" : "env_file" }
+  const where = ref.kind === "include" || ref.kind === "include-env_file" || ref.kind === "include-project-directory"
+    ? { section: "include" as const, service: ref.path, key: ref.kind === "include" ? "path" : ref.kind === "include-env_file" ? "env_file" : "project_directory" }
     : { service: ref.service ?? "", key: ref.kind };
   const fix = "Keep the file inside the project folder and refer to it with a relative path.";
   if (ref.kind === "dockerfile" && (ref.context?.includes("$") || ref.path.includes("$"))) {

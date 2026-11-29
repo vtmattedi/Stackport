@@ -38,7 +38,7 @@ export function PolicyViolations({ projectId }: { projectId: number }) {
   if (!data || !data.composeFile) return null;
 
   const raw = data.violations;
-  const { checked, reason, violations: resolved } = data.resolved;
+  const { checked, reason, previewUnavailable, violations: resolved } = data.resolved;
   const unresolved = !checked;
   if (raw.length === 0 && resolved.length === 0 && !unresolved) return null;
 
@@ -68,9 +68,11 @@ export function PolicyViolations({ projectId }: { projectId: number }) {
         <div className={`${styles.panel} ${styles.warn}`} role="status">
           <div className={styles.title}>
             <ShieldAlert size={14} />
-            {data.enforced
-              ? `${data.composeFile} could not be resolved, so it cannot be checked: deploys will be refused`
-              : `${data.composeFile} could not be resolved, so the resolved checks were skipped`}
+            {previewUnavailable
+              ? `Pre-deploy checks are unavailable for ${data.composeFile}`
+              : data.enforced
+                ? `${data.composeFile} could not be resolved, so it cannot be checked: deploys will be refused`
+                : `${data.composeFile} could not be resolved, so the resolved checks were skipped`}
           </div>
           {reason && <div className="mono">{reason}</div>}
         </div>
