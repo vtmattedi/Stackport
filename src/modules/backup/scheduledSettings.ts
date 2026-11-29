@@ -121,8 +121,22 @@ export function b2Credentials(db: Database.Database): B2Credentials {
   catch { throw new ScheduledBackupError(409, "The saved Backblaze B2 key cannot be decrypted. Restore the encryption key or enter the key again."); }
 }
 
+const b2Listeners = new WeakMap<Database.Database, Set<() => void>>();
+
+export function onB2SettingsChange(db: Database.Database, listener: () => void): () => void {
+  const listeners = b2Listeners.get(db) ?? new Set<() => void>();
+  listeners.add(listener);
+  b2Listeners.set(db, listeners);
+  return () => { listeners.delete(listener); };
+}
+
+function b2Config(row: SettingsRow): string {
+  return JSON.stringify([row.b2_region, row.b2_bucket, row.b2_prefix, row.b2_key_id, row.b2_key_enc]);
+}
+
 export function saveBackupSettings(db: Database.Database, input: SettingsInput, now: number): BackupSettingsView {
-  return db.transaction(() => {
+  let changed = false;
+  const saved = db.transaction(() => {
     const current = settingsRow(db);
     if (input.passphrase !== undefined) {
       if (db.prepare("SELECT 1 FROM scheduled_backup_runs WHERE archive_state IN ('queued', 'running')").get()) {
@@ -158,6 +172,11 @@ export function saveBackupSettings(db: Database.Database, input: SettingsInput, 
       db.prepare("UPDATE backup_schedules SET enabled = ?, time_utc = ?, weekday = ?, keep_count = ?, window_minutes = ?, next_run = ? WHERE scope = ?")
         .run(revised.enabled ? 1 : 0, revised.timeUtc, weekday, revised.keepCount, window, next, previous.scope);
     }
+    if (input.b2 !== undefined) {
+      changed = b2Config(current) !== b2Config(settingsRow(db));
+    }
     return getBackupSettings(db);
   }).immediate();
+  if (changed) for (const listener of b2Listeners.get(db) ?? []) listener();
+  return saved;
 }

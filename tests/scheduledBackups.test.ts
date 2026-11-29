@@ -10,7 +10,7 @@ import { closeDatabase, initializeDatabase } from "../src/config/database";
 import { config } from "../src/config/env";
 import { issueAuthToken } from "../src/modules/identity/sessions";
 import { B2Error } from "../src/modules/backup/backblaze";
-import { scheduledBackupFile, scheduledBackupsDir } from "../src/modules/backup/backupFiles";
+import { backupWriteGuard, scheduledBackupFile, scheduledBackupsDir } from "../src/modules/backup/backupFiles";
 import { ScheduledBackupWorker, pruneScheduledBackups, scheduledDownload } from "../src/modules/backup/scheduledBackups";
 import { getFullBackup, listFullBackups, startFullBackup } from "../src/modules/backup/fullBackup";
 import { backupRun, queueBackupNow, queueDueBackup } from "../src/modules/backup/scheduledRuns";
@@ -177,4 +177,37 @@ test("retention preserves the latest copy and pins an older archive waiting for 
   assert.ok(!fs.existsSync(scheduledBackupFile(old.scope, old.id)));
   assert.ok(fs.existsSync(scheduledBackupFile(pinned.scope, pinned.id)));
   assert.ok(fs.existsSync(scheduledBackupFile(newest.scope, newest.id)));
+});
+
+test("disconnecting B2 aborts the active transfer and keeps its local archive available", async () => {
+  save({ passphrase, b2 });
+  const run = queueBackupNow(db, "configuration", Date.now());
+  let signal: AbortSignal | undefined;
+  worker = new ScheduledBackupWorker(async (_settings, _archive, uploadSignal) => {
+    signal = uploadSignal;
+    // Even a transport that resolves after cancellation must not report success.
+    await new Promise<void>((resolve) => uploadSignal.addEventListener("abort", () => resolve(), { once: true }));
+  });
+  worker.start();
+  await until(() => !!signal || backupRun(db, run.id)?.archive_state === "failed", "upload to start");
+  assert.ok(signal, backupRun(db, run.id)?.archive_error ?? undefined);
+  save({ configuration: { enabled: false, timeUtc: "02:00", keepCount: 5 } });
+  assert.equal(signal.aborted, false);
+  save({ b2: null });
+  assert.equal(signal.aborted, true);
+  await until(() => backupRun(db, run.id)?.upload_state === "failed", "upload cancellation to be recorded");
+  assert.match(backupRun(db, run.id)?.upload_error ?? "", /settings changed/);
+  assert.ok(scheduledDownload(db, run.id));
+});
+
+test("backup writes recheck space during a copy and stop before consuming the reserve", (t) => {
+  const reserve = 1024n ** 3n;
+  let free = reserve + 20n * 1024n ** 2n;
+  const stat = t.mock.method(fs, "statfsSync", () => ({ bavail: free, bsize: 1n }));
+  const check = backupWriteGuard(scheduledBackupsDir());
+  check(4 * 1024 * 1024);
+  assert.equal(stat.mock.callCount(), 1);
+  free = reserve;
+  assert.throws(() => check(1), /not enough free space/);
+  assert.equal(stat.mock.callCount(), 2);
 });

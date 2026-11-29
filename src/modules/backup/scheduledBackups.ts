@@ -13,7 +13,7 @@ import { BACKUP_ID, ensureBackupSpace, restorePlanExists, scheduledBackupFile, s
 import { B2Error, uploadBackupToB2 } from "./backblaze";
 import { getFullBackup, reconcileFullBackups, startFullBackup } from "./fullBackup";
 import { activeArchive, backupRun, claimUpload, queueDueBackup, type BackupRun } from "./scheduledRuns";
-import { b2Credentials, backupPassphrase, getBackupSchedules, ScheduledBackupError } from "./scheduledSettings";
+import { b2Credentials, backupPassphrase, getBackupSchedules, onB2SettingsChange, ScheduledBackupError } from "./scheduledSettings";
 
 const TICK_MS = 15_000;
 const BACKOFF_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
@@ -125,34 +125,41 @@ async function createArchive(db: Database.Database, run: BackupRun, now: () => n
 }
 
 async function transfer(db: Database.Database, run: BackupRun, signal: AbortSignal, now: () => number, upload: typeof uploadBackupToB2): Promise<void> {
+  const configChange = new B2Error("The Backblaze B2 settings changed during this transfer. Retry the upload with the updated settings.");
+  const controller = new AbortController();
+  const stopWatching = onB2SettingsChange(db, () => controller.abort(configChange));
+  const transferSignal = AbortSignal.any([signal, controller.signal]);
   try {
+    if (!run.remote_key || run.size === null || !run.sha256) throw new B2Error("This archive is missing its upload metadata.");
+    const file = scheduledBackupFile(run.scope, run.id);
+    const stat = await fs.promises.stat(file).catch(() => null);
+    if (!stat?.isFile() || stat.size !== run.size || await sha256Backup(file, transferSignal) !== run.sha256) {
+      throw new B2Error("The local archive is missing or has changed. Create another backup.");
+    }
+    transferSignal.throwIfAborted();
     const settings = b2Credentials(db);
     if (settings.region !== run.remote_region || settings.bucket !== run.remote_bucket || settings.prefix !== run.remote_prefix) {
       throw new B2Error("The Backblaze B2 destination changed after this run. Reconnect the original bucket and prefix to retry.");
     }
-    if (!run.remote_key || run.size === null || !run.sha256) throw new B2Error("This archive is missing its upload metadata.");
-    const file = scheduledBackupFile(run.scope, run.id);
-    const stat = await fs.promises.stat(file).catch(() => null);
-    if (!stat?.isFile() || stat.size !== run.size || await sha256Backup(file) !== run.sha256) {
-      throw new B2Error("The local archive is missing or has changed. Create another backup.");
-    }
-    await upload(settings, { file, key: run.remote_key, size: run.size, sha256: run.sha256 }, signal);
+    await upload(settings, { file, key: run.remote_key, size: run.size, sha256: run.sha256 }, transferSignal);
+    transferSignal.throwIfAborted();
     db.prepare("UPDATE scheduled_backup_runs SET upload_state = 'done', uploaded_at = ?, upload_error = NULL WHERE id = ?")
       .run(now(), run.id);
     auditLog("system", "scheduled-backup.upload.finished", run.id, "ok", { scope: run.scope });
   } catch (error) {
-    if (signal.aborted) {
+    if (signal.aborted && !controller.signal.aborted) {
       db.prepare("UPDATE scheduled_backup_runs SET upload_state = 'retrying', upload_retry_at = ?, upload_attempts = MAX(0, upload_attempts - 1) WHERE id = ?").run(now(), run.id);
       return;
     }
-    const detail = error instanceof B2Error || error instanceof ScheduledBackupError ? error.message : "Could not upload the local archive.";
-    const delay = error instanceof B2Error && error.retryable ? BACKOFF_MS[run.upload_attempts - 1] : undefined;
+    const failure = controller.signal.aborted ? configChange : error;
+    const detail = failure instanceof B2Error || failure instanceof ScheduledBackupError ? failure.message : "Could not upload the local archive.";
+    const delay = failure instanceof B2Error && failure.retryable ? BACKOFF_MS[run.upload_attempts - 1] : undefined;
     db.transaction(() => {
       db.prepare("UPDATE scheduled_backup_runs SET upload_state = ?, upload_error = ?, upload_retry_at = ? WHERE id = ?")
         .run(delay === undefined ? "failed" : "retrying", detail, delay === undefined ? null : now() + delay, run.id);
       if (delay === undefined) notifyFailure(db, run, "upload");
     }).immediate();
-  }
+  } finally { stopWatching(); }
 }
 
 /** Protect active transfers and the latest verified archive for each scope. */

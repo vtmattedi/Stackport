@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
+import { setTimeout as delay } from "node:timers/promises";
 import type { AddressInfo } from "node:net";
 import { S3Client } from "@aws-sdk/client-s3";
 import { config } from "../src/config/env";
@@ -26,6 +27,8 @@ test("B2 transfer streams a multipart archive, verifies metadata, and reuses an 
   let initiated = 0;
   let aborted = 0;
   let heads = 0;
+  let canceledRequest = false;
+  const cancellation = new AbortController();
   const parts = new Map<number, Buffer>();
   let metadata: string | undefined;
   const failures: unknown[] = [];
@@ -45,12 +48,17 @@ test("B2 transfer streams a multipart archive, verifies metadata, and reuses an 
       } else if (req.method === "DELETE" && url.searchParams.has("uploadId")) {
         aborted += 1;
         res.writeHead(204).end();
+      } else if (req.method === "PUT" && url.pathname.endsWith("/cancel.spbackup") && url.searchParams.get("partNumber") === "1") {
+        req.socket.once("close", () => { canceledRequest = true; });
+        req.once("data", () => cancellation.abort());
+        req.resume();
       } else if (req.method === "PUT" && url.searchParams.has("partNumber")) {
         const part = Number(url.searchParams.get("partNumber"));
         parts.set(part, await bodyOf(req));
         res.setHeader("etag", `"part-${part}"`);
         res.end();
       } else if (req.method === "POST" && url.searchParams.has("uploadId")) {
+        assert.ok(!url.pathname.endsWith("/cancel.spbackup"), "an aborted upload cannot be completed");
         assert.match((await bodyOf(req)).toString(), /<PartNumber>2<\/PartNumber>/);
         const combined = createHash("sha256");
         combined.update(parts.get(1)!);
@@ -60,7 +68,7 @@ test("B2 transfer streams a multipart archive, verifies metadata, and reuses an 
         xml("<CompleteMultipartUploadResult><ETag>multipart-etag</ETag></CompleteMultipartUploadResult>");
       } else if (req.method === "HEAD") {
         heads += 1;
-        if (!uploaded) { res.writeHead(404).end(); return; }
+        if (!uploaded || url.pathname.endsWith("/cancel.spbackup")) { res.writeHead(404).end(); return; }
         res.setHeader("content-length", String(size));
         res.setHeader("x-amz-meta-sha256", metadata!);
         res.end();
@@ -89,8 +97,17 @@ test("B2 transfer streams a multipart archive, verifies metadata, and reuses an 
     assert.deepEqual(failures, []);
     await assert.rejects(uploadBackupToB2(settings, { ...backup, sha256: "different" }, AbortSignal.timeout(5000)), /does not match/);
     assert.equal(initiated, 2, "a mismatched existing object is preserved");
+    await assert.rejects(uploadBackupToB2(settings, { ...backup, key: "instance/cancel.spbackup" },
+      AbortSignal.any([cancellation.signal, AbortSignal.timeout(5000)])), /interrupted/);
+    const deadline = Date.now() + 5000;
+    while ((!canceledRequest || aborted < 2) && Date.now() < deadline) await delay(10);
+    assert.equal(cancellation.signal.aborted, true);
+    assert.equal(canceledRequest, true, "cancellation closes an active upload request");
+    assert.equal(aborted, 2, "the multipart upload is removed after cancellation");
+    assert.deepEqual(failures, []);
   } finally {
     backblazeDeps.client = original;
+    server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });

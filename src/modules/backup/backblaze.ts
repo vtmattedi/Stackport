@@ -68,11 +68,14 @@ export async function uploadBackupToB2(settings: B2Credentials, archive: BackupU
   const client = backblazeDeps.client(settings);
   const Bucket = settings.bucket;
   const Key = archive.key;
-  const controller = new AbortController();
-  const abort = () => controller.abort(signal.reason);
-  signal.addEventListener("abort", abort, { once: true });
-  if (signal.aborted) abort();
-  const head = () => client.send(new HeadObjectCommand({ Bucket, Key }), { abortSignal: controller.signal });
+  // The multipart helper does not pass its signal to individual requests. Cancel data
+  // requests at the transport and let the helper await its multipart cleanup request.
+  const handler = client.config.requestHandler;
+  const handle = handler.handle.bind(handler);
+  handler.handle = (request, options) => handle(request, {
+    ...options, abortSignal: request.method === "DELETE" ? AbortSignal.timeout(15_000) : signal,
+  });
+  const head = () => client.send(new HeadObjectCommand({ Bucket, Key }), { abortSignal: signal });
   function verify(remote: { ContentLength?: number; Metadata?: Record<string, string> }): void {
     if (remote.ContentLength !== archive.size || remote.Metadata?.sha256 !== archive.sha256) {
       throw new B2Error("The B2 object does not match this archive's size and SHA-256 metadata.");
@@ -87,19 +90,18 @@ export async function uploadBackupToB2(settings: B2Credentials, archive: BackupU
       throw error;
     });
     if (existing) { verify(existing); return; }
-    stream = fs.createReadStream(archive.file);
+    stream = fs.createReadStream(archive.file, { signal });
     await new Upload({
       client, params: {
         Bucket, Key, Body: stream, ContentLength: archive.size, ContentType: "application/octet-stream",
         Metadata: { sha256: archive.sha256 },
       },
-      abortController: controller, queueSize: 2, partSize: 32 * 1024 * 1024, leavePartsOnError: false,
+      queueSize: 2, partSize: 32 * 1024 * 1024, leavePartsOnError: false,
     }).done();
     verify(await head());
   } catch (error) {
     throw transferError(error);
   } finally {
-    signal.removeEventListener("abort", abort);
     stream?.destroy();
     client.destroy();
   }
