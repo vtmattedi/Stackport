@@ -22,7 +22,8 @@ import { normalizeRelativePath, resolveContainedPath } from "../../shared/safePa
 import { emitProjectDeploy, type ProjectDeployEvent } from "../../application/realtime";
 import { actionRegistry, projectRepoKey } from "../actions/registry";
 import { loadYamlDoc } from "./compose/yaml";
-import { checkComposeFileReferences } from "./compose/references";
+import { resolveComposePreview } from "./compose/preview";
+import { checkComposeFileReferences, scanComposeFileReferences } from "./compose/references";
 import { evaluateResolvedPolicy, formatPolicyRejection, validateComposePolicy, validateResolvedComposePolicy, type ComposeResolution, type PolicyViolation } from "./compose/policy";
 import { applyStackportProxyNetwork, connectRunningProxyServices } from "./compose/networking";
 import { dockerRun, ensureSharedIngressNetwork } from "../ingress/networks";
@@ -228,6 +229,8 @@ export interface ProjectComposePolicy {
     checked: boolean;
     /** Why it could not be resolved. */
     reason?: string;
+    /** The preflight could not reproduce the checkout's file references. */
+    previewUnavailable?: boolean;
     /** Problems found only after resolving; the ones already in `violations` are left out. */
     violations: PolicyViolation[];
   };
@@ -237,16 +240,18 @@ export interface ProjectComposePolicy {
 
 export async function getProjectComposePolicy(projectId: number): Promise<ProjectComposePolicy> {
   const { repoPath, composeFile } = await resolveSelectedComposeFile(projectId);
-  const violations = [...validateComposePolicy(await readRawComposeDoc(repoPath, composeFile)).violations, ...await checkComposeFileReferences(repoPath, composeFile)];
+  const inputs = await scanComposeFileReferences(repoPath, composeFile);
+  const violations = [...validateComposePolicy(await readRawComposeDoc(repoPath, composeFile)).violations, ...inputs.violations];
   const project = getProjectById(projectId)!;
   const namespace = expectedComposeProjectName(project);
   const branchNamespace = project.branchParentId ? namespace : undefined;
   const enforced = !!branchNamespace || isComposePolicyEnforced(projectId);
-  const resolution = await resolveComposeConfigDetailed(repoPath, composeFile, namespace);
-  if (!resolution.ok) return { composeFile, violations, resolved: { checked: false, reason: resolution.reason, violations: [] }, enforced };
+  const { resolution, previewDir, previewUnavailable } = await resolveComposePreview(project, repoPath, inputs,
+    (directory) => resolveComposeConfigDetailed(directory, composeFile, namespace));
+  if (!resolution.ok) return { composeFile, violations, resolved: { checked: false, reason: resolution.reason, previewUnavailable, violations: [] }, enforced };
   const fingerprint = (v: PolicyViolation): string => JSON.stringify([v.section ?? "services", v.service, v.key, v.problem]);
   const known = new Set(violations.map(fingerprint));
-  const resolvedOnly = validateResolvedComposePolicy(resolution.doc, { projectDir: repoPath, projectId, branchNamespace }).violations.filter((v) => !known.has(fingerprint(v)));
+  const resolvedOnly = validateResolvedComposePolicy(resolution.doc, { projectDir: repoPath, previewDir, projectId, branchNamespace }).violations.filter((v) => !known.has(fingerprint(v)));
   return { composeFile, violations, resolved: { checked: true, violations: resolvedOnly }, enforced };
 }
 

@@ -19,6 +19,7 @@ import type { AppRepository } from "../../modules/github/binding";
 import { createAppProject, IMPORT_WARNING, projectForRepository, uniqueProjectName } from "../../modules/github/importer";
 import { getInstallation, listRepositories } from "../../modules/github/store";
 import { parseProjectGroupName } from "../../modules/projects/operations";
+import { branchCheckoutConflict } from "../../modules/projects/branchDeployments";
 
 /**
  * Write tools for the HTTP MCP endpoint (S5): deploy, roll back, restart and stop. A token
@@ -38,6 +39,7 @@ export interface WriteDeps {
   rollbackTarget(projectId: number, deploymentId?: number): { ok: true; id: number; commitSha: string | null } | { ok: false; error: string };
   /** Why the running revision cannot be restarted as it is (the checkout has moved on), or null. */
   restartBlocker?(projectId: number): Promise<string | null>;
+  branchConflict?(projectId: number, branch?: string): string | null;
   /** Starts the action in the project's action slot; null when another action holds it. */
   start(kind: WriteKind, project: ProjectLike, params: WriteParams, actor: string): { id: string } | null;
   now(): number;
@@ -100,6 +102,10 @@ export function defaultWriteDeps(): WriteDeps {
       return project ? { id: project.id, name: project.name, groupName: project.groupName, lastStatus: project.lastStatus, autoDeployBranch: project.autoDeployBranch } : null;
     },
     restartBlocker,
+    branchConflict: (id, branch) => {
+      const project = getProjectById(id);
+      return project ? branchCheckoutConflict(project, branch) : null;
+    },
     rollbackTarget: (projectId, deploymentId) => {
       const result = resolveRollbackTarget(projectId, deploymentId);
       return result.ok ? { ok: true, id: result.target.id, commitSha: result.target.commitSha ?? null } : { ok: false, error: result.error };
@@ -150,7 +156,7 @@ const SPECS: ToolSpec[] = [
   {
     kind: "deploy",
     title: "Deploy project (destructive)",
-    description: "DESTRUCTIVE: replaces the running containers with a new build of the branch's latest commit, with a short outage; container data that is not in a volume is lost, and a failed health check can leave the project down. Pulls the latest commit of the project's branch, builds and starts it. Two steps: the first call returns what would happen and a confirmationId; call again with that id to run it.",
+    description: "DESTRUCTIVE: replaces the running containers with a new build of the branch's latest commit, with a short outage; container data that is not in a volume is lost, and a failed health check can leave the project down. Pulls the latest commit of the project's branch, builds and starts it. For a separate branch deployment, pass its projectId and omit branch to use its pinned branch. Two steps: the first call returns what would happen and a confirmationId; call again with that id to run it.",
     extra: { branch: z.string().min(1).max(200).optional() },
     preview: (project, params) => {
       if (params.branch !== undefined && !isValidBranchName(params.branch)) return { error: "Invalid branch name." };
@@ -161,7 +167,7 @@ const SPECS: ToolSpec[] = [
   {
     kind: "pull",
     title: "Pull a project branch (destructive)",
-    description: "DESTRUCTIVE: updates the project checkout so Compose files and routing can be inspected before deployment. It does not rebuild or restart running containers. Two steps: preview the pull, then call again with the confirmationId.",
+    description: "DESTRUCTIVE: updates the project checkout so Compose files and routing can be inspected before deployment. It does not rebuild or restart running containers. For a separate branch deployment, pass its projectId and omit branch to use its pinned branch. Two steps: preview the pull, then call again with the confirmationId.",
     extra: { branch: z.string().min(1).max(200).optional() },
     preview: (project, params) => {
       if (params.branch !== undefined && !isValidBranchName(params.branch)) return { error: "Invalid branch name." };
@@ -568,6 +574,11 @@ export function registerWriteTools(
           ...(branch !== undefined ? { branch } : {}),
           ...(input.deploymentId !== undefined ? { deploymentId: input.deploymentId } : {}),
         };
+
+        if (spec.kind === "deploy" || spec.kind === "pull") {
+          const conflict = deps.branchConflict?.(projectId, branch);
+          if (conflict) return refuse("branch-conflict", `${conflict} Use stackport_get_project_setup to find separate deployment project IDs.`);
+        }
 
         if (!confirmationId) {
           const preview = await spec.preview(project, params, deps);

@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ShieldAlert } from "lucide-react";
 import { api } from "../../api/client";
 import type { PolicyViolation } from "../../api/types";
+import { queryKeys } from "../../lib/queryKeys";
 import styles from "./PolicyViolations.module.scss";
 
 function ViolationTable({ violations }: { violations: PolicyViolation[] }) {
@@ -31,13 +32,13 @@ function ViolationTable({ violations }: { violations: PolicyViolation[] }) {
  *  ends (the ["project", id] prefix is invalidated then). */
 export function PolicyViolations({ projectId }: { projectId: number }) {
   const { data } = useQuery({
-    queryKey: ["project", projectId, "compose-policy"],
+    queryKey: queryKeys.projectComposePolicy(projectId),
     queryFn: () => api.getProjectComposePolicy(projectId),
   });
   if (!data || !data.composeFile) return null;
 
   const raw = data.violations;
-  const { checked, reason, violations: resolved } = data.resolved;
+  const { checked, reason, previewUnavailable, violations: resolved } = data.resolved;
   const unresolved = !checked;
   if (raw.length === 0 && resolved.length === 0 && !unresolved) return null;
 
@@ -67,9 +68,11 @@ export function PolicyViolations({ projectId }: { projectId: number }) {
         <div className={`${styles.panel} ${styles.warn}`} role="status">
           <div className={styles.title}>
             <ShieldAlert size={14} />
-            {data.enforced
-              ? `${data.composeFile} could not be resolved, so it cannot be checked: deploys will be refused`
-              : `${data.composeFile} could not be resolved, so the resolved checks were skipped`}
+            {previewUnavailable
+              ? `Pre-deploy checks are unavailable for ${data.composeFile}`
+              : data.enforced
+                ? `${data.composeFile} could not be resolved, so it cannot be checked: deploys will be refused`
+                : `${data.composeFile} could not be resolved, so the resolved checks were skipped`}
           </div>
           {reason && <div className="mono">{reason}</div>}
         </div>

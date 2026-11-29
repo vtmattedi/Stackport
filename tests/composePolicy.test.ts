@@ -1,7 +1,105 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
+import * as fs from "node:fs/promises";
+import { getDatabase, initializeDatabase } from "../src/config/database";
+import { getProjectComposePolicy } from "../src/modules/deployments/operations";
+import { createProject } from "../src/modules/projects/operations";
+import { createProjectEnvFile, deleteProjectEnvFile, pendingEnvRemovals, updateProjectEnvFile } from "../src/modules/projects/envFiles";
+import { projectRepoDir } from "../src/modules/projects/workspace";
 import { evaluateResolvedPolicy, formatPolicyViolation, validateComposePolicy, validateResolvedComposePolicy } from "../src/modules/deployments/compose/policy";
+import { writeDeploymentEnv, writeEnvFiles } from "../src/modules/deployments/env";
+
+test("Compose policy previews the next deployment's env files", async (t) => {
+  if (spawnSync("docker", ["compose", "version"], { timeout: 5_000 }).status !== 0) {
+    t.skip("Docker Compose CLI is unavailable");
+    return;
+  }
+  initializeDatabase();
+  t.after(() => { getDatabase().close(); });
+
+  const project = createProject({ name: "Compose policy fixture", sourceType: "upload" });
+  const checkout = projectRepoDir(project);
+  const envPath = path.join(checkout, ".env");
+  await fs.mkdir(checkout, { recursive: true });
+  const composeFile = path.join(checkout, "compose.yaml");
+  const compose = [
+    "services:",
+    "  db:",
+    "    image: postgres",
+    "    env_file: [.env]",
+    "    volumes: [./data:/data]",
+    "    environment:",
+    "      POSTGRES_PASSWORD: ${STACKPORT_POLICY_FIXTURE_PASSWORD:?Configure the project .env}",
+  ].join("\n");
+  await fs.writeFile(composeFile, compose);
+
+  getDatabase().prepare("UPDATE projects SET compose_file = ? WHERE id = ?").run("compose.yaml", project.id);
+  const before = await getProjectComposePolicy(project.id);
+  assert.equal(before.resolved.checked, false);
+  assert.match(before.resolved.reason ?? "", /STACKPORT_POLICY_FIXTURE_PASSWORD/);
+  const variables = [{ key: "STACKPORT_POLICY_FIXTURE_PASSWORD", value: "test-password" }];
+  const file = createProjectEnvFile(project.id, ".env", variables);
+  assert.deepEqual((await getProjectComposePolicy(project.id)).resolved, { checked: true, violations: [] });
+  await assert.rejects(fs.stat(envPath), { code: "ENOENT" });
+
+  await fs.writeFile(composeFile, compose.replace("env_file: [.env]", `env_file: [${JSON.stringify(envPath)}]`));
+  assert.equal((await getProjectComposePolicy(project.id)).resolved.previewUnavailable, true);
+  await fs.writeFile(composeFile, compose.replace("env_file: [.env]", "env_file: [.env, services/db.env]"));
+  const nested = createProjectEnvFile(project.id, "services/db.env", [{ key: "APP_SETTING", value: "test-value" }]);
+  assert.equal((await getProjectComposePolicy(project.id)).resolved.checked, true);
+  await assert.rejects(fs.stat(path.join(checkout, nested.relativePath)), { code: "ENOENT" });
+
+  await fs.mkdir(path.join(checkout, "services"));
+  await fs.writeFile(path.join(checkout, "services/compose.yaml"), "services:\n  app:\n    image: alpine\n    env_file: db.env\n");
+  await fs.writeFile(composeFile, "include: [services/compose.yaml]\n" + compose);
+  assert.deepEqual((await getProjectComposePolicy(project.id)).resolved, { checked: true, violations: [] });
+  await fs.writeFile(composeFile, compose);
+
+  updateProjectEnvFile(file.id, project.id, ".env", [{ key: "STACKPORT_POLICY_FIXTURE_PASSWORD", value: "" }]);
+  assert.equal((await getProjectComposePolicy(project.id)).resolved.checked, false);
+
+  updateProjectEnvFile(file.id, project.id, ".env", variables);
+  await writeDeploymentEnv(project, checkout);
+  const deployed = await fs.readFile(envPath, "utf8");
+  deleteProjectEnvFile(file.id, project.id);
+  assert.match((await getProjectComposePolicy(project.id)).resolved.reason ?? "", /STACKPORT_POLICY_FIXTURE_PASSWORD/);
+  assert.equal(await fs.readFile(envPath, "utf8"), deployed);
+  assert.ok(pendingEnvRemovals(project.id).some(({ relativePath }) => relativePath === ".env"));
+  await writeDeploymentEnv(project, checkout);
+  await assert.rejects(fs.stat(envPath), { code: "ENOENT" });
+
+  const legacy = createProjectEnvFile(project.id, ".env", variables);
+  await writeEnvFiles(checkout, [legacy]); // Older deployments did not record their materialized files.
+  updateProjectEnvFile(legacy.id, project.id, "renamed.env", variables);
+  assert.equal((await getProjectComposePolicy(project.id)).resolved.checked, false);
+  assert.equal(await fs.readFile(envPath, "utf8"), deployed);
+  await writeDeploymentEnv(project, checkout);
+  await assert.rejects(fs.stat(envPath), { code: "ENOENT" });
+
+  await t.test("a deleted managed override previews the tracked env from HEAD", async () => {
+    const tracked = createProject({ name: "Tracked env fixture", sourceType: "github", githubRepo: "owner/fixture" });
+    const repo = projectRepoDir(tracked);
+    await fs.mkdir(repo, { recursive: true });
+    const git = (...args: string[]) => {
+      const result = spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+      assert.equal(result.status, 0, result.stderr);
+    };
+    git("init");
+    const trackedEnv = path.join(repo, ".env");
+    await fs.writeFile(trackedEnv, "STACKPORT_POLICY_FIXTURE_PASSWORD=tracked-value\n");
+    await fs.writeFile(path.join(repo, "compose.yaml"), compose);
+    git("add", ".");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-m", "fixture");
+    getDatabase().prepare("UPDATE projects SET compose_file = ? WHERE id = ?").run("compose.yaml", tracked.id);
+    const override = createProjectEnvFile(tracked.id, ".env", [{ key: "STACKPORT_POLICY_FIXTURE_PASSWORD", value: "" }]);
+    await writeDeploymentEnv(tracked, repo);
+    deleteProjectEnvFile(override.id, tracked.id);
+    assert.equal((await getProjectComposePolicy(tracked.id)).resolved.checked, true);
+    assert.equal(await fs.readFile(trackedEnv, "utf8"), "STACKPORT_POLICY_FIXTURE_PASSWORD=\n");
+  });
+});
 
 test("violations name the service, key and a fix", () => {
   const result = validateComposePolicy({

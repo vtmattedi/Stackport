@@ -43,7 +43,10 @@ const NGINX_LOG_FORMAT_NAME = "stackport";
 // Enables per-domain traffic breakdown and response-time percentiles in metrics.
 // Defined at http level; referenced by access_log inside each server block (not at http level,
 // which would double-log since nginx.conf already has an access_log directive there).
-const NGINX_LOG_FORMAT_BLOCK = `log_format ${NGINX_LOG_FORMAT_NAME} '$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" "$host" $request_time';`;
+const LEGACY_NGINX_LOG_FORMAT_BLOCK = `log_format ${NGINX_LOG_FORMAT_NAME} '$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent" "$host" $request_time';`;
+// Request targets and referrers can contain OAuth authorization response values.
+// Keep the combined format's field positions for the metrics reader.
+const NGINX_LOG_FORMAT_BLOCK = `log_format ${NGINX_LOG_FORMAT_NAME} '$remote_addr - $remote_user [$time_local] "$request_method $uri $server_protocol" $status $body_bytes_sent "-" "$http_user_agent" "$host" $request_time';`;
 
 const LEGACY_HTTP_FALLBACK = `    server_name _;
 
@@ -285,8 +288,11 @@ async function ensureTemplates(): Promise<void> {
       existing = existing.replace(LEGACY_HTTP_FALLBACK, ACME_HTTP_FALLBACK);
       migrated = true;
     }
-    // Upgrade: prepend log_format block if the template predates this feature
-    if (!existing.includes(`log_format ${NGINX_LOG_FORMAT_NAME}`)) {
+    // Only replace the exact legacy managed format. Preserve custom templates.
+    if (existing.includes(LEGACY_NGINX_LOG_FORMAT_BLOCK)) {
+      existing = existing.replace(LEGACY_NGINX_LOG_FORMAT_BLOCK, NGINX_LOG_FORMAT_BLOCK);
+      migrated = true;
+    } else if (!existing.includes(`log_format ${NGINX_LOG_FORMAT_NAME}`)) {
       existing = NGINX_LOG_FORMAT_BLOCK + "\n\n" + existing;
       migrated = true;
     }
@@ -416,13 +422,14 @@ function httpServerBlock(target: NginxTarget, hasCertificate: boolean): string {
     ? `    location / {\n        return 301 https://${domain}$request_uri;\n    }`
     : target.useSsl
     ? "    location / {\n        return 503;\n    }"
-    : `    access_log /var/log/nginx/access.log ${NGINX_LOG_FORMAT_NAME};\n${locationBlock(target).replace(/^\n/, "").trimEnd()}`;
+    : locationBlock(target).replace(/^\n/, "").trimEnd();
 
   return `server {
     listen 80;
     listen [::]:80;
 
     server_name ${domain};
+    access_log /var/log/nginx/access.log ${NGINX_LOG_FORMAT_NAME};
 ${acmeChallengeLocation()}
 
 ${body}
@@ -448,6 +455,7 @@ function wwwHttpRedirectBlock(target: NginxTarget, hasCertificate: boolean): str
     listen [::]:80;
 
     server_name ${www};
+    access_log /var/log/nginx/access.log ${NGINX_LOG_FORMAT_NAME};
 ${acmeChallengeLocation()}
     location / {
         ${response}
@@ -530,6 +538,7 @@ function wwwHttpsRedirectBlock(target: NginxTarget): string {
     http2 on;
 
     server_name ${www};
+    access_log /var/log/nginx/access.log ${NGINX_LOG_FORMAT_NAME};
 
     ssl_certificate ${certBase}/fullchain.pem;
     ssl_certificate_key ${certBase}/privkey.pem;

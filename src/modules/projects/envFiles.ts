@@ -155,20 +155,21 @@ export function createProjectEnvFile(projectId: number, relativePath: string, va
 }
 
 export function updateProjectEnvFile(id: number, projectId: number, relativePath: string, variables: EnvVariable[]): ProjectEnvFile | null {
-  requireOwnEnvFiles(projectId);
-  const existing = getDatabase().prepare("SELECT * FROM project_env_files WHERE id = ? AND project_id = ?").get(id, projectId) as ProjectEnvFileRow | undefined;
-  // Saving over values we cannot read would destroy them for good.
-  if (existing && tryReadEnvVariables(existing) === null) throw new EnvFileUnreadableError(existing.relative_path);
-  const now = new Date().toISOString();
-  const sealed = sealEnvVariables(variables);
-  const result = getDatabase()
-    .prepare("UPDATE project_env_files SET relative_path = ?, variables_json = ?, variables_enc = ?, updated_at = ? WHERE id = ? AND project_id = ?")
-    .run(relativePath, sealed.json, sealed.enc, now, id, projectId);
-  if (result.changes === 0) return null;
-  const row = getDatabase()
-    .prepare("SELECT * FROM project_env_files WHERE id = ? AND project_id = ?")
-    .get(id, projectId) as ProjectEnvFileRow;
-  return rowToEnvFile(row);
+  const db = getDatabase();
+  return db.transaction(() => {
+    requireOwnEnvFiles(projectId);
+    const existing = db.prepare("SELECT * FROM project_env_files WHERE id = ? AND project_id = ?").get(id, projectId) as ProjectEnvFileRow | undefined;
+    if (!existing) return null;
+    // Saving over unreadable values would destroy them for good.
+    const previous = tryReadEnvVariables(existing);
+    if (!previous) throw new EnvFileUnreadableError(existing.relative_path);
+    const now = new Date().toISOString();
+    const sealed = sealEnvVariables(variables);
+    const row = db.prepare("UPDATE project_env_files SET relative_path = ?, variables_json = ?, variables_enc = ?, updated_at = ? WHERE id = ? AND project_id = ? RETURNING *")
+      .get(relativePath, sealed.json, sealed.enc, now, id, projectId) as ProjectEnvFileRow;
+    if (existing.relative_path !== relativePath) rememberEnvRemoval(projectId, existing.relative_path, previous);
+    return rowToEnvFile(row);
+  }).immediate();
 }
 
 /** Applies edits without returning plaintext to the caller or replacing unrelated keys. */
@@ -198,11 +199,14 @@ export function deleteProjectEnvFile(id: number, projectId: number): boolean {
     const file = db.prepare("DELETE FROM project_env_files WHERE id = ? AND project_id = ? RETURNING *")
       .get(id, projectId) as ProjectEnvFileRow | undefined;
     if (!file) return false;
-    const variables = tryReadEnvVariables(file);
-    db.prepare("INSERT OR REPLACE INTO project_env_removals (project_id, relative_path, fingerprint) VALUES (?, ?, ?)")
-      .run(projectId, file.relative_path, variables ? envFileFingerprint(renderEnvFile(variables)) : null);
+    rememberEnvRemoval(projectId, file.relative_path, tryReadEnvVariables(file));
     return true;
   }).immediate();
+}
+
+function rememberEnvRemoval(projectId: number, relativePath: string, variables: EnvVariable[] | null): void {
+  getDatabase().prepare("INSERT OR REPLACE INTO project_env_removals (project_id, relative_path, fingerprint) VALUES (?, ?, ?)")
+    .run(projectId, relativePath, variables ? envFileFingerprint(renderEnvFile(variables)) : null);
 }
 
 export function pendingEnvRemovals(projectId: number): { id: number; relativePath: string; fingerprint: string | null }[] {

@@ -12,18 +12,20 @@ type Listener = (record: ActionSummary) => void;
 const MAX_FINISHED = 200;
 /** Finished actions the status strip lists; memory only, so a reload clears them. */
 const MAX_RECENT = 20;
+const ACTION_STATUS_RETRY_MS = 3_000;
+const ACTION_REQUEST_TIMEOUT_MS = 10_000;
 
 /**
  * The client's single view of server actions, fed by the socket's action:started and
  * action:finished events and resynced from GET /actions/running on every (re)connect.
- * It replaces the per-action-type waiters and polling loops: anything that needs to
- * know when an action ends calls waitFor(id).
+ * While a caller waits, the action endpoint can recover a missed completion event.
  */
 class ActionTracker {
   private running = new Map<string, ActionSummary>();
   private finished = new Map<string, ActionSummary>();
   private recent: ActionSummary[] = [];
   private waiters = new Map<string, ((record: ActionSummary) => void)[]>();
+  private statusTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private startListeners = new Set<Listener>();
   private finishListeners = new Set<Listener>();
 
@@ -73,6 +75,8 @@ class ActionTracker {
     this.publishRunning();
     for (const resolve of this.waiters.get(record.id) ?? []) resolve(record);
     this.waiters.delete(record.id);
+    clearTimeout(this.statusTimers.get(record.id));
+    this.statusTimers.delete(record.id);
     for (const listener of this.finishListeners) listener(record);
     this.recent = [record, ...this.recent].slice(0, MAX_RECENT);
     this.publishRecent();
@@ -94,8 +98,26 @@ class ActionTracker {
     const done = this.finished.get(id);
     if (done) return Promise.resolve(done);
     return new Promise((resolve) => {
-      this.waiters.set(id, [...(this.waiters.get(id) ?? []), resolve]);
+      const pending = this.waiters.get(id);
+      if (pending) pending.push(resolve);
+      else {
+        this.waiters.set(id, [resolve]);
+        this.scheduleStatusCheck(id);
+      }
     });
+  }
+
+  private scheduleStatusCheck(id: string): void {
+    const timer = setTimeout(async () => {
+      await this.checkStatus(id);
+      if (this.waiters.has(id)) this.scheduleStatusCheck(id);
+    }, ACTION_STATUS_RETRY_MS);
+    this.statusTimers.set(id, timer);
+  }
+
+  private async checkStatus(id: string): Promise<void> {
+    const record = await api.getAction(id, AbortSignal.timeout(ACTION_REQUEST_TIMEOUT_MS)).catch(() => null);
+    if (record && record.status !== "running") this.ended(record);
   }
 
   /** After (re)connecting: picks up actions started while we weren't listening, and
@@ -106,10 +128,7 @@ class ActionTracker {
     const ids = new Set(list.map((r) => r.id));
     for (const record of list) this.started(record);
     const vanished = [...new Set([...this.running.keys(), ...this.waiters.keys()])].filter((id) => !ids.has(id));
-    await Promise.all(vanished.map(async (id) => {
-      const record = await api.getAction(id).catch(() => null);
-      if (record && record.status !== "running") this.ended(record);
-    }));
+    await Promise.all(vanished.map((id) => this.checkStatus(id)));
   }
 
   private publishRunning(): void {
@@ -138,7 +157,7 @@ export const actionTracker = new ActionTracker();
 /** Waits for an action to end and returns its final record with its stored log. */
 export async function waitForActionResult(id: string): Promise<ActionRecord> {
   const final = await actionTracker.waitFor(id);
-  const log = await api.getActionLog(id).catch(() => "");
+  const log = await api.getActionLog(id, AbortSignal.timeout(ACTION_REQUEST_TIMEOUT_MS)).catch(() => "");
   return { ...final, log };
 }
 

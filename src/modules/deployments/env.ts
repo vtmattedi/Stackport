@@ -10,6 +10,63 @@ import { resolveContainedPath } from "../../shared/safePath";
 
 const git = promisify(execFile);
 
+type EnvRemoval = { relativePath: string; restore: boolean };
+
+function envInventoryPath(projectId: number): string {
+  return path.join(deployRoot(), ".stackport", String(projectId), "env-files.json");
+}
+
+async function readEnvInventory(journal: string): Promise<string[]> {
+  try {
+    const data: unknown = JSON.parse(await fs.readFile(journal, "utf8"));
+    if (!Array.isArray(data) || data.some((item) => typeof item !== "string" || normalizeEnvRelativePath(item) !== item)) {
+      throw new Error("The deployment's env file inventory is invalid.");
+    }
+    return data as string[];
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    return [];
+  }
+}
+
+async function planEnvRemovals(
+  project: Project, repoPath: string, desired: Set<string>, previous: string[], pending: ReturnType<typeof pendingEnvRemovals>,
+): Promise<EnvRemoval[]> {
+  const managed = new Set(previous);
+  const candidates = new Map(pending.map(({ relativePath, fingerprint }) => [relativePath, fingerprint]));
+  for (const relative of managed) candidates.set(relative, null);
+  const removals: EnvRemoval[] = [];
+  for (const [relativePath, fingerprint] of candidates) {
+    if (desired.has(relativePath)) continue;
+    if (normalizeEnvRelativePath(relativePath) !== relativePath) throw new Error("Invalid path in deployment env cleanup.");
+    const target = resolveContainedPath(repoPath, relativePath);
+    if (!target) throw new Error(`Env path escapes repository: ${relativePath}`);
+    const restore = project.sourceType === "github" && await git("git", ["--literal-pathspecs", "ls-files", "--error-unmatch", "--", relativePath], { cwd: repoPath, timeout: 15_000 })
+      .then(() => true, (err: NodeJS.ErrnoException) => {
+        if (Number(err.code) === 1) return false;
+        throw err;
+      });
+    if (restore || managed.has(relativePath) || await matchesLegacyEnvFile(target, fingerprint)) {
+      removals.push({ relativePath, restore });
+    }
+  }
+  return removals;
+}
+
+/** The same pending env changes deploy will apply, without modifying the checkout or its inventory. */
+export async function getDeploymentEnvChanges(project: Project, repoPath: string): Promise<{ files: ProjectEnvFile[]; removals: EnvRemoval[] }> {
+  const previous = await readEnvInventory(envInventoryPath(project.id));
+  const files = listProjectEnvFiles(project.id);
+  const pending = pendingEnvRemovals(project.id);
+  const removals = await planEnvRemovals(project, repoPath, new Set(files.map((file) => file.relativePath)), previous, pending);
+  return { files, removals };
+}
+
+export async function readTrackedDeploymentEnv(repoPath: string, relativePath: string): Promise<Buffer> {
+  const { stdout } = await git("git", ["cat-file", "--filters", `HEAD:${relativePath}`], { cwd: repoPath, encoding: "buffer", timeout: 15_000 });
+  return stdout;
+}
+
 export async function writeEnvFiles(repoPath: string, envFiles: ProjectEnvFile[]): Promise<string[]> {
   const written: string[] = [];
   for (const envFile of envFiles) {
@@ -31,22 +88,11 @@ export async function writeEnvFiles(repoPath: string, envFiles: ProjectEnvFile[]
 
 /** Reconcile previously materialized managed files before running Compose. */
 export async function writeDeploymentEnv(project: Project, repoPath: string, envFiles = listProjectEnvFiles(project.id)): Promise<string[]> {
-  const journal = path.join(deployRoot(), ".stackport", String(project.id), "env-files.json");
-  let previous: string[] = [];
-  try {
-    const data: unknown = JSON.parse(await fs.readFile(journal, "utf8"));
-    if (!Array.isArray(data) || data.some((item) => typeof item !== "string" || normalizeEnvRelativePath(item) !== item)) {
-      throw new Error("The deployment's env file inventory is invalid.");
-    }
-    previous = data as string[];
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-  }
+  const journal = envInventoryPath(project.id);
+  const previous = await readEnvInventory(journal);
   const desired = new Set(envFiles.map((file) => file.relativePath));
-  const managed = new Set(previous);
   const pending = pendingEnvRemovals(project.id);
-  const paths = new Map(pending.map(({ relativePath, fingerprint }) => [relativePath, fingerprint]));
-  for (const relative of managed) paths.set(relative, null);
+  const removals = await planEnvRemovals(project, repoPath, desired, previous, pending);
   const save = async (files: string[]): Promise<void> => {
     await fs.mkdir(path.dirname(journal), { recursive: true });
     await fs.writeFile(journal + ".tmp", JSON.stringify(files), { mode: 0o600 });
@@ -55,18 +101,11 @@ export async function writeDeploymentEnv(project: Project, repoPath: string, env
 
   // Include pending writes so a restart partway through leaves enough information to retry.
   await save([...new Set([...previous, ...desired])]);
-  for (const [relative, fingerprint] of paths) {
-    if (desired.has(relative)) continue;
-    if (normalizeEnvRelativePath(relative) !== relative) throw new Error("Invalid path in deployment env cleanup.");
-    const target = resolveContainedPath(repoPath, relative);
-    if (!target) throw new Error(`Env path escapes repository: ${relative}`);
-    const tracked = project.sourceType === "github" && await git("git", ["--literal-pathspecs", "ls-files", "--error-unmatch", "--", relative], { cwd: repoPath, timeout: 15_000 })
-      .then(() => true, (err: NodeJS.ErrnoException) => {
-        if (Number(err.code) === 1) return false;
-        throw err;
-      });
-    if (tracked) await git("git", ["--literal-pathspecs", "restore", "--source=HEAD", "--worktree", "--", relative], { cwd: repoPath, timeout: 15_000 });
-    else if (managed.has(relative) || await matchesLegacyEnvFile(target, fingerprint)) await fs.rm(target, { force: true });
+  for (const { relativePath, restore } of removals) {
+    const target = resolveContainedPath(repoPath, relativePath);
+    if (!target) throw new Error(`Env path escapes repository: ${relativePath}`);
+    if (restore) await git("git", ["--literal-pathspecs", "restore", "--source=HEAD", "--worktree", "--", relativePath], { cwd: repoPath, timeout: 15_000 });
+    else await fs.rm(target, { force: true });
   }
   const written = await writeEnvFiles(repoPath, envFiles);
   await save(written);

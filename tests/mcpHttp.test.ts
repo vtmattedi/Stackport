@@ -11,7 +11,7 @@ import { encryptSecret } from "../src/shared/crypto";
 import { createProject, updateProject } from "../src/modules/projects/operations";
 import { addProjectDomain } from "../src/modules/ingress/domains";
 import { addManagedDomain } from "../src/modules/ingress/managedDomains";
-import { createProjectEnvFile } from "../src/modules/deployments/operations";
+import { createProjectEnvFile, getProjectById } from "../src/modules/deployments/operations";
 import { actionLogPath } from "../src/modules/actions/log";
 import { actionRegistry, projectRepoKey } from "../src/modules/actions/registry";
 import { listProjectEnvFiles } from "../src/modules/projects/envFiles";
@@ -161,13 +161,37 @@ test("HTTP MCP configures branches, env files and service targets without return
 
     const previewBranch = await confirm("create_branch_deployment", { branch: "preview/new", env: "shared" });
     assert.match(String(previewBranch["url"]), /^https:\/\/.+\.mcp-preview\.example\.com\/$/);
-    const childId = previewBranch["projectId"];
+    const childId = Number(previewBranch["projectId"]);
+    assert.ok(Number(previewBranch["domainId"]) > 0);
     assert.equal((await call("generate_project_env_value", { projectId: childId, relativePath: ".env", key: "KEEP", size: 24, format: "b32" })).isError, true);
     const setup = payload(await call("get_project_setup", { projectId: childId }));
+    assert.equal(setup["parentProjectId"], id);
     assert.equal((setup["env"] as { ownerProjectId: number }).ownerProjectId, id);
     for (const item of stored) assert.ok(!JSON.stringify(setup).includes(item.value));
     const parent = payload(await call("get_project_setup"));
     assert.deepEqual((parent["compose"] as { targets: unknown[] }).targets, [{ service: "web", containerPort: 80 }]);
+
+    const separate = await confirm("create_branch_deployment", { branch: "qa", env: "separate" });
+    const separateId = Number(separate["projectId"]);
+    const separateProject = getProjectById(separateId);
+    assert.ok(separateProject);
+    const separateCheckout = projectRepoDir(separateProject);
+    await fs.mkdir(separateCheckout, { recursive: true });
+    await fs.copyFile(path.join(checkout, composeFile), path.join(separateCheckout, composeFile));
+    assert.equal((await confirm("set_project_compose_file", { projectId: separateId, composeFile }))["composeFile"], composeFile);
+    const branchEnv = { relativePath: ".env", variables: [{ key: "QA_ONLY", value: "branch-value" }] };
+    assert.deepEqual(await confirm("set_project_env_file", { projectId: separateId, ...branchEnv }), { ok: true });
+    assert.deepEqual(listProjectEnvFiles(separateId)[0].variables, branchEnv.variables);
+    assert.ok(!listProjectEnvFiles(id)[0].variables.some(({ key }) => key === "QA_ONLY"));
+
+    const route = await call("set_project_domain_route", { projectId: separateId, domainId: separate["domainId"], service: "web", containerPort: 80 });
+    assert.equal(payload(route)["requiresConfirmation"], true);
+    for (const tool of ["pull_project", "deploy_project"]) {
+      const branchAction = await call(tool, { projectId: separateId });
+      assert.match(String(payload(branchAction)["summary"]), /qa/);
+      assert.equal((await call(tool, { projectId: separateId, branch: "release" })).isError, true);
+      assert.equal((await call(tool, { branch: "qa" })).isError, true);
+    }
 
     const bad = await call("add_project_domain", { domain: "preview.example.com", service: "web", containerPort: 81 });
     assert.equal(bad.isError, true, "only declared ports can be routed");

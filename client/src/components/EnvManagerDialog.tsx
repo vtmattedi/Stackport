@@ -5,6 +5,7 @@ import type { EnvVariable, ProjectEnvFile } from "../api/types";
 import { api, ApiError } from "../api/client";
 import { EMPTY_VARIABLE, normalizeEnvRelativePath, parseEnvText } from "../lib/env";
 import { notify } from "../lib/notify";
+import { queryKeys } from "../lib/queryKeys";
 import { cn } from "../lib/utils";
 import { AppSelect, type AppSelectOption } from "./AppSelect";
 import { useConfirm } from "./ConfirmDialog";
@@ -99,7 +100,8 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const firstFile = initialPath === undefined ? envFiles[0] : envFiles.find((file) => file.relativePath === initialPath);
   const [editingEnvId, setEditingEnvId] = useState<number | null>(firstFile?.id ?? null);
-  const [envPath, setEnvPath] = useState(firstFile?.relativePath ?? initialPath ?? "");
+  const [draftPath, setDraftPath] = useState(initialPath ?? ".env");
+  const [envPath, setEnvPath] = useState(firstFile?.relativePath ?? draftPath);
   const [envVariables, setEnvVariables] = useState<EnvVariable[]>(editableVariables(firstFile));
   const [search, setSearch] = useState("");
   const [visibleValues, setVisibleValues] = useState<Set<number>>(() => new Set());
@@ -124,7 +126,7 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
   const filledEnvVariables = envVariables.filter((variable) => variable.key.trim() || variable.value);
   const envDraftChanged = selectedEnvFile
     ? envPath !== selectedEnvFile.relativePath || JSON.stringify(envVariables) !== JSON.stringify(editableVariables(selectedEnvFile))
-    : (!!envPath && envPath !== initialPath) || filledEnvVariables.length > 0;
+    : envPath !== draftPath || filledEnvVariables.length > 0;
 
   const normalizedSearch = search.trim().toLowerCase();
   const searchMatches = useMemo(() => {
@@ -163,6 +165,7 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
 
   function beginNewEnvFile() {
     setEditingEnvId(null);
+    setDraftPath(".env");
     setEnvPath(".env");
     setEnvVariables([{ ...EMPTY_VARIABLE }]);
     setSearch("");
@@ -216,7 +219,7 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
   function resetDraft() {
     if (selectedEnvFile) editEnvFile(selectedEnvFile);
     else {
-      setEnvPath("");
+      setEnvPath(draftPath);
       setEnvVariables([{ ...EMPTY_VARIABLE }]);
       setVisibleValues(new Set());
       setEnvError("");
@@ -342,6 +345,7 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
         ? envFiles.map((file) => file.id === saved.id ? saved : file)
         : [...envFiles, saved];
       onEnvFilesChange(nextFiles.sort((a, b) => a.relativePath.localeCompare(b.relativePath)));
+      void queryClient.invalidateQueries({ queryKey: queryKeys.projectComposePolicy(projectId) });
       void queryClient.invalidateQueries({ queryKey: ["project", projectId, "compose-variables"] });
       setEditingEnvId(saved.id);
       setEnvPath(saved.relativePath);
@@ -369,10 +373,12 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
       await api.deleteProjectEnvFile(projectId, envFile.id);
       const nextFiles = envFiles.filter((file) => file.id !== envFile.id);
       onEnvFilesChange(nextFiles);
+      void queryClient.invalidateQueries({ queryKey: queryKeys.projectComposePolicy(projectId) });
       void queryClient.invalidateQueries({ queryKey: ["project", projectId, "compose-variables"] });
       const next = nextFiles[0];
       setEditingEnvId(next?.id ?? null);
-      setEnvPath(next?.relativePath ?? "");
+      setDraftPath(".env");
+      setEnvPath(next?.relativePath ?? ".env");
       setEnvVariables(editableVariables(next));
       setVisibleValues(new Set());
       notify.success(`${envFile.relativePath} deleted.`, { id: toastId });
