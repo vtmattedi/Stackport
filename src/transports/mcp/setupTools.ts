@@ -49,7 +49,7 @@ function scopedProject(token: ApiToken, projectId: number): Project | null {
 function branchView(project: BranchDeployment) {
   const domain = project.domains[0];
   const url = domain ? new URL(`${domain.useSsl ? "https" : "http"}://${domain.domain}`).href : null;
-  return { projectId: project.id, branch: project.autoDeployBranch, env: project.branchShareEnv ? "shared" : "separate", commentOnPullRequest: project.branchComment, url };
+  return { projectId: project.id, branch: project.autoDeployBranch, env: project.branchShareEnv ? "shared" : "separate", commentOnPullRequest: project.branchComment, domainId: domain?.id ?? null, url };
 }
 
 function envMetadata(projectId: number) {
@@ -68,7 +68,7 @@ function checkedEnvPath(project: Project, requested: string): string {
 export function registerSetupReadTools(server: McpServer, token: ApiToken): void {
   server.registerTool("stackport_get_project_setup", {
     title: "Get project setup",
-    description: "Project branch, separate deployments and their URLs, managed env file paths and key names, Compose inputs and declared ingress targets, and domain IDs and routes. Pull the repository to inspect its Compose file.",
+    description: "Project branch, separate deployments and their project IDs and domains, managed env file paths and key names, Compose inputs and declared ingress targets, and domain IDs and routes. Pass a branch deployment’s projectId to inspect or configure its own deployment. Pull the repository to inspect its Compose file.",
     inputSchema: projectInput,
     annotations: readOnly,
   }, async ({ projectId }) => {
@@ -92,6 +92,7 @@ export function registerSetupReadTools(server: McpServer, token: ApiToken): void
     }
     return data({
       projectId,
+      parentProjectId: project.branchParentId,
       branch: project.autoDeployBranch,
       composeFile: project.composeFile,
       composeFiles: project.availableComposeFiles,
@@ -270,6 +271,9 @@ export function registerSetupWriteTools(server: McpServer, token: ApiToken): voi
     annotations: destructive,
   }, (input) => change(setBranch, input, (project) => {
     if (project.sourceType !== "github") throw new SetupError("Only GitHub projects have a branch.");
+    if (project.branchParentId && project.autoDeployBranch !== input.branch) {
+      throw new SetupError(`This deployment is pinned to ${project.autoDeployBranch}. Create another branch deployment to use ${input.branch}.`);
+    }
     return {
       summary: `Set the branch for "${project.name}" to ${input.branch}.`,
       apply: () => {
@@ -283,7 +287,7 @@ export function registerSetupWriteTools(server: McpServer, token: ApiToken): voi
   const createBranch = "stackport_create_branch_deployment";
   server.registerTool(createBranch, {
     title: "Create branch deployment (destructive)",
-    description: "DESTRUCTIVE: creates a separate deployment and reserves a URL for another branch of a GitHub project. Choose shared or separate env files. Optionally post the URL to its pull request once live. Preview first, then confirm and deploy the returned projectId.",
+    description: "DESTRUCTIVE: creates a separate deployment and reserves a URL for another branch of a GitHub project. Choose shared or separate env files. Optionally post the URL to its pull request once live. Preview first, then confirm. Use the returned projectId with the regular project tools to pull, select Compose, configure env and domain routing, and deploy. For shared env, use the primary projectId to edit env files.",
     inputSchema: { ...writeInput, branch, env: z.enum(["shared", "separate"]), commentOnPullRequest: z.boolean().optional() },
     annotations: destructive,
   }, (input) => change(createBranch, input, (project) => ({
