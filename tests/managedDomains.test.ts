@@ -11,7 +11,8 @@ import {
   addManagedDomain, addManagedProjectDomain, adoptHostnames, getDefaultManagedDomain, getManagedDomain, hostnameFor, listManagedDomains, removeManagedDomain,
   reserveLabel, resolveBaseHostname, setDefaultManagedDomain, slugify, validateLabel,
 } from "../src/modules/ingress/managedDomains";
-import { routedCertificateAlias } from "../src/modules/ingress/nginx/configWriter";
+import { readNginxDocument, routedCertificateAlias, writeNginxTemplate } from "../src/modules/ingress/nginx/configWriter";
+import { parseNginxLine } from "../src/modules/observability/routes/metrics";
 import app from "../src/app";
 
 let server: Server;
@@ -25,7 +26,10 @@ before(async () => {
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   token = issueAuthToken("admin");
 });
-after(() => { server.close(); });
+after(async () => {
+  await new Promise<void>((resolve) => { server.close(() => resolve()); });
+  getDatabase().close();
+});
 
 function reset(): void {
   const db = getDatabase();
@@ -34,6 +38,23 @@ function reset(): void {
 }
 const project = (name: string): number => createProject({ name, sourceType: "upload" }).id;
 const statusOf = (fn: () => unknown): number | null => { try { fn(); return null; } catch (err) { return err instanceof ProjectDomainError ? err.statusCode : -1; } };
+
+test("managed ingress access logs omit OAuth query and referrer while keeping metrics fields", async () => {
+  const current = await readNginxDocument("general");
+  assert.match(current.content, /"\$request_method \$uri \$server_protocol" \$status \$body_bytes_sent "-"/);
+  assert.doesNotMatch(current.content, /"\$request"|\$http_referer/);
+  const legacy = current.content
+    .replace('"$request_method $uri $server_protocol"', '"$request"')
+    .replace('$body_bytes_sent "-"', '$body_bytes_sent "$http_referer"');
+  const migrated = await writeNginxTemplate("general", legacy);
+  assert.equal(migrated.content, current.content);
+  const sample = '127.0.0.1 - - [22/Nov/2026:22:00:00 +0000] "GET /api/auth/mw/callback HTTP/1.1" 303 0 "-" "test-browser" "woi.fixture.invalid" 0.015';
+  const entry = parseNginxLine(sample);
+  assert.deepEqual(
+    [entry?.path, entry?.status, entry?.host, entry?.requestTimeMs],
+    ["/api/auth/mw/callback", 303, "woi.fixture.invalid", 15],
+  );
+});
 
 // ---- labels
 
