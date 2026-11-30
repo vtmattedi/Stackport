@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Cloud, KeyRound } from "lucide-react";
 import { api } from "../../api/client";
-import type { BackupDestination } from "../../api/types";
+import type { BackupScheduleSettings } from "../../api/types";
 import { AppSelect } from "../../components/AppSelect";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { Alert, AlertDescription } from "../../components/ui/alert";
@@ -14,6 +14,7 @@ import { Switch } from "../../components/ui/switch";
 import { Hint, Prose } from "../../components/ui/text";
 import { notify } from "../../lib/notify";
 import { SecretInput } from "./BackupPassphrase";
+import { ExternalBackupArchives } from "./ExternalBackupArchives";
 
 export const B2_PROVIDER = "backblaze-b2";
 
@@ -26,7 +27,7 @@ export function ExternalBackupProviders() {
   </section>;
 }
 
-function BackblazeConnection({ connection, reload }: { connection: BackupDestination | null; reload: () => Promise<unknown> }) {
+function BackblazeConnection({ connection, reload }: { connection: BackupScheduleSettings["b2"]; reload: () => Promise<unknown> }) {
   const credentials = useQuery({ queryKey: ["backup", "provider-credentials"], queryFn: api.listCredentials });
   const options = (credentials.data ?? []).filter((credential) => credential.type === "backblaze_b2")
     .map((credential) => ({ value: String(credential.id), label: credential.alias }));
@@ -40,7 +41,10 @@ function BackblazeConnection({ connection, reload }: { connection: BackupDestina
   const [keyId, setKeyId] = useState("");
   const [secret, setSecret] = useState("");
   const [busy, setBusy] = useState(false);
+  const [connectionResult, setConnectionResult] = useState<{ draft: string; ok: boolean; message: string } | null>(null);
   const confirm = useConfirm();
+  const destination = { region, bucket, prefix, credentialId: Number(credential), enabled };
+  const draft = JSON.stringify(destination);
 
   async function addCredential(event: FormEvent) {
     event.preventDefault();
@@ -60,22 +64,30 @@ function BackblazeConnection({ connection, reload }: { connection: BackupDestina
   async function save(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
+    setConnectionResult(null);
     try {
-      await api.updateBackupSchedule({ b2: { region: region.trim(), bucket: bucket.trim(), prefix: prefix.trim(), credentialId: Number(credential), enabled } });
+      const { b2 } = await api.updateBackupSchedule({ b2: destination });
+      if (b2) { setRegion(b2.region); setBucket(b2.bucket); setPrefix(b2.prefix); }
       await reload();
       notify.success("Backblaze B2 connection saved.");
-    } catch (error) { notify.error(error, "Could not save the connection"); }
+    } catch (error) { setConnectionResult({ draft, ok: false, message: error instanceof Error ? error.message : "Could not save the connection." }); }
     finally { setBusy(false); }
   }
   async function test() {
     setBusy(true);
-    try { await api.testBackupDestination(B2_PROVIDER); notify.success("Backblaze B2 connection verified."); }
-    catch (error) { notify.error(error, "Backblaze B2 connection test failed"); }
+    setConnectionResult(null);
+    try {
+      const { verified } = await api.testBackupDestination(B2_PROVIDER, destination);
+      setConnectionResult({ draft, ok: true, message: verified === "list-and-write"
+        ? "Backblaze B2 listing and upload access verified."
+        : "Backblaze B2 listing access verified." });
+    } catch (error) { setConnectionResult({ draft, ok: false, message: error instanceof Error ? error.message : "Backblaze B2 connection test failed." }); }
     finally { setBusy(false); }
   }
   async function disconnect() {
     if (!(await confirm({ title: "Disconnect Backblaze B2?", description: "This turns off remote uploads and removes the connection. Earlier backups and the saved credential remain available.", confirmLabel: "Disconnect", destructive: true }))) return;
     setBusy(true);
+    setConnectionResult(null);
     try { await api.updateBackupSchedule({ b2: null }); setEnabled(false); await reload(); }
     catch (error) { notify.error(error, "Could not disconnect Backblaze B2"); }
     finally { setBusy(false); }
@@ -98,30 +110,33 @@ function BackblazeConnection({ connection, reload }: { connection: BackupDestina
       </Stack>
     </form>}
     <form onSubmit={save}>
-      <Stack gap={3}>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Region" htmlFor="b2-region"><Input id="b2-region" required placeholder="us-west-004" value={region} onChange={(event) => setRegion(event.target.value)} /></Field>
-          <Field label="Bucket" htmlFor="b2-bucket"><Input id="b2-bucket" required value={bucket} onChange={(event) => setBucket(event.target.value)} /></Field>
-          <Field label="Object prefix (optional)" htmlFor="b2-prefix"><Input id="b2-prefix" value={prefix} onChange={(event) => setPrefix(event.target.value)} /></Field>
-          <Field label="Backblaze B2 credential">
-            <div className="flex flex-wrap gap-2">
-              <AppSelect value={credential} options={[{ value: "", label: "Select credential", disabled: true }, ...options]}
-                onValueChange={(value) => { if (value) setCredential(value); }} />
-              {!adding && <Button type="button" variant="outline" size="sm" onClick={() => setAdding(true)}><KeyRound size={14} />New credential</Button>}
-            </div>
-          </Field>
-        </div>
-        <CheckRow title="Automatically upload scheduled backups" hint="Uploads require list, read and write access. A credential scoped to list and read is enough to restore."
-          control={<Switch checked={enabled} onCheckedChange={setEnabled} aria-label="Automatically upload scheduled backups" />} />
-        {credentials.error && <Alert variant="destructive"><AlertDescription>{credentials.error.message}</AlertDescription></Alert>}
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" size="sm" disabled={busy || !credential}>Save connection</Button>
-          {connection && <>
-            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void test()}>Test saved connection</Button>
-            <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void disconnect()}>Disconnect</Button>
-          </>}
-        </div>
-      </Stack>
+      <fieldset disabled={busy} className="min-w-0">
+        <Stack gap={3}>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Region or S3 endpoint" htmlFor="b2-region"><Input id="b2-region" required placeholder="us-west-004" value={region} onChange={(event) => setRegion(event.target.value)} /></Field>
+            <Field label="Bucket" htmlFor="b2-bucket"><Input id="b2-bucket" required value={bucket} onChange={(event) => setBucket(event.target.value)} /></Field>
+            <Field label="Object prefix (optional)" htmlFor="b2-prefix"><Input id="b2-prefix" value={prefix} onChange={(event) => setPrefix(event.target.value)} /></Field>
+            <Field label="Backblaze B2 credential">
+              <div className="flex flex-wrap gap-2">
+                <AppSelect disabled={busy} value={credential} options={[{ value: "", label: "Select credential", disabled: true }, ...options]}
+                  onValueChange={(value) => { if (value) setCredential(value); }} />
+                {!adding && <Button type="button" variant="outline" size="sm" onClick={() => setAdding(true)}><KeyRound size={14} />New credential</Button>}
+              </div>
+            </Field>
+          </div>
+          <CheckRow title="Automatically upload scheduled backups" hint="Uploads require list, read and write access. A credential scoped to list and read is enough to restore."
+            control={<Switch disabled={busy} checked={enabled} onCheckedChange={setEnabled} aria-label="Automatically upload scheduled backups" />} />
+          {credentials.error && <Alert variant="destructive"><AlertDescription>{credentials.error.message}</AlertDescription></Alert>}
+          {connectionResult?.draft === draft && <Alert variant={connectionResult.ok ? "default" : "destructive"}><AlertDescription>{connectionResult.message}</AlertDescription></Alert>}
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" size="sm" disabled={busy || !credential}>Save connection</Button>
+            <Button type="button" variant="outline" size="sm" disabled={busy || !credential} onClick={() => void test()}>Test connection</Button>
+            {connection && <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void disconnect()}>Disconnect</Button>}
+          </div>
+        </Stack>
+      </fieldset>
     </form>
+    {connection && <ExternalBackupArchives key={connection.revision} provider={B2_PROVIDER} revision={connection.revision} refreshConnection={reload}
+      location={`Saved destination · ${[connection.bucket, connection.prefix].filter(Boolean).join("/")}`} busy={busy} />}
   </Stack>;
 }

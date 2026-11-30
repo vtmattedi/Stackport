@@ -223,7 +223,9 @@ test("a saved provider credential supports recovery without enabling uploads", (
   const credentialId = Number(result.lastInsertRowid);
   const destination = { region: b2.region, bucket: b2.bucket, prefix: b2.prefix, credentialId, enabled: false };
   const settings = save({ passphrase, b2: destination });
-  assert.deepEqual(settings.b2, { ...destination, prefix: "stackport" });
+  const revision = settings.b2?.revision ?? "";
+  assert.match(revision, /^[a-f0-9]{64}$/);
+  assert.deepEqual(settings.b2, { ...destination, prefix: "stackport", revision });
   assert.equal(b2Credentials(db).applicationKey, b2.applicationKey);
   const first = queueBackupNow(db, "configuration", Date.now());
   assert.equal(first.upload_state, "disabled");
@@ -231,8 +233,8 @@ test("a saved provider credential supports recovery without enabling uploads", (
   prepareLegacyBackupStorage(db);
   assert.deepEqual(db.prepare("SELECT b2_region, b2_bucket FROM scheduled_backup_settings").get(), { b2_region: null, b2_bucket: null });
   adoptLegacyBackupStorage(db);
-  assert.deepEqual(getBackupSettings(db).b2, { ...destination, prefix: "stackport" });
-  save({ b2: { ...destination, enabled: true } });
+  assert.deepEqual(getBackupSettings(db).b2, { ...destination, prefix: "stackport", revision });
+  assert.equal(save({ b2: { ...destination, enabled: true } }).b2?.revision, revision);
   const second = queueBackupNow(db, "configuration", Date.now());
   assert.equal(second.upload_state, "pending");
   assert.equal(second.remote_provider, "backblaze-b2");

@@ -1438,7 +1438,7 @@ export interface BackupDestination { region: string; bucket: string; prefix: str
 export interface BackupScheduleSettings {
   schedules: BackupSchedule[];
   passphraseConfigured: boolean;
-  b2: BackupDestination | null;
+  b2: (BackupDestination & { revision: string }) | null;
 }
 export interface BackupScheduleUpdate {
   configuration?: Pick<BackupSchedule, "enabled" | "timeUtc" | "keepCount" | "weekday">;

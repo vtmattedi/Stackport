@@ -80,6 +80,7 @@ import type {
   MoveAuth,
   FullBackupView,
   BackupScheduleSettings,
+  BackupDestination,
   BackupScheduleUpdate,
   ScheduledBackupScope,
   ScheduledBackupRun,
@@ -694,15 +695,24 @@ export const api = {
     request<BackupScheduleSettings>("/backup/scheduled/settings", { method: "PATCH", body: JSON.stringify(settings) }),
   runScheduledBackup: (scope: ScheduledBackupScope, acknowledgeDowntime = false) =>
     request<ScheduledBackupRun>("/backup/scheduled/run", { method: "POST", body: JSON.stringify({ scope, acknowledgeDowntime }) }),
-  testBackupDestination: (provider: string) => request<{ ok: true }>(`/backup/external/${encodeURIComponent(provider)}/test`, { method: "POST" }),
+  testBackupDestination: (provider: string, destination: BackupDestination) =>
+    request<{ ok: true; verified: "list" | "list-and-write" }>(`/backup/external/${encodeURIComponent(provider)}/test`, {
+      method: "POST", body: JSON.stringify({ destination }),
+    }),
   retryBackupUpload: (id: string) => request<{ ok: true }>(`/backup/scheduled/${encodeURIComponent(id)}/retry-upload`, { method: "POST" }),
   scheduledBackupDownloadUrl: (id: string) => `/api/backup/scheduled/${encodeURIComponent(id)}/download`,
   getRestoreStatus: () => request<RestoreStatus>("/backup/restore"),
   getLocalBackupSources: () => request<LocalBackupSource[]>("/backup/restore/sources"),
   selectLocalBackup: (source: LocalBackupSource) => request<{ size: number }>("/backup/restore/local", { method: "POST", body: JSON.stringify({ kind: source.kind, id: source.id }) }),
-  listExternalBackups: (provider: string, cursor?: string | null) => request<{ objects: RemoteBackupObject[]; cursor: string | null }>(`/backup/external/${encodeURIComponent(provider)}/objects${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`),
-  externalBackupDownloadUrl: (provider: string, key: string) => `/api/backup/external/${encodeURIComponent(provider)}/download?key=${encodeURIComponent(key)}`,
-  selectExternalBackup: (provider: string, key: string) => request<{ size: number }>(`/backup/restore/external/${encodeURIComponent(provider)}`, { method: "POST", body: JSON.stringify({ key }) }),
+  listExternalBackups: (provider: string, revision: string, cursor?: string) => {
+    const search = new URLSearchParams({ revision });
+    if (cursor) search.set("cursor", cursor);
+    return request<{ objects: RemoteBackupObject[]; cursor: string | null }>(`/backup/external/${encodeURIComponent(provider)}/objects?${search}`);
+  },
+  externalBackupDownloadUrl: (provider: string, key: string, revision: string) =>
+    `/api/backup/external/${encodeURIComponent(provider)}/download?${new URLSearchParams({ key, revision })}`,
+  selectExternalBackup: (provider: string, key: string, revision: string) => request<{ size: number }>(
+    `/backup/restore/external/${encodeURIComponent(provider)}`, { method: "POST", body: JSON.stringify({ key, revision }) }),
   inspectRestore: (passphrase: string) => request<RestorePreview>("/backup/restore/inspect", { method: "POST", body: JSON.stringify({ passphrase }) }),
   confirmRestore: (input: { previewId: string; passphrase: string; mode: "recover" | "clone"; confirm: string }) => request<{ launched: true }>("/backup/restore/confirm", { method: "POST", body: JSON.stringify(input) }),
   finishRestoreProjects: (passphrase: string) => request<unknown>("/backup/restore/projects", { method: "POST", body: JSON.stringify({ passphrase }) }),

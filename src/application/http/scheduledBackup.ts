@@ -9,7 +9,7 @@ import { restorePlanExists } from "../../modules/backup/backupFiles";
 import { scheduledBackupWorker, scheduledDownload } from "../../modules/backup/scheduledBackups";
 import { backupRunHistory, backupRunView, queueBackupNow, retryBackupUpload } from "../../modules/backup/scheduledRuns";
 import {
-  BACKUP_SCOPES, backupPassphrase, backupSettingsInput, currentB2Target, getBackupSettings, saveBackupSettings,
+  BACKUP_SCOPES, backupPassphrase, currentB2Target, getBackupSettings, parseBackupSettings, saveBackupSettings,
   ScheduledBackupError,
 } from "../../modules/backup/scheduledSettings";
 import { auditLog, logger } from "../../shared/logger";
@@ -35,9 +35,7 @@ router.get("/", (_req, res) => {
 
 router.patch("/settings", (req, res) => {
   try {
-    const parsed = backupSettingsInput.safeParse(req.body);
-    if (!parsed.success) throw new ScheduledBackupError(400, "Check the schedule, retention, passphrase, and Backblaze B2 fields.");
-    const saved = saveBackupSettings(getDatabase(), parsed.data, Date.now());
+    const saved = saveBackupSettings(getDatabase(), parseBackupSettings(req.body), Date.now());
     auditLog(req.user ?? "unknown", "scheduled-backup.settings", "backup", "ok");
     scheduledBackupWorker.wake();
     res.json(saved);

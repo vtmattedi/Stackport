@@ -76,20 +76,24 @@ router.post("/restore/local", requireAuth, async (req, res) => {
   finally { stream.destroy(); }
 });
 router.get("/external/:provider/objects", requireAuth, async (req: Request<{ provider: string }>, res) => {
-  try { res.json(await externalBackupStorage(getDatabase(), req.params.provider).list(text(req.query.cursor).slice(0, 4096) || undefined)); }
+  try {
+    const storage = externalBackupStorage(getDatabase(), req.params.provider, { expectedRevision: req.query.revision });
+    res.set("Cache-Control", "no-store").json(await storage.list(text(req.query.cursor).slice(0, 4096) || undefined));
+  }
   catch (error) { fail(res, error); }
 });
 router.post("/external/:provider/test", requireAuth, async (req: Request<{ provider: string }>, res) => {
   try {
-    await testExternalBackupStorage(getDatabase(), req.params.provider);
-    res.json({ ok: true });
+    const verified = await testExternalBackupStorage(getDatabase(), req.params.provider, req.body?.destination);
+    res.json({ ok: true, verified });
   } catch (error) { fail(res, error); }
 });
 router.get("/external/:provider/download", requireAuth, async (req: Request<{ provider: string }>, res) => {
   const controller = new AbortController();
   res.once("close", () => controller.abort());
   try {
-    const archive = await externalBackupStorage(getDatabase(), req.params.provider).download(text(req.query.key), controller.signal);
+    const storage = externalBackupStorage(getDatabase(), req.params.provider, { expectedRevision: req.query.revision });
+    const archive = await storage.download(text(req.query.key), controller.signal);
     try {
       res.set("Cache-Control", "no-store").attachment(archive.name).type("application/octet-stream");
       if (archive.size !== null) res.set("Content-Length", String(archive.size));
@@ -101,7 +105,8 @@ router.post("/restore/external/:provider", requireAuth, async (req: Request<{ pr
   const controller = new AbortController();
   res.once("close", () => controller.abort());
   try {
-    const archive = await externalBackupStorage(getDatabase(), req.params.provider).download(text(req.body?.key), controller.signal);
+    const storage = externalBackupStorage(getDatabase(), req.params.provider, { expectedRevision: req.body?.revision });
+    const archive = await storage.download(text(req.body?.key), controller.signal);
     try { res.json(await receiveUpload(archive.stream, archive.size)); }
     finally { archive.close(); }
   } catch (error) { if (!res.destroyed) fail(res, error); }
