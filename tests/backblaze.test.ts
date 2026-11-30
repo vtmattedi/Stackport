@@ -7,7 +7,11 @@ import { createServer, type IncomingMessage } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AddressInfo } from "node:net";
 import { S3Client } from "@aws-sdk/client-s3";
+import app from "../src/app";
+import { closeDatabase, initializeDatabase } from "../src/config/database";
 import { config } from "../src/config/env";
+import { issueAuthToken } from "../src/modules/identity/sessions";
+import { encryptSecret } from "../src/shared/crypto";
 import { backblazeDeps, downloadB2Backup, listB2Backups, testB2, uploadBackupToB2 } from "../src/modules/backup/backblaze";
 import { sha256Backup } from "../src/modules/backup/backupFiles";
 
@@ -122,6 +126,67 @@ test("B2 transfer streams a multipart archive, verifies metadata, and reuses an 
       assert.equal(Buffer.concat(chunks).toString(), "archive");
     } finally { recovery.close(); }
     await assert.rejects(() => downloadB2Backup(settings, "outside/other-file", AbortSignal.timeout(5000)), /configured bucket and prefix/);
+    const db = initializeDatabase();
+    const credentialId = Number(db.prepare("INSERT INTO credentials (type, alias, username, secret_enc) VALUES ('backblaze_b2', 'fixture-storage', ?, ?)")
+      .run(settings.keyId, encryptSecret(settings.applicationKey)).lastInsertRowid);
+    const dashboard = app.listen(0, "127.0.0.1");
+    await new Promise<void>((resolve) => dashboard.once("listening", resolve));
+    try {
+      const token = issueAuthToken("admin");
+      const base = `http://127.0.0.1:${(dashboard.address() as AddressInfo).port}/api/backup`;
+      const call = (route: string, method = "GET", body?: unknown) => fetch(base + route, {
+        method, headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      const destination = { region: "https://s3.us-west-004.backblazeb2.com/", bucket: "Fixture.Bucket", prefix: "/instance/", credentialId, enabled: false };
+      const badRegion = await call("/scheduled/settings", "PATCH", { b2: { ...destination, region: "https://s3.us-west-004.backblazeb2.com.example.test" } });
+      assert.equal(badRegion.status, 400);
+      assert.match(((await badRegion.json()) as { error: string }).error, /Backblaze B2 region/);
+      const badBucket = await call("/scheduled/settings", "PATCH", { b2: { ...destination, bucket: "fixture..bucket" } });
+      assert.equal(badBucket.status, 400);
+      assert.match(((await badBucket.json()) as { error: string }).error, /bucket name/);
+      const badPrefix = await call("/scheduled/settings", "PATCH", { b2: { ...destination, prefix: "\ud800" } });
+      assert.equal(badPrefix.status, 400);
+      assert.match(((await badPrefix.json()) as { error: string }).error, /object prefix/);
+
+      const abortedBeforeTests = aborted;
+      const readOnly = await call("/external/backblaze-b2/test", "POST", { destination });
+      assert.equal(readOnly.status, 200);
+      assert.deepEqual(await readOnly.json(), { ok: true, verified: "list" });
+      assert.equal(aborted, abortedBeforeTests);
+      assert.equal((await call("/external/backblaze-b2/objects")).status, 409, "testing a draft does not connect the provider");
+      const writable = await call("/external/backblaze-b2/test", "POST", { destination: { ...destination, enabled: true } });
+      assert.equal(writable.status, 200);
+      assert.deepEqual(await writable.json(), { ok: true, verified: "list-and-write" });
+      assert.equal(aborted, abortedBeforeTests + 1);
+
+      const saved = await call("/scheduled/settings", "PATCH", { b2: destination });
+      assert.equal(saved.status, 200);
+      const connection = ((await saved.json()) as { b2: { revision: string } }).b2;
+      const { revision } = connection;
+      assert.match(revision, /^[a-f0-9]{64}$/);
+      assert.deepEqual(connection, { region: "us-west-004", bucket: "fixture.bucket", prefix: "instance", credentialId, enabled: false, revision });
+      const listed = await call(`/external/backblaze-b2/objects?cursor=page-2&revision=${revision}`);
+      assert.equal(listed.status, 200);
+      assert.deepEqual(await listed.json(), { objects: [{ key: recoverableKey, size: 7, modifiedAt: null }], cursor: null });
+
+      const changed = await call("/scheduled/settings", "PATCH", { b2: { ...destination, bucket: "fixture.other" } });
+      assert.equal(changed.status, 200);
+      assert.notEqual(((await changed.json()) as { b2: { revision: string } }).b2.revision, revision);
+      const stale = [
+        await call(`/external/backblaze-b2/objects?revision=${revision}`),
+        await call(`/external/backblaze-b2/download?key=${encodeURIComponent(recoverableKey)}&revision=${revision}`),
+        await call("/restore/external/backblaze-b2", "POST", { key: recoverableKey, revision }),
+      ];
+      for (const response of stale) {
+        assert.equal(response.status, 409);
+        assert.match(((await response.json()) as { error: string }).error, /destination changed/);
+      }
+    } finally {
+      dashboard.closeAllConnections();
+      await new Promise<void>((resolve) => dashboard.close(() => resolve()));
+      closeDatabase();
+    }
     assert.deepEqual(failures, []);
   } finally {
     backblazeDeps.client = original;

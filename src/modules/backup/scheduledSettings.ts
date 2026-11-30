@@ -1,6 +1,6 @@
 import type Database from "better-sqlite3";
 import { z } from "zod";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { decryptSecret, encryptSecret } from "../../shared/crypto";
 
 export const BACKUP_SCOPES = ["configuration", "full"] as const;
@@ -15,12 +15,28 @@ const scheduleFields = {
 };
 
 const b2Destination = z.object({
-  region: z.string().regex(/^[a-z]{2}-[a-z]{2,16}-\d{3}$/),
-  bucket: z.string().regex(/^[a-z0-9][a-z0-9-]{4,61}[a-z0-9]$/),
-  prefix: z.string().max(200).regex(/^[A-Za-z0-9._/-]*$/)
-    .transform((value) => value.replace(/\/+$/, ""))
-    .refine((value) => !value || value.split("/").every((part) => part && part !== "." && part !== "..")),
+  region: z.string({ required_error: "Enter the Backblaze B2 region or S3 endpoint." }).trim().toLowerCase()
+    .transform((value) => /^(?:https:\/\/)?s3\.([a-z0-9-]+)\.backblazeb2\.com\/?$/.exec(value)?.[1] ?? value)
+    .refine((value) => /^[a-z]{2}-[a-z]{2,16}-\d{3}$/.test(value), "Enter a Backblaze B2 region such as us-west-004 or paste its standard S3 endpoint."),
+  bucket: z.string({ required_error: "Enter the Backblaze B2 bucket name." }).trim().toLowerCase()
+    .refine((value) => /^[a-z0-9][a-z0-9.-]{4,61}[a-z0-9]$/.test(value) && !value.includes("..") && !/^\d+\.\d+\.\d+\.\d+$/.test(value),
+      "Enter the Backblaze B2 bucket name (6–63 letters, numbers, periods, or hyphens)."),
+  prefix: z.string().trim().max(200, "The object prefix must be at most 200 characters.")
+    .transform((value) => value.replace(/^\/+|\/+$/g, ""))
+    .refine((value) => !value || (!value.includes("\\") && !/\p{Surrogate}/u.test(value) && [...value].every((char) => char >= " " && char !== "\x7f")
+      && value.split("/").every((part) => part && part !== "." && part !== "..")),
+    "Use a folder-style object prefix such as backups/production, with no empty, . or .. segments.").default(""),
 });
+
+export const backupDestinationInput = b2Destination.extend({
+  credentialId: z.number({ invalid_type_error: "Select a saved Backblaze B2 credential.", required_error: "Select a saved Backblaze B2 credential." }).int().positive("Select a saved Backblaze B2 credential."),
+  enabled: z.boolean(),
+}).strict();
+
+const legacyB2Destination = b2Destination.extend({
+  keyId: z.string().trim().min(1).max(256),
+  applicationKey: z.string().trim().min(1).max(1024).optional(),
+}).strict();
 
 export const backupSettingsInput = z.object({
   configuration: z.object(scheduleFields).optional(),
@@ -30,13 +46,7 @@ export const backupSettingsInput = z.object({
     acknowledgeDowntime: z.boolean(),
   }).optional(),
   passphrase: z.string().min(12).max(1024).optional(),
-  b2: z.union([b2Destination.extend({
-    credentialId: z.number().int().positive(),
-    enabled: z.boolean(),
-  }).strict(), b2Destination.extend({
-    keyId: z.string().trim().min(1).max(256),
-    applicationKey: z.string().trim().min(1).max(1024).optional(),
-  }).strict()]).nullable().optional(),
+  b2: z.union([backupDestinationInput, legacyB2Destination]).nullable().optional(),
 }).strict();
 
 type SettingsInput = z.infer<typeof backupSettingsInput>;
@@ -49,7 +59,7 @@ export interface BackupSchedule {
 interface BackupSettingsView {
   schedules: BackupSchedule[];
   passphraseConfigured: boolean;
-  b2: (B2Target & { credentialId: number; enabled: boolean }) | null;
+  b2: (B2Target & { credentialId: number; enabled: boolean; revision: string }) | null;
 }
 interface SettingsRow {
   passphrase_enc: string | null; b2_region: string | null; b2_bucket: string | null;
@@ -62,6 +72,27 @@ interface ScheduleRow {
 
 export class ScheduledBackupError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
+}
+
+function parseB2<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, input: unknown): T {
+  const parsed = schema.safeParse(input);
+  if (parsed.success) return parsed.data;
+  throw new ScheduledBackupError(400, parsed.error.issues[0]?.message ?? "Check the Backblaze B2 connection fields.");
+}
+
+export function parseBackupDestination(input: unknown): z.infer<typeof backupDestinationInput> {
+  return parseB2(backupDestinationInput, input);
+}
+
+export function parseBackupSettings(input: unknown): SettingsInput {
+  const parsed = backupSettingsInput.safeParse(input);
+  if (parsed.success) return parsed.data;
+  if (typeof input === "object" && input && "b2" in input && input.b2 != null) {
+    const b2 = input.b2;
+    if (typeof b2 === "object" && "keyId" in b2) parseB2(legacyB2Destination, b2);
+    else parseBackupDestination(b2);
+  }
+  throw new ScheduledBackupError(400, "Check the backup schedule, retention, and passphrase fields.");
 }
 
 /** The tables are deliberately empty after a portable restore. Recreate disabled defaults. */
@@ -101,12 +132,19 @@ function targetOf(row: SettingsRow): B2Target | null {
   return row.b2_region && row.b2_bucket ? { region: row.b2_region, bucket: row.b2_bucket, prefix: row.b2_prefix ?? "" } : null;
 }
 
+function b2Connection(row: SettingsRow): BackupSettingsView["b2"] {
+  const target = targetOf(row);
+  if (!target || !row.b2_credential_id) return null;
+  const credentialId = row.b2_credential_id;
+  const revision = createHash("sha256").update(JSON.stringify([target.region, target.bucket, target.prefix, credentialId])).digest("hex");
+  return { ...target, credentialId, enabled: !!row.b2_enabled, revision };
+}
+
 export function getBackupSettings(db: Database.Database): BackupSettingsView {
   const row = settingsRow(db);
-  const target = targetOf(row);
   return {
     schedules: getBackupSchedules(db), passphraseConfigured: Boolean(row.passphrase_enc),
-    b2: target && row.b2_credential_id ? { ...target, credentialId: row.b2_credential_id, enabled: !!row.b2_enabled } : null,
+    b2: b2Connection(row),
   };
 }
 
@@ -121,12 +159,15 @@ export function backupPassphrase(db: Database.Database): string {
   try { return decryptSecret(encrypted); } catch { throw new ScheduledBackupError(409, "The saved archive passphrase cannot be decrypted. Restore the encryption key or save a new passphrase."); }
 }
 
-export function b2Credentials(db: Database.Database): B2Credentials {
-  const row = settingsRow(db);
-  const target = targetOf(row);
-  const credential = b2Credential(db, row.b2_credential_id);
+export function b2Credentials(db: Database.Database, draft?: z.infer<typeof backupDestinationInput>, expectedRevision?: unknown): B2Credentials {
+  const target = draft ?? b2Connection(settingsRow(db));
+  if (expectedRevision !== undefined && (!target || !("revision" in target) || target.revision !== expectedRevision)) {
+    throw new ScheduledBackupError(409, "The saved backup destination changed. Reopen the backup list before continuing.");
+  }
+  const credential = b2Credential(db, target?.credentialId ?? null);
+  if (draft && !credential) throw new ScheduledBackupError(400, "Select a saved Backblaze B2 credential.");
   if (!target || !credential) throw new ScheduledBackupError(409, "Configure Backblaze B2 first.");
-  try { return { ...target, keyId: credential.username, applicationKey: decryptSecret(credential.secret_enc) }; }
+  try { return { region: target.region, bucket: target.bucket, prefix: target.prefix, keyId: credential.username, applicationKey: decryptSecret(credential.secret_enc) }; }
   catch { throw new ScheduledBackupError(409, "The saved Backblaze B2 key cannot be decrypted. Restore the encryption key or enter the key again."); }
 }
 

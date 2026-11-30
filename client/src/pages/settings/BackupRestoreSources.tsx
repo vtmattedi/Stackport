@@ -1,8 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Download } from "lucide-react";
 import { api } from "../../api/client";
-import type { RemoteBackupObject } from "../../api/types";
 import { AppSelect } from "../../components/AppSelect";
 import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
@@ -10,8 +8,9 @@ import { Field } from "../../components/ui/field";
 import { Input } from "../../components/ui/input";
 import { Stack } from "../../components/ui/stack";
 import { Hint } from "../../components/ui/text";
-import { notify } from "../../lib/notify";
+
 import { B2_PROVIDER } from "./ExternalBackupProviders";
+import { ExternalBackupArchives } from "./ExternalBackupArchives";
 
 type Source = "file" | "local" | "external";
 
@@ -21,21 +20,8 @@ export function BackupRestoreSources({ busy, canCheck, upload, stage, showProvid
 }) {
   const [source, setSource] = useState<Source>("file");
   const [file, setFile] = useState<File | null>(null);
-  const [objects, setObjects] = useState<RemoteBackupObject[] | null>(null);
-  const [cursor, setCursor] = useState<string | null>(null);
-  const [listing, setListing] = useState(false);
   const local = useQuery({ queryKey: ["backup", "restore-sources"], queryFn: api.getLocalBackupSources, enabled: source === "local" });
   const status = useQuery({ queryKey: ["backup", "scheduled"], queryFn: api.getScheduledBackups, enabled: source === "external" });
-
-  async function list(next?: string) {
-    setListing(true);
-    try {
-      const result = await api.listExternalBackups(B2_PROVIDER, next);
-      setObjects((previous) => next ? [...(previous ?? []), ...result.objects] : result.objects);
-      setCursor(result.cursor);
-    } catch (error) { notify.error(error, "Could not list external backups"); }
-    finally { setListing(false); }
-  }
 
   return <Stack gap={3}>
     <Field label="Backup source">
@@ -61,20 +47,10 @@ export function BackupRestoreSources({ busy, canCheck, upload, stage, showProvid
     </>}
     {source === "external" && <>
       {status.error && <Alert variant="destructive"><AlertDescription>{status.error.message}</AlertDescription></Alert>}
-      {status.data?.settings.b2 ? <>
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm">Backblaze B2 · {status.data.settings.b2.bucket}</span>
-          <Button type="button" variant="outline" size="sm" disabled={listing || busy} onClick={() => void list()}>List backups</Button>
-        </div>
-        {objects?.length === 0 && <Hint>{cursor ? "No Stackport archives on this page." : "No Stackport archives found under this prefix."}</Hint>}
-        {objects?.map((object) => <div key={object.key} className="flex flex-wrap items-center gap-2 rounded border border-[var(--border)] p-2 text-sm">
-          <span className="min-w-0 break-all">{object.key}</span>
-          {object.modifiedAt && <Hint>{new Date(object.modifiedAt).toLocaleString()}</Hint>}
-          <Button type="button" variant="outline" size="sm" disabled={busy || !canCheck} onClick={() => void stage(() => api.selectExternalBackup(B2_PROVIDER, object.key))}>Check backup</Button>
-          <Button asChild variant="ghost" size="sm"><a href={api.externalBackupDownloadUrl(B2_PROVIDER, object.key)} download><Download size={14} />Download</a></Button>
-        </div>)}
-        {cursor && <div><Button type="button" variant="outline" size="sm" disabled={listing || busy} onClick={() => void list(cursor)}>Load more</Button></div>}
-      </> : <div>
+      {status.data?.settings.b2 ? <ExternalBackupArchives key={status.data.settings.b2.revision} provider={B2_PROVIDER}
+        revision={status.data.settings.b2.revision} refreshConnection={status.refetch}
+        location={`Backblaze B2 · ${[status.data.settings.b2.bucket, status.data.settings.b2.prefix].filter(Boolean).join("/")}`}
+        busy={busy} canCheck={canCheck} onCheck={(key, revision) => void stage(() => api.selectExternalBackup(B2_PROVIDER, key, revision))} /> : <div>
         <Hint>{status.isFetching ? "Loading provider settings…" : "Connect an external provider to list its backups."}</Hint>
         <Button type="button" variant="outline" size="sm" onClick={showProviders}>External providers</Button>
       </div>}
