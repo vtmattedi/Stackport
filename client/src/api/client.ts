@@ -86,6 +86,8 @@ import type {
   ScheduledBackupStatus,
   RestorePreview,
   RestoreStatus,
+  LocalBackupSource,
+  RemoteBackupObject,
   MoveDomains,
   MoveGithubAuth,
   MoveEndpoint,
@@ -489,7 +491,7 @@ export const api = {
 
   // Credentials
   listCredentials: () => request<Credential[]>("/credentials"),
-  createCredential: (data: { type: "github" | "webhook" | "api_key"; alias: string; username?: string; headerName?: string; secret: string; description?: string }) =>
+  createCredential: (data: { type: "github" | "webhook" | "api_key" | "backblaze_b2"; alias: string; username?: string; headerName?: string; secret: string; description?: string }) =>
     request<Credential>("/credentials", { method: "POST", body: JSON.stringify(data) }),
   setDefaultCredential: (id: number) =>
     request<Credential>(`/credentials/${id}/default`, { method: "POST" }),
@@ -692,12 +694,17 @@ export const api = {
     request<BackupScheduleSettings>("/backup/scheduled/settings", { method: "PATCH", body: JSON.stringify(settings) }),
   runScheduledBackup: (scope: ScheduledBackupScope, acknowledgeDowntime = false) =>
     request<ScheduledBackupRun>("/backup/scheduled/run", { method: "POST", body: JSON.stringify({ scope, acknowledgeDowntime }) }),
-  testBackupDestination: () => request<{ ok: true }>("/backup/scheduled/b2/test", { method: "POST" }),
+  testBackupDestination: (provider: string) => request<{ ok: true }>(`/backup/external/${encodeURIComponent(provider)}/test`, { method: "POST" }),
   retryBackupUpload: (id: string) => request<{ ok: true }>(`/backup/scheduled/${encodeURIComponent(id)}/retry-upload`, { method: "POST" }),
   scheduledBackupDownloadUrl: (id: string) => `/api/backup/scheduled/${encodeURIComponent(id)}/download`,
   getRestoreStatus: () => request<RestoreStatus>("/backup/restore"),
+  getLocalBackupSources: () => request<LocalBackupSource[]>("/backup/restore/sources"),
+  selectLocalBackup: (source: LocalBackupSource) => request<{ size: number }>("/backup/restore/local", { method: "POST", body: JSON.stringify({ kind: source.kind, id: source.id }) }),
+  listExternalBackups: (provider: string, cursor?: string | null) => request<{ objects: RemoteBackupObject[]; cursor: string | null }>(`/backup/external/${encodeURIComponent(provider)}/objects${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`),
+  externalBackupDownloadUrl: (provider: string, key: string) => `/api/backup/external/${encodeURIComponent(provider)}/download?key=${encodeURIComponent(key)}`,
+  selectExternalBackup: (provider: string, key: string) => request<{ size: number }>(`/backup/restore/external/${encodeURIComponent(provider)}`, { method: "POST", body: JSON.stringify({ key }) }),
   inspectRestore: (passphrase: string) => request<RestorePreview>("/backup/restore/inspect", { method: "POST", body: JSON.stringify({ passphrase }) }),
-  confirmRestore: (input: { passphrase: string; mode: "recover" | "clone"; confirm: string }) => request<{ launched: true }>("/backup/restore/confirm", { method: "POST", body: JSON.stringify(input) }),
+  confirmRestore: (input: { previewId: string; passphrase: string; mode: "recover" | "clone"; confirm: string }) => request<{ launched: true }>("/backup/restore/confirm", { method: "POST", body: JSON.stringify(input) }),
   finishRestoreProjects: (passphrase: string) => request<unknown>("/backup/restore/projects", { method: "POST", body: JSON.stringify({ passphrase }) }),
   cancelRestore: () => request<{ ok: boolean }>("/backup/restore", { method: "DELETE" }),
   getMoves: () => request<{ moves: MoveRun[] }>("/peers/moves"),

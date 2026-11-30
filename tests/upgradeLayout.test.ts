@@ -50,3 +50,16 @@ test("upgrade app launcher supports old images and prefers the canonical module 
     });
   }
 });
+
+test("the host restore consumes the original UTF-8 passphrase bytes", { skip: process.platform === "win32" }, () => {
+  const host = path.resolve(__dirname, "../stackport.sh");
+  fixture(directory => {
+    const passphrase = `  ${"é".repeat(600)}\nline two\n`;
+    write(directory, "handoff", passphrase);
+    const result = execFileSync("bash", ["-c", 'source "$1"; unset STACKPORT_BACKUP_PASSPHRASE; backup_passphrase; printf "%s" "$STACKPORT_BACKUP_PASSPHRASE"', "fixture", host], {
+      env: { ...process.env, ETC_DIR: directory, VAR_DIR: directory, STACKPORT_BACKUP_PASSPHRASE_FILE: path.join(directory, "handoff") },
+    });
+    assert.deepEqual(result, Buffer.from(passphrase));
+    assert.equal(fs.existsSync(path.join(directory, "handoff")), false);
+  });
+});

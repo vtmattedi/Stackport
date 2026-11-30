@@ -848,6 +848,25 @@ rollback_stackport() {
   rolled_from="$(running_image_id)"
   log "rolling back StackPort: ${current:0:7} -> ${previous:0:7}"
 
+  if git -C "$APP_DIR" show "${previous}:package.json" | grep -Eq '"version"[[:space:]]*:[[:space:]]*"1\.5\.0"' &&
+     git -C "$APP_DIR" cat-file -e "${current}:src/migrations/030_backup_provider_credentials.ts" 2>/dev/null; then
+    compose stop stackport || return 1
+    if ! docker run --rm --network none --user "${STACKPORT_UID:-1000}:${STACKPORT_GID:-1000}" \
+        --mount "type=bind,src=$VAR_DIR/data,dst=/app/data" --entrypoint node "${rolled_from:-$APP_IMAGE}" -e '
+          const Database = require("better-sqlite3");
+          const db = new Database("/app/data/stackport.sqlite", { fileMustExist: true, timeout: 15000 });
+          try {
+            if (db.pragma("user_version", { simple: true }) >= 30) {
+              require("./dist/modules/backup/legacyStorage").prepareLegacyBackupStorage(db);
+            }
+          } finally { db.close(); }
+        '; then
+      error "could not prepare backup credentials for rollback"
+      compose up -d --no-build stackport || true
+      return 1
+    fi
+  fi
+
   git -C "$APP_DIR" checkout --quiet "$previous"
   if docker image inspect "$PREVIOUS_IMAGE" >/dev/null 2>&1; then
     swap_to_image "$PREVIOUS_IMAGE" app-only || true
@@ -1106,11 +1125,11 @@ backup_passphrase() {
   local mode="${1:-}" first second file
   [[ -n "${STACKPORT_BACKUP_PASSPHRASE:-}" ]] && return 0
   # The dashboard's restore hands the passphrase over in a file (it must not be in an argument list or `docker inspect`): read once, then removed.
-  # The file sits in the app's data directory, which the app owns, so it is read as a plain file only, and no more than a passphrase's worth.
+  # Read the whole regular file without trimming whitespace or truncating a multibyte passphrase.
   file="${STACKPORT_BACKUP_PASSPHRASE_FILE:-}"
   if [[ -n "$file" ]]; then
     if [[ -f "$file" && ! -L "$file" ]]; then
-      first="$(head -c 1024 "$file" | head -n 1)"
+      IFS= read -r -d '' first < "$file" || true
       rm -f "$file"
       [[ -n "$first" ]] || { error "the passphrase file is empty"; exit 1; }
       export STACKPORT_BACKUP_PASSPHRASE="$first"

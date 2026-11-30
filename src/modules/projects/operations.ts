@@ -452,7 +452,7 @@ function parseOptionalBranch(value: unknown, fallback: string | null): string | 
 
 function ensureCredentialExists(credentialId: number | null): void {
   if (credentialId === null) return;
-  if (!getDatabase().prepare("SELECT id FROM credentials WHERE id = ?").get(credentialId)) {
+  if (!getDatabase().prepare("SELECT id FROM credentials WHERE id = ? AND type <> 'backblaze_b2'").get(credentialId)) {
     throw new ProjectAdminError(400, "Credential not found");
   }
 }

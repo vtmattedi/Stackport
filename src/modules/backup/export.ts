@@ -48,6 +48,14 @@ export function scrubDatabase(db: Database.Database, level: BackupLevel): ScrubR
       report.tables[table] = { kept: after, dropped: before - after };
     }
   })();
+  db.pragma("foreign_keys = ON");
+  // Clear references to offsite credentials using the schema's ON DELETE actions.
+  if (report.tables["credentials"]) {
+    const { changes } = db.prepare("DELETE FROM credentials WHERE type = 'backblaze_b2'").run();
+    report.tables["credentials"].kept -= changes;
+    report.tables["credentials"].dropped += changes;
+  }
+  if ((db.pragma("foreign_key_check") as unknown[]).length) throw new Error("The backup database contains broken references and cannot be restored.");
   db.exec("VACUUM");
   return report;
 }

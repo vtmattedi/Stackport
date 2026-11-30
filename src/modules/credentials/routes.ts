@@ -30,17 +30,21 @@ router.post("/", requireAuth, (req: Request, res: Response): void => {
     return;
   }
 
-  const credentialType = type === "github" ? "github" : type === "webhook" ? "webhook" : type === "api_key" ? "api_key" : null;
+  const credentialType = type === "github" || type === "webhook" || type === "api_key" || type === "backblaze_b2" ? type : null;
   if (!credentialType) {
-    res.status(400).json({ error: "type must be github, webhook, or api_key" });
+    res.status(400).json({ error: "Unsupported credential type" });
     return;
   }
 
-  const usernameVal = typeof username === "string" && username.trim() ? username.trim().slice(0, 100) : null;
+  const usernameVal = typeof username === "string" && username.trim() ? username.trim().slice(0, credentialType === "backblaze_b2" ? 256 : 100) : null;
   const headerVal = typeof headerName === "string" && headerName.trim() ? headerName.trim().slice(0, 100) : null;
 
   if (credentialType === "github" && !usernameVal) {
     res.status(400).json({ error: "username is required for GitHub credentials" });
+    return;
+  }
+  if (credentialType === "backblaze_b2" && (!usernameVal || typeof username !== "string" || username.trim().length > 256)) {
+    res.status(400).json({ error: "Enter the Backblaze B2 application key ID" });
     return;
   }
 
@@ -49,7 +53,7 @@ router.post("/", requireAuth, (req: Request, res: Response): void => {
     return;
   }
 
-  if (typeof secret !== "string" || secret.trim().length === 0) {
+  if (typeof secret !== "string" || secret.trim().length === 0 || (credentialType === "backblaze_b2" && secret.trim().length > 1024)) {
     res.status(400).json({ error: "secret is required" });
     return;
   }
@@ -70,7 +74,7 @@ router.post("/", requireAuth, (req: Request, res: Response): void => {
     .prepare(
       "INSERT INTO credentials (type, alias, username, header_name, secret_enc, is_default, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
     )
-    .run(credentialType, alias, credentialType === "github" ? usernameVal : null, credentialType === "webhook" ? headerVal : null, encryptSecret(secret.trim()), 0, desc, now, now);
+    .run(credentialType, alias, credentialType === "github" || credentialType === "backblaze_b2" ? usernameVal : null, credentialType === "webhook" ? headerVal : null, encryptSecret(secret.trim()), 0, desc, now, now);
 
   const saved = db
     .prepare("SELECT * FROM credentials WHERE id = ?")
@@ -113,6 +117,10 @@ router.delete("/:id", requireAuth, (req: Request<{ id: string }>, res: Response)
   const db = getDatabase();
   const row = db.prepare("SELECT * FROM credentials WHERE id = ?").get(id) as CredentialRow | undefined;
   if (!row) { res.status(404).json({ error: "Credential not found" }); return; }
+  if (row.type === "backblaze_b2" && db.prepare("SELECT 1 FROM scheduled_backup_settings WHERE b2_credential_id = ?").get(id)) {
+    res.status(409).json({ error: "Disconnect or replace this backup provider credential before deleting it." });
+    return;
+  }
 
   // Detach any projects using this credential before deletion
   db.prepare("UPDATE projects SET credential_id = NULL WHERE credential_id = ?").run(id);

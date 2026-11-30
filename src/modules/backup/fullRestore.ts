@@ -1,7 +1,10 @@
 /* eslint-disable security/detect-non-literal-fs-filename -- paths are Stackport's own data directory and names it generated or validated. */
 import { execFile } from "child_process";
+import { randomUUID } from "node:crypto";
 import fs from "fs";
 import path from "path";
+import { Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { promisify } from "util";
 import type Database from "better-sqlite3";
 import { config } from "../../config/env";
@@ -16,12 +19,13 @@ import { listProjectDomains, setProjectDomainSsl } from "../ingress/domains";
 import { writeNginxConfig } from "../ingress/nginx/configWriter";
 import { currentImage, updaterRunArgs } from "../maintenance/selfUpdate";
 import { ArchiveError, readArchiveAsync, readEntryBufferAsync, writeEntryToAsync } from "./archive";
-import { restoreDir } from "./backupFiles";
+import { backupWriteGuard, ensureBackupSpace, restoreDir } from "./backupFiles";
 export { restoreDir } from "./backupFiles";
 import { FULL_FORMAT, FULL_MANIFEST, INSTANCE_PART, type FullManifest, type FullProject } from "./fullBackup";
 import { INSTANCE_NAME_KEY } from "./instance";
 import { importProject, legacyProjectStorageNotes, type ImportProjectResult } from "./projectArchive";
-import { describeInstallation, verifyArchive, type CurrentInstallation, type Finding, type RestoreMode } from "./restore";
+import { describeInstallation, RestoreRefused, type CurrentInstallation, type Finding, type RestoreMode } from "./restore";
+import { verifyInWorker } from "./backupWorkers";
 import { DockerVolumeEngine, type VolumeEngine } from "./volumeEngine";
 
 /**
@@ -84,36 +88,47 @@ export const restoreDeps = {
 
 // ── 1. upload and inspect ──────────────────────────────────────────────────
 
+let stagingInput = false;
+let launchingHost = false;
+
+async function withRestoreInput<T>(operation: () => Promise<T>): Promise<T> {
+  if (stagingInput || fs.existsSync(planFile())) throw new RestoreError(409, "A restore is already being prepared or applied on this instance.", "busy");
+  stagingInput = true;
+  try { return await operation(); }
+  finally { stagingInput = false; }
+}
+
 /** Receives the file from the request body. One request: a restore that is cut short starts again. */
 export async function receiveUpload(body: NodeJS.ReadableStream, declaredSize: number | null, maxBytes = FULL_BACKUP_MAX_UPLOAD_BYTES): Promise<{ size: number }> {
   if (declaredSize !== null && (!Number.isSafeInteger(declaredSize) || declaredSize <= 0 || declaredSize > maxBytes)) throw new RestoreError(413, "The file's size is not acceptable.", "too-large");
-  if (fs.existsSync(planFile())) throw new RestoreError(409, "A restore is already in progress on this instance: finish or cancel it first.", "busy");
-  fs.rmSync(restoreDir(), { recursive: true, force: true });
-  fs.mkdirSync(restoreDir(), { recursive: true, mode: 0o700 });
-  const out = fs.createWriteStream(uploadFile(), { flags: "wx", mode: 0o600 });
-  let size = 0;
-  try {
-    await new Promise<void>((resolve, reject) => {
-      body.on("data", (chunk: Buffer) => {
+  return withRestoreInput(async () => {
+    fs.mkdirSync(restoreDir(), { recursive: true, mode: 0o700 });
+    const partial = `${uploadFile()}.partial`;
+    fs.rmSync(partial, { force: true });
+    const checkWrite = backupWriteGuard(restoreDir());
+    const out = fs.createWriteStream(partial, { flags: "wx", mode: 0o600 });
+    let size = 0;
+    try {
+      await pipeline(body, new Transform({ transform(chunk: Buffer, _encoding, callback) {
         size += chunk.length;
-        if (size > maxBytes) { reject(new RestoreError(413, "The file is larger than this instance accepts.", "too-large")); return; }
-        if (!out.write(chunk)) { body.pause(); out.once("drain", () => body.resume()); }
-      });
-      body.on("end", () => out.end(() => resolve()));
-      body.on("error", reject);
-      body.on("aborted", () => reject(new RestoreError(400, "The upload was cut short.", "aborted")));
-      out.on("error", reject);
-    });
-  } catch (error) {
-    out.destroy();
-    fs.rmSync(restoreDir(), { recursive: true, force: true });
-    throw error;
-  }
-  if (size === 0) { fs.rmSync(restoreDir(), { recursive: true, force: true }); throw new RestoreError(400, "The file is empty.", "empty"); }
-  return { size };
+        if (size > maxBytes) { callback(new RestoreError(413, "The file is larger than this instance accepts.", "too-large")); return; }
+        try { checkWrite(chunk.length); callback(null, chunk); }
+        catch (error) { callback(error as Error); }
+      } }), out);
+      if (size === 0) throw new RestoreError(400, "The file is empty.", "empty");
+      if (declaredSize !== null && size !== declaredSize) throw new RestoreError(400, "The archive download or upload was interrupted.", "incomplete");
+      fs.rmSync(path.join(restoreDir(), "inspected.json"), { force: true });
+      fs.rmSync(partsDir(), { recursive: true, force: true });
+      fs.renameSync(partial, uploadFile());
+      job = null;
+      return { size };
+    } finally { fs.rmSync(partial, { force: true }); }
+  });
 }
 
 export interface RestorePreview {
+  previewId: string;
+  configurationOnly: boolean;
   source: { instance: { id: string; name: string }; createdAt: string; stackportVersion: string };
   projects: { id: number; name: string; size: number; wasRunning: boolean; hostnames: string[] }[];
   instanceSize: number;
@@ -139,11 +154,36 @@ function validManifest(value: unknown): value is FullManifest {
 }
 
 /** Opens the uploaded file, checks every part against `full.json`, and describes what a restore would do. Changes nothing but the files it extracts. */
-export async function inspectFull(passphrase: string, db: Database.Database = getDatabase()): Promise<RestorePreview> {
+export function inspectFull(passphrase: string, db: Database.Database = getDatabase()): Promise<RestorePreview> {
+  return withRestoreInput(() => inspectStaged(passphrase, db));
+}
+
+async function inspectStaged(passphrase: string, db: Database.Database): Promise<RestorePreview> {
   if (!fs.existsSync(uploadFile())) throw new RestoreError(409, "Upload a full backup first.", "no-upload");
-  if (typeof passphrase !== "string" || !passphrase) throw new RestoreError(400, "The passphrase is required.", "bad-passphrase");
+  validateRestorePassphrase(passphrase);
+  const previewId = randomUUID();
+  fs.rmSync(path.join(restoreDir(), "inspected.json"), { force: true });
   fs.rmSync(partsDir(), { recursive: true, force: true });
   fs.mkdirSync(partsDir(), { recursive: true, mode: 0o700 });
+  const name = (db.prepare("SELECT value FROM app_meta WHERE key = ?").get(INSTANCE_NAME_KEY) as { value: string } | undefined)?.value ?? null;
+  const current = { ...describeInstallation(config.sqlitePath), name };
+  let first: string | undefined;
+  try {
+    await readArchiveAsync(uploadFile(), passphrase, async (entry) => { first = entry.name; return "stop"; });
+    if (first === "manifest.json") {
+      await ensureBackupSpace(restoreDir(), fs.statSync(uploadFile()).size);
+      const { manifest, findings } = await verifyInWorker(uploadFile(), passphrase, restoreDir());
+      if (findings.some((finding) => finding.level === "error")) throw new RestoreRefused(findings);
+      fs.writeFileSync(path.join(restoreDir(), "inspected.json"), JSON.stringify({ previewId, configuration: { instance: manifest.instance } }), { mode: 0o600 });
+      return { previewId, configurationOnly: true, source: { instance: manifest.instance, createdAt: manifest.createdAt, stackportVersion: manifest.stackportVersion },
+        projects: [], instanceSize: fs.statSync(uploadFile()).size, findings, current, confirmName: name ?? "this instance",
+        notCarried: manifest.components.filter((component) => !component.included).map((component) => component.description) };
+    }
+  } catch (error) {
+    if (error instanceof RestoreRefused) throw new RestoreError(400, error.findings.map((finding) => finding.message).join(" "), "unverified");
+    if (error instanceof ArchiveError) throw new RestoreError(400, error.message, "archive");
+    throw error;
+  }
   let manifest: FullManifest | null = null;
   const seen = new Map<string, { size: number; sha256: string }>();
   try {
@@ -153,6 +193,7 @@ export async function inspectFull(passphrase: string, db: Database.Database = ge
         let parsed: unknown;
         try { parsed = JSON.parse((await readEntryBufferAsync(entry, MAX_MANIFEST)).toString("utf8")); } catch { throw new RestoreError(400, "The backup's manifest is damaged.", "corrupt"); }
         if (!validManifest(parsed)) throw new RestoreError(400, "The backup's manifest is incomplete or from a newer Stackport.", "corrupt");
+        await ensureBackupSpace(restoreDir(), fs.statSync(uploadFile()).size + parsed.instance.size);
         manifest = parsed;
         return;
       }
@@ -181,20 +222,21 @@ export async function inspectFull(passphrase: string, db: Database.Database = ge
     throw new RestoreError(400, "Could not read the project storage information in this backup.", "corrupt");
   }
   // The instance part is a complete level-1 archive: it is verified the way `stackport restore` verifies one (checksums, schema, every stored secret decryptable).
-  const checked = verifyArchive(path.join(partsDir(), "parts", "instance.spbackup"), passphrase, restoreDir());
+  const checked = await verifyInWorker(path.join(partsDir(), "parts", "instance.spbackup"), passphrase, restoreDir());
   if (checked.findings.some((f) => f.level === "error")) { fs.rmSync(partsDir(), { recursive: true, force: true }); throw new RestoreError(400, checked.findings.filter((f) => f.level === "error").map((f) => f.message).join(" "), "unverified"); }
   // Keep the sealed upload until completion so a refreshed preview can be
   // verified again with its passphrase; the dashboard offers "Show it".
-  fs.writeFileSync(path.join(restoreDir(), "inspected.json"), JSON.stringify({ manifest: full, inspectedAt: new Date().toISOString() }), { mode: 0o600 });
-  const name = (db.prepare("SELECT value FROM app_meta WHERE key = ?").get(INSTANCE_NAME_KEY) as { value: string } | undefined)?.value ?? null;
+  fs.writeFileSync(path.join(restoreDir(), "inspected.json"), JSON.stringify({ previewId, manifest: full }), { mode: 0o600 });
   return {
+    previewId,
+    configurationOnly: false,
     source: { instance: full.source.instance, createdAt: full.createdAt, stackportVersion: full.stackportVersion },
     projects: full.projects.map((p) => ({ id: p.id, name: p.projectName, size: p.size, wasRunning: p.wasRunning, hostnames: p.hostnames.map((h) => h.domain) })),
     instanceSize: full.instance.size,
     findings: [...checked.findings, ...full.projects.flatMap((project) => (project.storageNotes ?? []).map((note): Finding => ({
       level: "warn", message: `${project.projectName}: ${note} The project will be restored paused for storage review.`,
     })))],
-    current: { ...describeInstallation(config.sqlitePath), name },
+    current,
     notCarried: full.notCarried,
     confirmName: name ?? "this instance",
   };
@@ -203,6 +245,7 @@ export async function inspectFull(passphrase: string, db: Database.Database = ge
 // ── 2. restore the instance ────────────────────────────────────────────────
 
 export interface RestorePlan {
+  configurationOnly?: boolean;
   mode: RestoreMode;
   startedAt: string;
   source: { id: string; name: string };
@@ -216,36 +259,55 @@ function savePlan(plan: RestorePlan): void {
   fs.renameSync(staged, planFile());
 }
 
-function readInspected(): FullManifest {
-  try { const value = JSON.parse(fs.readFileSync(path.join(restoreDir(), "inspected.json"), "utf8")) as { manifest: unknown }; if (validManifest(value.manifest)) return value.manifest; } catch { /* below */ }
-  throw new RestoreError(409, "Inspect an uploaded backup first.", "not-inspected");
+function readInspected(previewId: string) {
+  try {
+    const value = JSON.parse(fs.readFileSync(path.join(restoreDir(), "inspected.json"), "utf8")) as { previewId?: string; manifest: unknown; configuration?: { instance: FullManifest["source"]["instance"] } };
+    if (previewId && value.previewId === previewId) {
+      if (validManifest(value.manifest)) return { source: value.manifest.source.instance, projects: value.manifest.projects, configurationOnly: false };
+      if (value.configuration?.instance) return { source: value.configuration.instance, projects: [], configurationOnly: true };
+    }
+  } catch { /* below */ }
+  throw new RestoreError(409, "The restore preview has changed. Recheck the staged backup before confirming.", "stale-preview");
+}
+
+function validateRestorePassphrase(passphrase: string): void {
+  if (typeof passphrase !== "string" || !passphrase || passphrase.includes("\0")) throw new RestoreError(400, "Enter a valid archive passphrase.", "bad-passphrase");
 }
 
 /** Replaces this instance with the backup's. The host does it: this process is stopped and replaced, and comes back as the restored instance. */
-export async function confirmFull(input: { passphrase: string; mode: RestoreMode; confirm: string }, db: Database.Database = getDatabase()): Promise<{ launched: true }> {
+export async function confirmFull(input: { previewId: string; passphrase: string; mode: RestoreMode; confirm: string }, db: Database.Database = getDatabase()): Promise<{ launched: true }> {
   if (input.mode !== "recover" && input.mode !== "clone") throw new RestoreError(400, "Choose recover (the same instance, on a new host) or clone (a new instance).", "bad-mode");
-  const manifest = readInspected();
+  validateRestorePassphrase(input.passphrase);
   const name = (db.prepare("SELECT value FROM app_meta WHERE key = ?").get(INSTANCE_NAME_KEY) as { value: string } | undefined)?.value ?? "this instance";
   if (input.confirm !== name) throw new RestoreError(400, `Type the name of this instance (${name}) to confirm that it will be replaced.`, "not-confirmed");
-  if (typeof input.passphrase !== "string" || !input.passphrase) throw new RestoreError(400, "The passphrase is required.", "bad-passphrase");
-  if (fs.existsSync(planFile())) throw new RestoreError(409, "A restore is already in progress.", "busy");
-  if (db.prepare("SELECT 1 FROM full_backups WHERE state = 'running' OR quiesced_json <> '{}'").get()
-    || db.prepare("SELECT 1 FROM scheduled_backup_runs WHERE archive_state IN ('queued', 'running')").get()) {
-    throw new RestoreError(409, "A backup is running or a project is awaiting backup recovery.", "busy");
-  }
-
-  const plan: RestorePlan = { mode: input.mode, startedAt: new Date().toISOString(), source: manifest.source.instance, projects: [...manifest.projects].sort((a, b) => a.id - b.id).map((p) => ({ ...p, file: path.basename(p.name) })) };
-  savePlan(plan);
-  fs.writeFileSync(passphraseFile(), input.passphrase, { mode: 0o600 });
+  const plan = await withRestoreInput(async () => {
+    const manifest = readInspected(input.previewId);
+    try { await readArchiveAsync(uploadFile(), input.passphrase, async () => "stop"); }
+    catch (error) {
+      if (error instanceof ArchiveError) throw new RestoreError(400, error.message, "archive");
+      throw error;
+    }
+    if (db.prepare("SELECT 1 FROM full_backups WHERE state = 'running' OR quiesced_json <> '{}'").get()
+      || db.prepare("SELECT 1 FROM scheduled_backup_runs WHERE archive_state IN ('queued', 'running')").get()) {
+      throw new RestoreError(409, "A backup is running or a project is awaiting backup recovery.", "busy");
+    }
+    const prepared: RestorePlan = { mode: input.mode, startedAt: new Date().toISOString(), source: manifest.source, configurationOnly: manifest.configurationOnly,
+      projects: [...manifest.projects].sort((a, b) => a.id - b.id).map((p) => ({ ...p, file: path.basename(p.name) })) };
+    savePlan(prepared);
+    launchingHost = true;
+    return prepared;
+  });
   try {
-    await restoreDeps.launchHostRestore(path.posix.join(hostRestoreDir(), "parts", "parts", "instance.spbackup"), input.mode, path.posix.join(hostRestoreDir(), ".passphrase"));
+    fs.writeFileSync(passphraseFile(), input.passphrase, { mode: 0o600 });
+    const archive = plan.configurationOnly ? "upload.spbackup" : "parts/parts/instance.spbackup";
+    await restoreDeps.launchHostRestore(path.posix.join(hostRestoreDir(), archive), input.mode, path.posix.join(hostRestoreDir(), ".passphrase"));
   } catch (error) {
     fs.rmSync(planFile(), { force: true });
     fs.rmSync(passphraseFile(), { force: true });
     logger.error({ error: error instanceof Error ? error.message : String(error) }, "full-restore.launch-failed");
     throw new RestoreError(500, "The host restore could not be started. Check that Docker is reachable and the host CLI is installed.", "launch");
-  }
-  auditLog("system", "full-restore.started", manifest.source.instance.name, "ok", { mode: input.mode, projects: manifest.projects.length });
+  } finally { launchingHost = false; }
+  auditLog("system", "full-restore.started", plan.source.name, "ok", { mode: plan.mode, projects: plan.projects.length });
   return { launched: true };
 }
 
@@ -263,12 +325,20 @@ export function readPlan(): RestorePlan | null {
 /** Where a restore stands: the host's part (while this instance is being replaced) and the projects still to bring back. */
 export async function restoreStatus(): Promise<{ plan: RestorePlan | null; host: Awaited<ReturnType<typeof restoreDeps.hostRestoreStatus>>; finish: FinishView | null; preview: boolean }> {
   const plan = readPlan();
-  const preview = !plan && fs.existsSync(path.join(restoreDir(), "inspected.json"));
-  return { plan, host: plan ? await restoreDeps.hostRestoreStatus() : { state: "none", output: "" }, finish: job, preview };
+  const host = launchingHost ? { state: "running" as const, output: "" }
+    : plan ? await restoreDeps.hostRestoreStatus() : { state: "none" as const, output: "" };
+  if (plan?.configurationOnly && host.state === "done" && readPlan()?.startedAt === plan.startedAt) {
+    job = { running: false, mode: plan.mode, outcomes: [], finished: true };
+    fs.rmSync(restoreDir(), { recursive: true, force: true });
+    return { plan: null, host, finish: job, preview: false };
+  }
+  const preview = !plan && fs.existsSync(uploadFile());
+  return { plan, host, finish: job, preview };
 }
 
 /** Gives up on a restore that has not replaced anything yet, or whose projects the admin no longer wants brought back. */
 export function cancelRestore(): void {
+  if (stagingInput || launchingHost) throw new RestoreError(409, "Wait for the current restore operation.", "busy");
   if (job?.running) throw new RestoreError(409, "Projects are being restored; wait for it to finish.", "busy");
   fs.rmSync(restoreDir(), { recursive: true, force: true });
   job = null;

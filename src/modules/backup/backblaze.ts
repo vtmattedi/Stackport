@@ -1,15 +1,15 @@
 /* eslint-disable security/detect-non-literal-fs-filename -- file is a Stackport-owned, completed backup artifact. */
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
+import { Readable } from "node:stream";
 import {
-  AbortMultipartUploadCommand, CreateMultipartUploadCommand, HeadObjectCommand, ListObjectsV2Command, S3Client,
+  AbortMultipartUploadCommand, CreateMultipartUploadCommand, GetObjectCommand, HeadObjectCommand, ListObjectsV2Command, S3Client,
 } from "@aws-sdk/client-s3";
 import { Upload } from "@aws-sdk/lib-storage";
 import type { B2Credentials } from "./scheduledSettings";
+import { StorageProviderError, type BackupUpload, type ExternalBackupDownload, type ExternalBackupListing } from "./storageProvider";
 
-export class B2Error extends Error {
-  constructor(message: string, readonly retryable = false) { super(message); }
-}
+export class B2Error extends StorageProviderError {}
 
 function clientFor(settings: B2Credentials): S3Client {
   return new S3Client({
@@ -62,7 +62,38 @@ export async function testB2(settings: B2Credentials): Promise<void> {
   }
 }
 
-export interface BackupUpload { file: string; key: string; size: number; sha256: string }
+export async function listB2Backups(settings: B2Credentials, cursor?: string): Promise<ExternalBackupListing> {
+  const client = backblazeDeps.client(settings);
+  try {
+    const page = await client.send(new ListObjectsV2Command({ Bucket: settings.bucket, Prefix: scopePrefix(settings.prefix), ContinuationToken: cursor, MaxKeys: 100 }), { abortSignal: AbortSignal.timeout(15_000) });
+    return { objects: (page.Contents ?? []).flatMap((entry) => entry.Key && entry.Size !== undefined &&
+      isBackupKey(settings.prefix, entry.Key)
+      ? [{ key: entry.Key, size: entry.Size, modifiedAt: entry.LastModified?.toISOString() ?? null }] : []), cursor: page.NextContinuationToken ?? null };
+  } catch (error) { throw transferError(error); }
+  finally { client.destroy(); }
+}
+
+function isBackupKey(prefix: string, key: string): boolean {
+  const start = scopePrefix(prefix);
+  if (!key.startsWith(start)) return false;
+  const id = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+  return new RegExp(`^${id}/(configuration|full)/stackport-\\1-${id}\\.spbackup$`).test(key.slice(start.length));
+}
+
+export async function downloadB2Backup(settings: B2Credentials, key: string, signal: AbortSignal): Promise<ExternalBackupDownload> {
+  if (!isBackupKey(settings.prefix, key)) throw new B2Error("Select a Stackport archive in the configured bucket and prefix.");
+  const client = backblazeDeps.client(settings);
+  try {
+    const result = await client.send(new GetObjectCommand({ Bucket: settings.bucket, Key: key }), { abortSignal: signal });
+    if (!(result.Body instanceof Readable)) throw new B2Error("The backup provider did not return a readable archive.");
+    const stream = result.Body;
+    const abort = () => stream.destroy();
+    signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) abort();
+    return { stream, size: result.ContentLength ?? null, name: key.split("/").at(-1)!,
+      close: () => { signal.removeEventListener("abort", abort); stream.destroy(); client.destroy(); } };
+  } catch (error) { client.destroy(); throw transferError(error); }
+}
 
 export async function uploadBackupToB2(settings: B2Credentials, archive: BackupUpload, signal: AbortSignal): Promise<void> {
   const client = backblazeDeps.client(settings);

@@ -113,7 +113,7 @@ function query(name, sql) {
       restored.prepare("DELETE FROM sqlite_sequence WHERE name = 'projects'").run();
       restored.prepare("INSERT INTO sqlite_sequence (name, seq) VALUES ('projects', ?)").run(project.id + 100);
     };
-    await confirmFull({ passphrase, mode: 'recover', confirm: preview.confirmName }, destination);
+    await confirmFull({ previewId: preview.previewId, passphrase, mode: 'recover', confirm: preview.confirmName }, destination);
     assert.equal(getBackupSettings(getDatabase()).passphraseConfigured, false);
     restoreDeps.deploy = async () => assert.fail('A restored custom volume requires review before starting');
     await finishProjects(passphrase);

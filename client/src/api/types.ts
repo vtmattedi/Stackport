@@ -1434,17 +1434,17 @@ export interface BackupSchedule {
   windowMinutes: number | null;
   nextRun: number | null;
 }
-export interface BackupDestination { region: string; bucket: string; prefix: string; keyId: string }
+export interface BackupDestination { region: string; bucket: string; prefix: string; credentialId: number; enabled: boolean }
 export interface BackupScheduleSettings {
   schedules: BackupSchedule[];
   passphraseConfigured: boolean;
   b2: BackupDestination | null;
 }
 export interface BackupScheduleUpdate {
-  configuration?: Pick<BackupSchedule, "enabled" | "timeUtc" | "keepCount">;
-  full?: NonNullable<BackupScheduleUpdate["configuration"]> & { weekday: number; windowMinutes: number; acknowledgeDowntime: boolean };
+  configuration?: Pick<BackupSchedule, "enabled" | "timeUtc" | "keepCount" | "weekday">;
+  full?: NonNullable<BackupScheduleUpdate["configuration"]> & { windowMinutes: number; acknowledgeDowntime: boolean };
   passphrase?: string;
-  b2?: (BackupDestination & { applicationKey?: string }) | null;
+  b2?: BackupDestination | null;
 }
 export interface ScheduledBackupRun {
   id: string; scope: ScheduledBackupScope; scheduledFor: number | null; createdAt: number;
@@ -1461,6 +1461,8 @@ export interface ScheduledBackupStatus {
   recoveringProjects: boolean;
 }
 export interface RestorePreview {
+  previewId: string;
+  configurationOnly: boolean;
   source: { instance: { id: string; name: string }; createdAt: string; stackportVersion: string };
   projects: { id: number; name: string; size: number; wasRunning: boolean; hostnames: string[] }[];
   instanceSize: number;
@@ -1469,9 +1471,11 @@ export interface RestorePreview {
   notCarried: string[];
   confirmName: string;
 }
+export interface RemoteBackupObject { key: string; size: number; modifiedAt: string | null }
+export interface LocalBackupSource { id: string; kind: "manual" | "scheduled"; scope: ScheduledBackupScope; size: number | null; createdAt: number }
 export interface RestoreProjectOutcome { id: number; name: string; state: "waiting" | "importing" | "starting" | "done" | "failed"; message: string | null }
 export interface RestoreStatus {
-  plan: { mode: "recover" | "clone"; startedAt: string; source: { id: string; name: string }; projects: { id: number; projectName: string }[] } | null;
+  plan: { mode: "recover" | "clone"; startedAt: string; configurationOnly?: boolean; source: { id: string; name: string }; projects: { id: number; projectName: string }[] } | null;
   host: { state: "none" | "running" | "done" | "failed"; output: string };
   finish: { running: boolean; finished: boolean; mode: "recover" | "clone"; outcomes: RestoreProjectOutcome[] } | null;
   preview: boolean;
