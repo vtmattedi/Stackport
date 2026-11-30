@@ -105,7 +105,7 @@ rejected. See [`.agents/skills/stackport/SKILL.md`](.agents/skills/stackport/SKI
 - [`.agents/skills/stackport/SKILL.md`](.agents/skills/stackport/SKILL.md): the agent skill for preparing a repository for deployment (also exposed as an MCP resource).
 - [Documentation index](docs/README.md): current guides, operational references and release roadmap.
 - [1.4 roadmap](docs/roadmap/1.4.md): planned three-level backup/restore, peer control and two-VPS validation.
-- [1.5 roadmap](docs/roadmap/1.5.md): update regression/restore-point work; scheduled off-host backups remain a deferred candidate.
+- [1.5 roadmap](docs/roadmap/1.5.md) covers scheduled backups with optional Backblaze B2 and the proposed update restore-point work.
 
 ## Development
 

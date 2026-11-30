@@ -2,6 +2,8 @@
 import crypto from "crypto";
 import { spawn } from "child_process";
 import fs from "fs";
+import { Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { currentImage } from "../maintenance/selfUpdate";
 
 /**
@@ -24,13 +26,20 @@ export interface VolumeEngine {
   namedVolumes(composeProject: string): Promise<{ name: string; key: string }[]>;
   volumeExists(name: string): Promise<boolean>;
   /** Writes a tar of the volume's contents to `file`. */
-  exportTar(source: VolumeSource, file: string): Promise<{ size: number; sha256: string }>;
+  exportTar(source: VolumeSource, file: string, checkWrite?: (bytes: number) => void): Promise<{ size: number; sha256: string }>;
   /** Creates the volume (or directory) if needed and unpacks `file` into it. */
   importTar(source: VolumeSource, file: string, labels?: Record<string, string>): Promise<void>;
   /** A digest of what is in the volume: every file's content hash, mode, owner and size, directories, links. Not times. */
   treeDigest(source: VolumeSource): Promise<string>;
   /** Removes what an import created. Idempotent. */
   remove(source: VolumeSource): Promise<void>;
+}
+
+export interface FullBackupVolumeEngine extends VolumeEngine {
+  runningContainerIds(composeProject: string): Promise<string[]>;
+  stopContainers(ids: string[]): Promise<void>;
+  startContainers(ids: string[]): Promise<void>;
+  mountedVolumeNames(composeProject: string): Promise<string[]>;
 }
 
 /** Prints one NUL-separated record per entry, then each file's SHA-256, both sorted in the C locale: the same tree gives the same bytes on any host. */
@@ -42,12 +51,11 @@ const TREE_SCRIPT = [
   "find . -type f -print0 | sort -z | xargs -0 -r sha256sum -z",
 ].join("; ");
 
-function run(args: string[], options: { stdin?: string; stdoutFile?: string; collect?: boolean; timeoutMs?: number } = {}): Promise<{ stdout: Buffer; size: number; sha256: string }> {
+function run(args: string[], options: { stdin?: string; stdoutFile?: string; collect?: boolean; timeoutMs?: number; checkWrite?: (bytes: number) => void } = {}): Promise<{ stdout: Buffer; size: number; sha256: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn("docker", args, { stdio: [options.stdin ? "pipe" : "ignore", "pipe", "pipe"] });
     const hash = crypto.createHash("sha256");
     const out = options.stdoutFile ? fs.createWriteStream(options.stdoutFile, { mode: 0o600 }) : null;
-    out?.on("error", (error) => { clearTimeout(timer); child.kill("SIGKILL"); reject(error); }); // a full disk
     const chunks: Buffer[] = [];
     let size = 0;
     let stderr = "";
@@ -63,16 +71,21 @@ function run(args: string[], options: { stdin?: string; stdoutFile?: string; col
       if (!out && options.collect !== false) chunks.push(part);
     });
     // Piped, so a disk slower than the helper slows the helper down instead of filling this process's memory with the difference.
-    if (out) child.stdout!.pipe(out, { end: false });
+    const written = out ? pipeline(child.stdout!, new Transform({
+      transform(part: Buffer, _encoding, callback) {
+        try { options.checkWrite?.(part.length); callback(null, part); }
+        catch (error) { callback(error as Error); }
+      },
+    }), out).catch((error: Error) => { child.kill("SIGKILL"); return error; }) : null;
     child.stderr!.on("data", (part: Buffer) => { if (stderr.length < 4000) stderr += part.toString("utf8"); });
     child.on("error", (error) => { clearTimeout(timer); out?.destroy(); reject(error); });
     child.on("close", (code) => {
       clearTimeout(timer);
-      const finish = (): void => {
+      void Promise.resolve(written).then((writeError) => {
+        if (writeError) { reject(writeError); return; }
         if (code === 0) resolve({ stdout: Buffer.concat(chunks), size, sha256: hash.digest("hex") });
         else reject(new Error(`docker ${args.slice(0, 2).join(" ")} failed (${String(code)}): ${stderr.trim().slice(0, 500)}`));
-      };
-      if (out) out.end(finish); else finish();
+      });
     });
   });
 }
@@ -84,7 +97,7 @@ function mountArgs(source: VolumeSource, readOnly: boolean): string[] {
   return ["--mount", `type=${source.kind === "named" ? "volume" : "bind"},src=${src},dst=/v${readOnly ? ",readonly" : ""}`];
 }
 
-export class DockerVolumeEngine implements VolumeEngine {
+export class DockerVolumeEngine implements FullBackupVolumeEngine {
   constructor(readonly image: string) {}
 
   /** The engine for this installation, or null when Docker cannot be reached (callers then fall back to what they can read themselves). */
@@ -109,6 +122,34 @@ export class DockerVolumeEngine implements VolumeEngine {
     return stdout.toString("utf8").split("\n").map((line) => line.trim()).filter(Boolean);
   }
 
+  async runningContainerIds(composeProject: string): Promise<string[]> {
+    return this.containerIds(composeProject, []);
+  }
+
+  private async containerIds(composeProject: string, flags: string[]): Promise<string[]> {
+    const { stdout } = await run(["ps", ...flags, "--no-trunc", "--filter", `label=com.docker.compose.project=${composeProject}`, "--format", "{{.ID}}"]);
+    return stdout.toString("utf8").split("\n").map((line) => line.trim()).filter(Boolean);
+  }
+
+  async stopContainers(ids: string[]): Promise<void> {
+    if (!ids.length) return;
+    const { stdout } = await run(["inspect", "--type", "container", "--format",
+      "{{if .HostConfig.AutoRemove}}{{println .Id}}{{end}}", ...ids]);
+    if (stdout.toString("utf8").trim()) throw new Error("A running project container would be removed on stop. Wait for it to finish before backing up.");
+    await run(["stop", "--", ...ids]);
+  }
+
+  async startContainers(ids: string[]): Promise<void> {
+    if (ids.length) await run(["start", "--", ...ids]);
+  }
+
+  async mountedVolumeNames(composeProject: string): Promise<string[]> {
+    const ids = await this.containerIds(composeProject, ["--all"]);
+    if (!ids.length) return [];
+    const { stdout } = await run(["inspect", "--type", "container", "--format", '{{range .Mounts}}{{if eq .Type "volume"}}{{println .Name}}{{end}}{{end}}', ...ids]);
+    return [...new Set(stdout.toString("utf8").split(/\s+/).filter(Boolean))];
+  }
+
   async namedVolumes(composeProject: string): Promise<{ name: string; key: string }[]> {
     const { stdout } = await run(["volume", "ls", "--filter", `label=com.docker.compose.project=${composeProject}`, "--format", '{{.Name}}\t{{.Label "com.docker.compose.volume"}}']);
     return stdout.toString("utf8").split("\n").filter(Boolean).map((line) => { const [name, key] = line.split("\t"); return { name, key: key ?? "" }; });
@@ -118,8 +159,8 @@ export class DockerVolumeEngine implements VolumeEngine {
     try { await run(["volume", "inspect", name]); return true; } catch { return false; }
   }
 
-  async exportTar(source: VolumeSource, file: string): Promise<{ size: number; sha256: string }> {
-    const result = await run(this.helper(source, true, ["tar", "-C", "/v", "--numeric-owner", "-cf", "-", ".", ";", "rc=$?;", "[", "$rc", "-le", "1", "]"]), { stdoutFile: file });
+  async exportTar(source: VolumeSource, file: string, checkWrite?: (bytes: number) => void): Promise<{ size: number; sha256: string }> {
+    const result = await run(this.helper(source, true, ["tar", "-C", "/v", "--numeric-owner", "-cf", "-", ".", ";", "rc=$?;", "[", "$rc", "-le", "1", "]"]), { stdoutFile: file, checkWrite });
     return { size: result.size, sha256: result.sha256 };
   }
 

@@ -19,6 +19,7 @@ import encryptionRouter from "../../modules/maintenance/encryption/routes";
 import statusStreamRouter from "./statusStream";
 import peersRouter from "../../modules/peers/adminRouter";
 import fullBackupRouter from "./fullBackup";
+import scheduledBackupRouter from "./scheduledBackup";
 
 const router = Router();
 
@@ -41,6 +42,7 @@ router.use("/domains", domainsRouter);
 router.use("/encryption", encryptionRouter);
 router.use("/status-stream", statusStreamRouter);
 router.use("/peers", peersRouter);
+router.use("/backup/scheduled", scheduledBackupRouter);
 router.use("/backup", fullBackupRouter);
 
 export default router;

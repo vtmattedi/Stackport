@@ -7,7 +7,7 @@ import { Readable } from "stream";
 import { currentVolumeRoots, managedVolumesRoot } from "../src/modules/deployments/compose/managedVolumes";
 import { backupsDir, deleteFullBackup, fullBackupFile, fullDeps, getFullBackup, reconcileFullBackups, startFullBackup } from "../src/modules/backup/fullBackup";
 import { cancelRestore, confirmFull, finishProjects, inspectFull, readPlan, receiveUpload, restoreDeps, restoreStatus } from "../src/modules/backup/fullRestore";
-import type { VolumeEngine, VolumeSource } from "../src/modules/backup/volumeEngine";
+import type { FullBackupVolumeEngine, VolumeSource } from "../src/modules/backup/volumeEngine";
 import { listProjectEnvFiles, sealEnvVariables } from "../src/modules/projects/envFiles";
 import { createBranchDeployment, listBranchDeployments } from "../src/modules/projects/branchDeployments";
 import { addManagedDomain } from "../src/modules/ingress/managedDomains";
@@ -17,13 +17,18 @@ import { closeDatabase } from "../src/config/database";
 import { config } from "../src/config/env";
 import { restoreBackup } from "../src/modules/backup/restore";
 import { actionRegistry, projectRepoKey } from "../src/modules/actions/registry";
+import { emitProjectDeploy } from "../src/application/realtime";
 
 /** Docker, in memory: what runs, and the volumes' files. A tar is the JSON of the files, the tree digest a hash of it. */
-class FakeDocker implements VolumeEngine {
+class FakeDocker implements FullBackupVolumeEngine {
   running = new Set<string>();
   volumes = new Map<string, Record<string, string>>();
   private key = (s: VolumeSource): string => (s.kind === "named" ? `named:${s.name}` : `bind:${s.hostPath}`);
   async runningContainers(composeProject?: string): Promise<string[]> { return composeProject && this.running.has(composeProject) ? ["web-1"] : []; }
+  async runningContainerIds(composeProject: string): Promise<string[]> { return this.running.has(composeProject) ? [composeProject] : []; }
+  async stopContainers(ids: string[]): Promise<void> { for (const id of ids) this.running.delete(id); }
+  async startContainers(ids: string[]): Promise<void> { for (const id of ids) this.running.add(id); }
+  async mountedVolumeNames(): Promise<string[]> { return []; }
   async namedVolumes(): Promise<{ name: string; key: string }[]> { return []; }
   async volumeExists(name: string): Promise<boolean> { return this.volumes.has(`named:${name}`); }
   async exportTar(source: VolumeSource, file: string): Promise<{ size: number; sha256: string }> {
@@ -45,11 +50,11 @@ const originalPaths = { sqlitePath: config.sqlitePath, deployRoot: config.deploy
 beforeEach(async () => {
   docker = new FakeDocker();
   fullDeps.engine = async () => docker;
-  fullDeps.start = async (id) => {
+  fullDeps.recoverLegacy = async (id) => {
     const project = getProjectById(id);
     assert.ok(project);
     // Exercise the real start guard: the previous stub accepted paused projects.
-    if (project.paused) return originalFull.start(id);
+    if (project.paused) return originalFull.recoverLegacy(id);
     docker.running.add(expectedComposeProjectName(project));
     return { ok: true, output: "" };
   };
@@ -101,7 +106,13 @@ test("a full backup stops each project only while it is copied, and restores on 
   const composeName = expectedComposeProjectName({ id, name: "Shop" });
   docker.running.add(composeName);
   let stops = 0;
-  fullDeps.stop = async () => { stops += 1; docker.running.clear(); return { ok: true, output: "" }; };
+  docker.stopContainers = async (ids) => {
+    stops += 1;
+    assert.deepEqual(ids, [composeName]);
+    docker.running.delete(composeName);
+    emitProjectDeploy({ projectId: id, action: "stop", stream: "status", message: "Stop completed", done: true, ok: true });
+    assert.equal(actionRegistry.tryStart(projectRepoKey(id), "deploy", { projectId: id }, async () => ({ ok: true })), null);
+  };
 
   await assert.rejects(() => startFullBackup("short", db), /at least 12/);
   const started = await startFullBackup(PASS, db);
@@ -191,7 +202,6 @@ test("a copy that fails gives every project back, and a restart in the middle do
   fs.mkdirSync(`${currentVolumeRoots().containerDataRoot}/volumes/${id}`, { recursive: true });
   const composeName = expectedComposeProjectName({ id, name: "Shop" });
   docker.running.add(composeName);
-  fullDeps.stop = async () => { docker.running.clear(); return { ok: true, output: "" }; };
   docker.exportTar = async () => { throw new Error("the disk is full"); };
 
   const started = await startFullBackup(PASS, db);
@@ -218,15 +228,14 @@ test("a running project originally paused regains its pause, and a stopped proje
   const stoppedId = Number(db.prepare("INSERT INTO projects (name, source_type, paused) VALUES ('Stopped','github', 0)").run().lastInsertRowid);
   const runningName = expectedComposeProjectName({ id: runningId, name: "Paused running" });
   docker.running.add(runningName);
-  fullDeps.stop = async () => { docker.running.clear(); return { ok: true, output: "" }; };
-  const start = fullDeps.start;
-  const starts: number[] = [];
-  fullDeps.start = async (id) => { starts.push(id); return start(id); };
+  const start = docker.startContainers.bind(docker);
+  const starts: string[] = [];
+  docker.startContainers = async (ids) => { starts.push(...ids); await start(ids); };
 
   const job = await startFullBackup(PASS, db);
   const done = await until(() => { const v = getFullBackup(job.id, db); return v && v.state !== "running" ? v : null; }, "the backup");
   assert.equal(done.state, "done", done.error ?? "");
-  assert.deepEqual(starts, [runningId]);
+  assert.deepEqual(starts, [runningName]);
   assert.ok(docker.running.has(runningName));
   assert.equal(getProjectById(runningId)?.paused, true);
   assert.equal(getProjectById(stoppedId)?.paused, false);
@@ -237,12 +246,11 @@ test("a backup remains running until the last project's recovery finishes", asyn
   const db = getDatabase();
   const id = Number(db.prepare("INSERT INTO projects (name, source_type) VALUES ('Shop','github')").run().lastInsertRowid);
   docker.running.add(expectedComposeProjectName({ id, name: "Shop" }));
-  fullDeps.stop = async () => { docker.running.clear(); return { ok: true, output: "" }; };
-  const start = fullDeps.start;
+  const start = docker.startContainers.bind(docker);
   let release!: () => void;
   const blocked = new Promise<void>((resolve) => { release = resolve; });
   let recovering = false;
-  fullDeps.start = async (projectId) => { recovering = true; await blocked; return start(projectId); };
+  docker.startContainers = async (ids) => { recovering = true; await blocked; await start(ids); };
 
   const job = await startFullBackup(PASS, db);
   try {
@@ -255,6 +263,21 @@ test("a backup remains running until the last project's recovery finishes", asyn
   assert.equal(done.state, "done", done.error ?? "");
 });
 
+test("a full backup fails and recovers the original containers when a mounted volume cannot be carried", async () => {
+  const { getDatabase } = await import("../src/config/database");
+  const db = getDatabase();
+  const id = Number(db.prepare("INSERT INTO projects (name, source_type) VALUES ('Shop','github')").run().lastInsertRowid);
+  const name = expectedComposeProjectName({ id, name: "Shop" });
+  docker.running.add(name);
+  docker.mountedVolumeNames = async () => ["anonymous-volume"];
+
+  const job = await startFullBackup(PASS, db);
+  const failed = await until(() => { const v = getFullBackup(job.id, db); return v?.state === "failed" ? v : null; }, "failure for a missing volume");
+  assert.match(failed.error ?? "", /cannot carry.*anonymous-volume/);
+  assert.deepEqual([...docker.running], [name]);
+  assert.equal(fullBackupFile(job.id, db), null);
+});
+
 test("failed recovery stops the backup, survives cleanup, and is retried without losing the original state", async () => {
   const { getDatabase } = await import("../src/config/database");
   const db = getDatabase();
@@ -264,27 +287,28 @@ test("failed recovery stops the backup, survives cleanup, and is retried without
   const nextName = expectedComposeProjectName({ id: next, name: "Next" });
   docker.running.add(name);
   docker.running.add(nextName);
-  const stopped: number[] = [];
-  fullDeps.stop = async (projectId) => { stopped.push(projectId); docker.running.delete(name); return { ok: true, output: "" }; };
-  const start = fullDeps.start;
-  fullDeps.start = async () => ({ ok: false, output: "Docker could not start the container" });
+  const stopped: string[] = [];
+  const stop = docker.stopContainers.bind(docker);
+  docker.stopContainers = async (ids) => { stopped.push(...ids); await stop(ids); };
+  const start = docker.startContainers.bind(docker);
+  docker.startContainers = async () => { throw new Error("Docker could not start the container"); };
 
   const job = await startFullBackup(PASS, db);
   const failed = await until(() => { const v = getFullBackup(job.id, db); return v && v.state === "failed" ? v : null; }, "the recovery failure");
   assert.match(failed.error ?? "", /Docker could not start/);
-  assert.deepEqual(stopped, [id], "do not stop more projects after recovery fails");
+  assert.deepEqual(stopped, [name], "do not stop more projects after recovery fails");
   assert.ok(docker.running.has(nextName));
   const pending = (): Record<string, unknown> => JSON.parse((db.prepare("SELECT quiesced_json FROM full_backups WHERE id = ?").get(job.id) as { quiesced_json: string }).quiesced_json) as Record<string, unknown>;
-  assert.deepEqual(pending(), { [String(id)]: { wasRunning: true, paused: false } });
+  assert.deepEqual(pending(), { [String(id)]: { wasRunning: true, paused: false, containerIds: [name] } });
   assert.equal(getProjectById(id)?.paused, false, "the temporary pause is cleared even after a failed start");
   assert.equal(deleteFullBackup(job.id, db), false);
   await assert.rejects(() => startFullBackup(PASS, db), /awaiting recovery/);
   db.prepare("UPDATE full_backups SET updated_at = '2000-01-01T00:00:00Z' WHERE id = ?").run(job.id);
   await reconcileFullBackups(db);
-  assert.deepEqual(pending(), { [String(id)]: { wasRunning: true, paused: false } });
+  assert.deepEqual(pending(), { [String(id)]: { wasRunning: true, paused: false, containerIds: [name] } });
 
   // A subsequent monitor tick can restore the project once Docker works again.
-  fullDeps.start = start;
+  docker.startContainers = start;
   await reconcileFullBackups(db);
   assert.ok(docker.running.has(name));
   assert.deepEqual(pending(), {});
@@ -296,7 +320,6 @@ async function prepareProjectRestore() {
   const db = getDatabase();
   const id = Number(db.prepare("INSERT INTO projects (name, source_type) VALUES ('Shop', 'github')").run().lastInsertRowid);
   docker.running.add(expectedComposeProjectName({ id, name: "Shop" }));
-  fullDeps.stop = async () => { docker.running.clear(); return { ok: true, output: "" }; };
   const job = await startFullBackup(PASS, db);
   await until(() => getFullBackup(job.id, db)?.state === "done" || null, "the backup");
   const file = fullBackupFile(job.id, db);

@@ -66,14 +66,16 @@ export class ArchiveWriter {
   private finished = false;
   private readonly names = new Set<string>();
 
-  constructor(private readonly filePath: string, passphrase: string) {
+  constructor(private readonly filePath: string, passphrase: string, private readonly checkWrite?: (bytes: number) => void) {
     if (!passphrase) throw new ArchiveError("A passphrase is required to write an archive.", "unsupported");
     const salt = crypto.randomBytes(SALT_BYTES);
     this.noncePrefix = crypto.randomBytes(NONCE_PREFIX_BYTES);
     this.key = deriveKey(passphrase, salt, SCRYPT_LOG2_N);
     this.header = Buffer.concat([MAGIC, Buffer.from([FORMAT_VERSION]), salt, Buffer.from([SCRYPT_LOG2_N]), this.noncePrefix]);
+    this.checkWrite?.(this.header.length);
     this.fd = fs.openSync(filePath, "wx", 0o600);
-    fs.writeSync(this.fd, this.header);
+    try { fs.writeSync(this.fd, this.header); }
+    catch (error) { this.abort(); throw error; }
   }
 
   private seal(plain: Buffer, final: boolean): void {
@@ -83,7 +85,9 @@ export class ArchiveWriter {
     const body = Buffer.concat([cipher.update(plain), cipher.final()]);
     const length = Buffer.alloc(4);
     length.writeUInt32BE(body.length);
-    fs.writeSync(this.fd, Buffer.concat([length, finalByte, body, cipher.getAuthTag()]));
+    const chunk = Buffer.concat([length, finalByte, body, cipher.getAuthTag()]);
+    this.checkWrite?.(chunk.length);
+    fs.writeSync(this.fd, chunk);
     this.counter += 1;
   }
 
@@ -169,12 +173,12 @@ export class ArchiveWriter {
 
   finish(): void {
     if (this.finished) return;
-    this.finished = true;
     this.write(Buffer.alloc(2)); // the zero-length name that ends the entries
     const rest = Buffer.concat(this.pending);
     this.seal(rest, true);
     fs.fsyncSync(this.fd);
     fs.closeSync(this.fd);
+    this.finished = true;
   }
 
   /** Abandons a half-written archive: closes and removes the file. */

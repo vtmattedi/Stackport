@@ -68,6 +68,9 @@ export const TABLE_TIERS: Record<string, TableTier> = {
   project_moves_out: "never",
   peer_moves: "never",
   full_backups: "never",
+  scheduled_backup_settings: "never",
+  backup_schedules: "never",
+  scheduled_backup_runs: "never",
 };
 
 /** The `app_meta` rows an archive keeps. Everything else (heartbeats, pending flags, last-outcome notes) is runtime state. */

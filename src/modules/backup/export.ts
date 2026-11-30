@@ -70,7 +70,7 @@ function sha256File(file: string): string {
 
 /** Copies `source` to `dest`, hashing the bytes it copies. The manifest must describe exactly what the archive holds, and a file in use can change
  *  between being measured and being archived: so the archive is built from this private copy, never from the live file. */
-function snapshotFile(source: string, dest: string): { size: number; sha256: string } {
+function snapshotFile(source: string, dest: string, checkWrite?: (bytes: number) => void): { size: number; sha256: string } {
   const hash = crypto.createHash("sha256");
   const input = fs.openSync(source, "r");
   const output = fs.openSync(dest, "w", 0o600);
@@ -81,6 +81,7 @@ function snapshotFile(source: string, dest: string): { size: number; sha256: str
       const read = fs.readSync(input, buffer, 0, buffer.length, null);
       if (read === 0) break;
       hash.update(buffer.subarray(0, read));
+      checkWrite?.(read);
       fs.writeSync(output, buffer, 0, read);
       size += read;
     }
@@ -119,11 +120,13 @@ export interface CreateBackupOptions {
   scriptsDir?: string;
   deployRoot?: string;
   now?: () => Date;
+  checkWrite?: (bytes: number) => void;
+  checkSnapshotSpace?: (bytes: number) => void;
 }
 
 /** Writes an encrypted archive at `level` and returns what it contains. Never leaves a partial file at `outPath`. */
 export function createBackup(options: CreateBackupOptions): BackupManifest {
-  const { level, outPath, passphrase } = options;
+  const { level, outPath, passphrase, checkWrite, checkSnapshotSpace } = options;
   const source = options.db ?? getDatabase();
   const env = options.env ?? process.env;
   const scriptsDir = path.resolve(options.scriptsDir ?? config.scriptsDir);
@@ -136,6 +139,12 @@ export function createBackup(options: CreateBackupOptions): BackupManifest {
   let writer: ArchiveWriter | null = null;
   try {
     const dbFile = path.join(staging, "db.sqlite");
+    if (checkSnapshotSpace) {
+      const pages = source.pragma("page_count", { simple: true }) as number;
+      const pageSize = source.pragma("page_size", { simple: true }) as number;
+      // Allow for the snapshot and its rollback journal during scrubbing.
+      checkSnapshotSpace(pages * pageSize * 2);
+    }
     // A consistent snapshot even while the app is writing; the live database is never copied file-wise.
     source.prepare("VACUUM INTO ?").run(dbFile);
     const snapshot = new Database(dbFile);
@@ -169,7 +178,7 @@ export function createBackup(options: CreateBackupOptions): BackupManifest {
     fs.mkdirSync(path.join(staging, "files"));
     files.forEach((file, index) => {
       const copy = path.join(staging, "files", String(index));
-      Object.assign(file, snapshotFile(file.source, copy), { source: copy });
+      Object.assign(file, snapshotFile(file.source, copy, checkWrite), { source: copy });
     });
 
     const entries: ManifestEntry[] = [
@@ -214,7 +223,7 @@ export function createBackup(options: CreateBackupOptions): BackupManifest {
 
     const partial = `${path.resolve(outPath)}.partial`;
     fs.rmSync(partial, { force: true });
-    writer = new ArchiveWriter(partial, passphrase);
+    writer = new ArchiveWriter(partial, passphrase, checkWrite);
     writer.addBuffer("manifest.json", Buffer.from(JSON.stringify(manifest, null, 2), "utf8"));
     writer.addFile("db.sqlite", dbFile);
     writer.addBuffer("env.json", envBuffer);

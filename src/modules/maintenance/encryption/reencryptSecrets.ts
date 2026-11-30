@@ -22,6 +22,8 @@ export const SECRET_COLUMNS: SecretColumn[] = [
   { table: "peer_controllers", column: "key_enc", idColumn: "id", label: "Keys of instances allowed to control this one" },
   { table: "peer_controllers", column: "previous_key_enc", idColumn: "id", label: "Previous peer keys (rotation grace)" },
   { table: "project_transfers_in", column: "key_enc", idColumn: "id", label: "Archive keys of projects being moved here" },
+  { table: "scheduled_backup_settings", column: "passphrase_enc", idColumn: "id", label: "Scheduled backup archive passphrase" },
+  { table: "scheduled_backup_settings", column: "b2_key_enc", idColumn: "id", label: "Backblaze B2 application key" },
 ];
 
 export interface SecretRow { id: number | string; value: string }

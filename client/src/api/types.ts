@@ -864,7 +864,7 @@ export interface NotificationConfig {
   updatedAt: string | null;
 }
 
-export type PushEventType = "health_check" | "deploy_blocked" | "deploy_unhealthy" | "rollback_failed" | "rollback_recovered" | "system_update_failed" | "certificate_expiring" | "certificate_renewal_failed";
+export type PushEventType = "health_check" | "deploy_blocked" | "deploy_unhealthy" | "rollback_failed" | "rollback_recovered" | "system_update_failed" | "certificate_expiring" | "certificate_renewal_failed" | "backup_failed";
 export interface PushConfig {
   identityError?: string | null;
   supported: boolean;
@@ -1423,6 +1423,43 @@ export interface StatusSummary {
 
 // ── full backup and restore ────────────────────────────────────────────────
 export interface FullBackupView { id: string; state: "running" | "done" | "failed"; steps: { at: string; text: string }[]; file: string | null; size: number | null; error: string | null; createdAt: string }
+
+export type ScheduledBackupScope = "configuration" | "full";
+export interface BackupSchedule {
+  scope: ScheduledBackupScope;
+  enabled: boolean;
+  timeUtc: string;
+  weekday: number | null;
+  keepCount: number;
+  windowMinutes: number | null;
+  nextRun: number | null;
+}
+export interface BackupDestination { region: string; bucket: string; prefix: string; keyId: string }
+export interface BackupScheduleSettings {
+  schedules: BackupSchedule[];
+  passphraseConfigured: boolean;
+  b2: BackupDestination | null;
+}
+export interface BackupScheduleUpdate {
+  configuration?: Pick<BackupSchedule, "enabled" | "timeUtc" | "keepCount">;
+  full?: NonNullable<BackupScheduleUpdate["configuration"]> & { weekday: number; windowMinutes: number; acknowledgeDowntime: boolean };
+  passphrase?: string;
+  b2?: (BackupDestination & { applicationKey?: string }) | null;
+}
+export interface ScheduledBackupRun {
+  id: string; scope: ScheduledBackupScope; scheduledFor: number | null; createdAt: number;
+  finishedAt: number | null; archiveState: "queued" | "running" | "done" | "failed" | "missed" | "canceled";
+  archiveError: string | null; size: number | null; sha256: string | null; localAvailable: boolean;
+  uploadState: "disabled" | "pending" | "uploading" | "retrying" | "done" | "failed";
+  uploadError: string | null; uploadAttempts: number; uploadRetryAt: number | null;
+  uploadedAt: number | null; bucket: string | null; objectKey: string | null;
+}
+export interface ScheduledBackupStatus {
+  settings: BackupScheduleSettings;
+  runs: ScheduledBackupRun[];
+  latest: { scope: ScheduledBackupScope; localAt: number | null; uploadedAt: number | null }[];
+  recoveringProjects: boolean;
+}
 export interface RestorePreview {
   source: { instance: { id: string; name: string }; createdAt: string; stackportVersion: string };
   projects: { id: number; name: string; size: number; wasRunning: boolean; hostnames: string[] }[];

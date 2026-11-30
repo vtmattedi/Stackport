@@ -1,8 +1,8 @@
 {
   "name": "stackport-vps-manager-client",
-  "version": "1.4.16",
-  "builtAt": "2026-11-29T14:33:19.558Z",
-  "gitCommit": "926c74e",
-  "gitBranch": "1.4.16",
-  "gitMessage": "fix(mcp): expose configuration targets for branch deployments"
+  "version": "1.5.0",
+  "builtAt": "2026-11-29T17:54:09.868Z",
+  "gitCommit": "593764a",
+  "gitBranch": "1.5.0",
+  "gitMessage": "Merge pull request #63 from vtmattedi/1.4.16"
 }

@@ -16,9 +16,11 @@ import { listProjectDomains, setProjectDomainSsl } from "../ingress/domains";
 import { writeNginxConfig } from "../ingress/nginx/configWriter";
 import { currentImage, updaterRunArgs } from "../maintenance/selfUpdate";
 import { ArchiveError, readArchiveAsync, readEntryBufferAsync, writeEntryToAsync } from "./archive";
+import { restoreDir } from "./backupFiles";
+export { restoreDir } from "./backupFiles";
 import { FULL_FORMAT, FULL_MANIFEST, INSTANCE_PART, type FullManifest, type FullProject } from "./fullBackup";
 import { INSTANCE_NAME_KEY } from "./instance";
-import { importProject, type ImportProjectResult } from "./projectArchive";
+import { importProject, legacyProjectStorageNotes, type ImportProjectResult } from "./projectArchive";
 import { describeInstallation, verifyArchive, type CurrentInstallation, type Finding, type RestoreMode } from "./restore";
 import { DockerVolumeEngine, type VolumeEngine } from "./volumeEngine";
 
@@ -42,7 +44,6 @@ export class RestoreError extends Error {
   constructor(readonly status: number, message: string, readonly code = "restore") { super(message); }
 }
 
-export const restoreDir = (): string => path.join(currentVolumeRoots().containerDataRoot, "restore");
 const uploadFile = (): string => path.join(restoreDir(), "upload.spbackup");
 const partsDir = (): string => path.join(restoreDir(), "parts");
 const planFile = (): string => path.join(restoreDir(), "plan.json");
@@ -128,6 +129,7 @@ function validManifest(value: unknown): value is FullManifest {
   const part = (p: unknown): boolean => !!p && typeof (p as { name?: unknown }).name === "string" && Number.isSafeInteger((p as { size: number }).size) && /^[0-9a-f]{64}$/.test(String((p as { sha256: unknown }).sha256));
   return !!m && m.kind === "full" && m.format === FULL_FORMAT && typeof m.createdAt === "string" && !!m.source?.instance && part(m.instance) && m.instance.name === INSTANCE_PART
     && Array.isArray(m.projects) && m.projects.every((p) => part(p) && p.name === `parts/project-${p.id}.spbackup` && Number.isInteger(p.id) && typeof p.projectName === "string" && p.projectName.length > 0 && p.projectName.length <= 200 && Array.isArray(p.hostnames))
+    && m.projects.every((p) => p.storageNotes === undefined || (Array.isArray(p.storageNotes) && p.storageNotes.every((note) => typeof note === "string")))
     && m.projects.every((p) => p.branchDeployment === undefined || (
       p.branchDeployment && Number.isInteger(p.branchDeployment.parentId) && p.branchDeployment.parentId < p.id
       && typeof p.branchDeployment.sharedEnv === "boolean" && typeof p.branchDeployment.commentOnPullRequest === "boolean"
@@ -170,6 +172,14 @@ export async function inspectFull(passphrase: string, db: Database.Database = ge
     const got = seen.get(part.name);
     if (!got || got.size !== part.size || got.sha256 !== part.sha256) { fs.rmSync(partsDir(), { recursive: true, force: true }); throw new RestoreError(400, `${part.name} is missing or differs from what the manifest recorded: the backup is damaged.`, "corrupt"); }
   }
+  try {
+    for (const project of full.projects) {
+      project.storageNotes ??= await legacyProjectStorageNotes(path.join(partsDir(), "parts", path.basename(project.name)), passphrase);
+    }
+  } catch {
+    fs.rmSync(partsDir(), { recursive: true, force: true });
+    throw new RestoreError(400, "Could not read the project storage information in this backup.", "corrupt");
+  }
   // The instance part is a complete level-1 archive: it is verified the way `stackport restore` verifies one (checksums, schema, every stored secret decryptable).
   const checked = verifyArchive(path.join(partsDir(), "parts", "instance.spbackup"), passphrase, restoreDir());
   if (checked.findings.some((f) => f.level === "error")) { fs.rmSync(partsDir(), { recursive: true, force: true }); throw new RestoreError(400, checked.findings.filter((f) => f.level === "error").map((f) => f.message).join(" "), "unverified"); }
@@ -181,7 +191,9 @@ export async function inspectFull(passphrase: string, db: Database.Database = ge
     source: { instance: full.source.instance, createdAt: full.createdAt, stackportVersion: full.stackportVersion },
     projects: full.projects.map((p) => ({ id: p.id, name: p.projectName, size: p.size, wasRunning: p.wasRunning, hostnames: p.hostnames.map((h) => h.domain) })),
     instanceSize: full.instance.size,
-    findings: checked.findings,
+    findings: [...checked.findings, ...full.projects.flatMap((project) => (project.storageNotes ?? []).map((note): Finding => ({
+      level: "warn", message: `${project.projectName}: ${note} The project will be restored paused for storage review.`,
+    })))],
     current: { ...describeInstallation(config.sqlitePath), name },
     notCarried: full.notCarried,
     confirmName: name ?? "this instance",
@@ -217,6 +229,10 @@ export async function confirmFull(input: { passphrase: string; mode: RestoreMode
   if (input.confirm !== name) throw new RestoreError(400, `Type the name of this instance (${name}) to confirm that it will be replaced.`, "not-confirmed");
   if (typeof input.passphrase !== "string" || !input.passphrase) throw new RestoreError(400, "The passphrase is required.", "bad-passphrase");
   if (fs.existsSync(planFile())) throw new RestoreError(409, "A restore is already in progress.", "busy");
+  if (db.prepare("SELECT 1 FROM full_backups WHERE state = 'running' OR quiesced_json <> '{}'").get()
+    || db.prepare("SELECT 1 FROM scheduled_backup_runs WHERE archive_state IN ('queued', 'running')").get()) {
+    throw new RestoreError(409, "A backup is running or a project is awaiting backup recovery.", "busy");
+  }
 
   const plan: RestorePlan = { mode: input.mode, startedAt: new Date().toISOString(), source: manifest.source.instance, projects: [...manifest.projects].sort((a, b) => a.id - b.id).map((p) => ({ ...p, file: path.basename(p.name) })) };
   savePlan(plan);
@@ -299,7 +315,7 @@ export async function finishProjects(passphrase: string, db: Database.Database =
             db.prepare("UPDATE projects SET branch_parent_id = ?, branch_share_env = ?, branch_comment = ? WHERE id = ?")
               .run(owner.id, branch.sharedEnv ? 1 : 0, branch.commentOnPullRequest ? 1 : 0, child.id);
             if (branch.sharedEnv) db.prepare("DELETE FROM project_env_files WHERE project_id = ?").run(child.id);
-            if (plan.mode === "clone" || !project.wasRunning || project.paused) {
+            if (plan.mode === "clone" || !project.wasRunning || project.paused || project.storageNotes?.length) {
               const markTls = db.prepare("UPDATE project_domains SET use_ssl = 1 WHERE project_id = ? AND domain = ?");
               for (const domain of result.sslHostnames) markTls.run(child.id, domain);
             }
@@ -308,7 +324,7 @@ export async function finishProjects(passphrase: string, db: Database.Database =
         applyAuth(result.projectId, project, db);
         const notes = [...result.warnings];
         // A recovered project that was running is started again; a clone, and anything that was stopped or paused, stays as it is.
-        if (plan.mode === "recover" && project.wasRunning && !project.paused) {
+        if (plan.mode === "recover" && project.wasRunning && !project.paused && !project.storageNotes?.length) {
           outcome.state = "starting";
           db.prepare("UPDATE projects SET paused = 0, updated_at = ? WHERE id = ?").run(new Date().toISOString(), result.projectId);
           const deployed = await restoreDeps.deploy(result.projectId, result.deployedBranch, result.deployedCommit).catch((error: unknown) => ({ ok: false, output: error instanceof Error ? error.message : String(error) }));
@@ -320,7 +336,7 @@ export async function finishProjects(passphrase: string, db: Database.Database =
           if (started && deployed.ok) healthChecker.schedule(started);
         } else {
           db.prepare("UPDATE projects SET paused = 1 WHERE id = ?").run(result.projectId);
-          notes.push(plan.mode === "clone" ? "Restored paused (a clone)." : "Restored paused, as it was.");
+          notes.push(project.storageNotes?.length ? "Restored paused for storage review." : plan.mode === "clone" ? "Restored paused (a clone)." : "Restored paused, as it was.", ...(project.storageNotes ?? []));
         }
         project.completed = true;
         savePlan(plan);

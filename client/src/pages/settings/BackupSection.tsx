@@ -11,6 +11,7 @@ import { Input } from "../../components/ui/input";
 import { Stack } from "../../components/ui/stack";
 import { Hint, Prose } from "../../components/ui/text";
 import { notify } from "../../lib/notify";
+import { ScheduledBackups } from "./ScheduledBackups";
 
 const bytes = (n: number): string => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : n >= 1024 ** 2 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
@@ -239,10 +240,11 @@ function RestoreCard() {
   );
 }
 
-/** Settings > Backup: a full backup of this instance to download, and a full restore from one. */
+/** Settings > Backup: scheduled archives, manual full backups, and full restores. */
 export default function BackupSection() {
   return (
     <Stack gap={4}>
+      <ScheduledBackups />
       <FullBackupCard />
       <RestoreCard />
     </Stack>

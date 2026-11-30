@@ -170,8 +170,8 @@ class ActionRegistry {
     }
 
     runner()
-      .then((result) => this.finish(key, result.ok, result.output, result.meta))
-      .catch((err) => this.finish(key, false, err instanceof Error ? err.message : String(err)));
+      .then((result) => { if (this.actions.get(key) === record) this.finish(key, result.ok, result.output, result.meta); })
+      .catch((err) => { if (this.actions.get(key) === record) this.finish(key, false, err instanceof Error ? err.message : String(err)); });
 
     return record;
   }
