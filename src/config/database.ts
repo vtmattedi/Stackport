@@ -3,6 +3,7 @@ import fs from "fs";
 import path from "path";
 import { config } from "./env";
 import { runMigrations } from "../migrations/index";
+import { adoptLegacyBackupStorage } from "../modules/backup/legacyStorage";
 
 let db: Database.Database | null = null;
 
@@ -569,6 +570,7 @@ export function initializeDatabase(): Database.Database {
   // Everything above is the baseline: idempotent, and run on every boot as it always
   // has been. New schema changes go in src/migrations/, which run once each.
   runMigrations(db);
+  adoptLegacyBackupStorage(db);
 
   return db;
 }

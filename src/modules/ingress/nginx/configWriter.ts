@@ -384,7 +384,11 @@ function locationBlock(target: NginxTarget): string {
     "proxy_request_buffering off;",
     "proxy_send_timeout 3600s;",
     "proxy_read_timeout 3600s;",
-  ].join("\n")) + render("= /api/backup/restore/inspect", "proxy_read_timeout 3600s;");
+  ].join("\n"))
+    + render("= /api/backup/restore/inspect", "proxy_read_timeout 3600s;")
+    + render("= /api/backup/restore/local", "proxy_read_timeout 3600s;")
+    + render("^~ /api/backup/restore/external/", "proxy_read_timeout 3600s;")
+    + render("^~ /api/backup/external/", "proxy_read_timeout 3600s;\nproxy_buffering off;");
 }
 
 async function usableCertificate(domain: string): Promise<X509Certificate | null> {

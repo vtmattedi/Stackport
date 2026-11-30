@@ -5,6 +5,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AddressInfo } from "node:net";
 import type { Database } from "better-sqlite3";
+import Sqlite from "better-sqlite3";
 import app from "../src/app";
 import { closeDatabase, initializeDatabase } from "../src/config/database";
 import { config } from "../src/config/env";
@@ -13,8 +14,12 @@ import { B2Error } from "../src/modules/backup/backblaze";
 import { backupWriteGuard, scheduledBackupFile, scheduledBackupsDir } from "../src/modules/backup/backupFiles";
 import { ScheduledBackupWorker, pruneScheduledBackups, scheduledDownload } from "../src/modules/backup/scheduledBackups";
 import { getFullBackup, listFullBackups, startFullBackup } from "../src/modules/backup/fullBackup";
-import { backupRun, queueBackupNow, queueDueBackup } from "../src/modules/backup/scheduledRuns";
-import { backupSettingsInput, getBackupSettings, nextBackupSlot, saveBackupSettings } from "../src/modules/backup/scheduledSettings";
+import { backupRun, claimUpload, queueBackupNow, queueDueBackup } from "../src/modules/backup/scheduledRuns";
+import { b2Credentials, backupSettingsInput, getBackupSettings, nextBackupSlot, saveBackupSettings } from "../src/modules/backup/scheduledSettings";
+import { encryptSecret } from "../src/shared/crypto";
+import scheduleMigration from "../src/migrations/029_scheduled_backups";
+import credentialMigration from "../src/migrations/030_backup_provider_credentials";
+import { adoptLegacyBackupStorage, prepareLegacyBackupStorage } from "../src/modules/backup/legacyStorage";
 import { stageArchive, verifyStaged } from "../src/modules/backup/restore";
 import { createProject } from "../src/modules/projects/operations";
 
@@ -139,6 +144,7 @@ test("a real local archive is verified before B2 upload and is reused on retry",
   const staged = stageArchive(local.path, passphrase, path.join(path.dirname(config.sqlitePath), "verified-configuration"));
   assert.equal(staged.manifest.level, 2);
   assert.equal(staged.manifest.tables.projects, 1);
+  assert.equal(staged.manifest.tables.credentials, 0, "offsite credentials must be configured independently on the recovery destination");
   for (const table of ["scheduled_backup_settings", "backup_schedules", "scheduled_backup_runs"]) assert.equal(staged.manifest.tables[table], 0);
   assert.equal(verifyStaged(staged).filter((finding) => finding.level === "error").length, 0);
   assert.ok(project.id);
@@ -210,4 +216,83 @@ test("backup writes recheck space during a copy and stop before consuming the re
   free = reserve;
   assert.throws(() => check(1), /not enough free space/);
   assert.equal(stat.mock.callCount(), 2);
+});
+
+test("a saved provider credential supports recovery without enabling uploads", () => {
+  const result = db.prepare("INSERT INTO credentials (type, alias, username, secret_enc) VALUES ('backblaze_b2', 'read-only', ?, ?)").run(b2.keyId, encryptSecret(b2.applicationKey));
+  const credentialId = Number(result.lastInsertRowid);
+  const destination = { region: b2.region, bucket: b2.bucket, prefix: b2.prefix, credentialId, enabled: false };
+  const settings = save({ passphrase, b2: destination });
+  assert.deepEqual(settings.b2, { ...destination, prefix: "stackport" });
+  assert.equal(b2Credentials(db).applicationKey, b2.applicationKey);
+  const first = queueBackupNow(db, "configuration", Date.now());
+  assert.equal(first.upload_state, "disabled");
+  db.prepare("DELETE FROM scheduled_backup_runs WHERE id = ?").run(first.id);
+  prepareLegacyBackupStorage(db);
+  assert.deepEqual(db.prepare("SELECT b2_region, b2_bucket FROM scheduled_backup_settings").get(), { b2_region: null, b2_bucket: null });
+  adoptLegacyBackupStorage(db);
+  assert.deepEqual(getBackupSettings(db).b2, { ...destination, prefix: "stackport" });
+  save({ b2: { ...destination, enabled: true } });
+  const second = queueBackupNow(db, "configuration", Date.now());
+  assert.equal(second.upload_state, "pending");
+  assert.equal(second.remote_provider, "backblaze-b2");
+  prepareLegacyBackupStorage(db);
+  assert.deepEqual(db.prepare("SELECT b2_key_id, b2_key_enc FROM scheduled_backup_settings").get(),
+    { b2_key_id: b2.keyId, b2_key_enc: db.prepare("SELECT secret_enc FROM credentials WHERE id = ?").pluck().get(credentialId) });
+  assert.deepEqual(db.prepare("SELECT remote_region, remote_bucket, remote_prefix FROM scheduled_backup_runs WHERE id = ?").get(second.id),
+    { remote_region: b2.region, remote_bucket: b2.bucket, remote_prefix: "stackport" });
+  adoptLegacyBackupStorage(db);
+  assert.equal(getBackupSettings(db).b2?.credentialId, credentialId);
+  assert.deepEqual(db.prepare("SELECT b2_key_id, b2_key_enc FROM scheduled_backup_settings").get(), { b2_key_id: null, b2_key_enc: null });
+
+  db.prepare("UPDATE scheduled_backup_runs SET archive_state = 'done' WHERE id = ?").run(second.id);
+  assert.equal(claimUpload(db, Date.now())?.id, second.id);
+  assert.equal(db.prepare("SELECT b2_key_enc FROM scheduled_backup_settings").pluck().get(), null);
+  db.prepare("UPDATE scheduled_backup_runs SET upload_state = 'pending' WHERE id = ?").run(second.id);
+  // 1.5.0 can roll back before the host bridge exists. Its claim only advances attempts.
+  db.prepare("UPDATE scheduled_backup_runs SET upload_state = 'uploading', upload_attempts = upload_attempts + 1, upload_retry_at = NULL WHERE id = ?").run(second.id);
+  assert.equal(db.prepare("SELECT b2_key_id FROM scheduled_backup_settings").pluck().get(), b2.keyId);
+  adoptLegacyBackupStorage(db);
+  assert.equal(db.prepare("SELECT b2_key_enc FROM scheduled_backup_settings").pluck().get(), null);
+});
+
+test("scheduled archive scrubbing detaches old Backblaze credential references", async () => {
+  save({ passphrase, b2 });
+  const credentialId = getBackupSettings(db).b2!.credentialId;
+  assert.throws(() => createProject({ name: "Invalid B2 project", sourceType: "github", githubRepo: "fixture/project", credentialId }), /Credential not found/);
+  db.prepare("INSERT INTO projects (name, source_type, credential_id) VALUES ('Legacy B2 project', 'github', ?)").run(credentialId);
+  const run = queueBackupNow(db, "configuration", Date.now());
+  worker = new ScheduledBackupWorker(async () => {});
+  worker.start();
+  await until(() => {
+    const latest = backupRun(db, run.id)!;
+    assert.notEqual(latest.archive_state, "failed", latest.archive_error ?? undefined);
+    return latest.archive_state === "done";
+  }, "a configuration backup with a scrubbed credential");
+  const file = scheduledDownload(db, run.id)!;
+  const staged = stageArchive(file.path, passphrase, path.join(path.dirname(config.sqlitePath), "verified-b2-credential-scrub"));
+  assert.ok(verifyStaged(staged).every((finding) => finding.level !== "error"));
+  const snapshot = new Sqlite(path.join(staged.dir, "db.sqlite"), { readonly: true });
+  try {
+    assert.equal(snapshot.prepare("SELECT credential_id FROM projects WHERE name = 'Legacy B2 project'").pluck().get(), null);
+    assert.equal(snapshot.prepare("SELECT COUNT(*) FROM credentials WHERE type = 'backblaze_b2'").pluck().get(), 0);
+  } finally { snapshot.close(); }
+});
+
+test("migrating an existing Backblaze connection moves its key out of scheduled settings and retains the destination", () => {
+  const legacy = new Sqlite(":memory:");
+  try {
+    legacy.exec("CREATE TABLE full_backups (id TEXT); CREATE TABLE credentials (id INTEGER PRIMARY KEY, type TEXT, alias TEXT, username TEXT, secret_enc TEXT, created_at TEXT, updated_at TEXT)");
+    scheduleMigration.up(legacy);
+    const ciphertext = encryptSecret(b2.applicationKey);
+    legacy.prepare("UPDATE scheduled_backup_settings SET b2_region = ?, b2_bucket = ?, b2_prefix = ?, b2_key_id = ?, b2_key_enc = ?")
+      .run(b2.region, b2.bucket, "stackport", b2.keyId, ciphertext);
+    credentialMigration.up(legacy);
+    credentialMigration.up(legacy);
+    const view = getBackupSettings(legacy);
+    assert.equal(view.b2?.enabled, true);
+    assert.equal(b2Credentials(legacy).applicationKey, b2.applicationKey);
+    assert.deepEqual(legacy.prepare("SELECT b2_key_id, b2_key_enc FROM scheduled_backup_settings").get(), { b2_key_id: null, b2_key_enc: null });
+    assert.deepEqual(legacy.prepare("SELECT type, secret_enc FROM credentials").get(), { type: "backblaze_b2", secret_enc: ciphertext });
+  } finally { legacy.close(); }
 });

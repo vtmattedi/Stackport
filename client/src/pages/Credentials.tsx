@@ -14,7 +14,7 @@ const CREDENTIAL_TYPE_OPTIONS = [
 ];
 
 function typeLabel(type: string): string {
-  return type === "github" ? "GitHub" : type === "api_key" ? "API Key" : "Webhook";
+  return type === "github" ? "GitHub" : type === "api_key" ? "API Key" : type === "backblaze_b2" ? "Backblaze B2" : "Webhook";
 }
 
 export default function Credentials() {
@@ -35,7 +35,7 @@ export default function Credentials() {
   const load = useCallback(async () => {
     try {
       const items = await api.listCredentials();
-      setCredentials(items.filter((item) => item.type === "github" || item.type === "api_key"));
+      setCredentials(items.filter((item) => item.type === "github" || item.type === "api_key" || item.type === "backblaze_b2"));
     } finally {
       setLoading(false);
     }

@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import { z } from "zod";
+import { randomUUID } from "node:crypto";
 import { decryptSecret, encryptSecret } from "../../shared/crypto";
 
 export const BACKUP_SCOPES = ["configuration", "full"] as const;
@@ -10,26 +11,32 @@ const scheduleFields = {
   enabled: z.boolean(),
   timeUtc: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
   keepCount: z.number().int().min(1).max(90),
+  weekday: z.number().int().min(0).max(6).nullable().optional(),
 };
+
+const b2Destination = z.object({
+  region: z.string().regex(/^[a-z]{2}-[a-z]{2,16}-\d{3}$/),
+  bucket: z.string().regex(/^[a-z0-9][a-z0-9-]{4,61}[a-z0-9]$/),
+  prefix: z.string().max(200).regex(/^[A-Za-z0-9._/-]*$/)
+    .transform((value) => value.replace(/\/+$/, ""))
+    .refine((value) => !value || value.split("/").every((part) => part && part !== "." && part !== "..")),
+});
 
 export const backupSettingsInput = z.object({
   configuration: z.object(scheduleFields).optional(),
   full: z.object({
     ...scheduleFields,
-    weekday: z.number().int().min(0).max(6),
     windowMinutes: z.number().int().min(30).max(720),
     acknowledgeDowntime: z.boolean(),
   }).optional(),
   passphrase: z.string().min(12).max(1024).optional(),
-  b2: z.object({
-    region: z.string().regex(/^[a-z]{2}-[a-z]{2,16}-\d{3}$/),
-    bucket: z.string().regex(/^[a-z0-9][a-z0-9-]{4,61}[a-z0-9]$/),
-    prefix: z.string().max(200).regex(/^[A-Za-z0-9._/-]*$/)
-      .transform((value) => value.replace(/\/+$/, ""))
-      .refine((value) => !value || value.split("/").every((part) => part && part !== "." && part !== "..")),
+  b2: z.union([b2Destination.extend({
+    credentialId: z.number().int().positive(),
+    enabled: z.boolean(),
+  }).strict(), b2Destination.extend({
     keyId: z.string().trim().min(1).max(256),
     applicationKey: z.string().trim().min(1).max(1024).optional(),
-  }).nullable().optional(),
+  }).strict()]).nullable().optional(),
 }).strict();
 
 type SettingsInput = z.infer<typeof backupSettingsInput>;
@@ -42,11 +49,11 @@ export interface BackupSchedule {
 interface BackupSettingsView {
   schedules: BackupSchedule[];
   passphraseConfigured: boolean;
-  b2: (B2Target & { keyId: string }) | null;
+  b2: (B2Target & { credentialId: number; enabled: boolean }) | null;
 }
 interface SettingsRow {
   passphrase_enc: string | null; b2_region: string | null; b2_bucket: string | null;
-  b2_prefix: string | null; b2_key_id: string | null; b2_key_enc: string | null;
+  b2_prefix: string | null; b2_credential_id: number | null; b2_enabled: number;
 }
 interface ScheduleRow {
   scope: ScheduledBackupScope; enabled: number; time_utc: string; weekday: number | null;
@@ -99,12 +106,13 @@ export function getBackupSettings(db: Database.Database): BackupSettingsView {
   const target = targetOf(row);
   return {
     schedules: getBackupSchedules(db), passphraseConfigured: Boolean(row.passphrase_enc),
-    b2: target && row.b2_key_id ? { ...target, keyId: row.b2_key_id } : null,
+    b2: target && row.b2_credential_id ? { ...target, credentialId: row.b2_credential_id, enabled: !!row.b2_enabled } : null,
   };
 }
 
 export function currentB2Target(db: Database.Database): B2Target | null {
-  return targetOf(settingsRow(db));
+  const row = settingsRow(db);
+  return row.b2_enabled && row.b2_credential_id ? targetOf(row) : null;
 }
 
 export function backupPassphrase(db: Database.Database): string {
@@ -116,9 +124,15 @@ export function backupPassphrase(db: Database.Database): string {
 export function b2Credentials(db: Database.Database): B2Credentials {
   const row = settingsRow(db);
   const target = targetOf(row);
-  if (!target || !row.b2_key_id || !row.b2_key_enc) throw new ScheduledBackupError(409, "Configure Backblaze B2 first.");
-  try { return { ...target, keyId: row.b2_key_id, applicationKey: decryptSecret(row.b2_key_enc) }; }
+  const credential = b2Credential(db, row.b2_credential_id);
+  if (!target || !credential) throw new ScheduledBackupError(409, "Configure Backblaze B2 first.");
+  try { return { ...target, keyId: credential.username, applicationKey: decryptSecret(credential.secret_enc) }; }
   catch { throw new ScheduledBackupError(409, "The saved Backblaze B2 key cannot be decrypted. Restore the encryption key or enter the key again."); }
+}
+
+function b2Credential(db: Database.Database, id: number | null): { username: string; secret_enc: string } | undefined {
+  return db.prepare("SELECT username, secret_enc FROM credentials WHERE id = ? AND type = 'backblaze_b2' AND username IS NOT NULL").get(id) as
+    { username: string; secret_enc: string } | undefined;
 }
 
 const b2Listeners = new WeakMap<Database.Database, Set<() => void>>();
@@ -131,7 +145,7 @@ export function onB2SettingsChange(db: Database.Database, listener: () => void):
 }
 
 function b2Config(row: SettingsRow): string {
-  return JSON.stringify([row.b2_region, row.b2_bucket, row.b2_prefix, row.b2_key_id, row.b2_key_enc]);
+  return JSON.stringify([row.b2_region, row.b2_bucket, row.b2_prefix, row.b2_credential_id, row.b2_enabled]);
 }
 
 export function saveBackupSettings(db: Database.Database, input: SettingsInput, now: number): BackupSettingsView {
@@ -145,14 +159,19 @@ export function saveBackupSettings(db: Database.Database, input: SettingsInput, 
       db.prepare("UPDATE scheduled_backup_settings SET passphrase_enc = ? WHERE id = 1").run(encryptSecret(input.passphrase));
     }
     if (input.b2 === null) {
-      db.prepare("UPDATE scheduled_backup_settings SET b2_region = NULL, b2_bucket = NULL, b2_prefix = NULL, b2_key_id = NULL, b2_key_enc = NULL WHERE id = 1").run();
+      db.prepare("UPDATE scheduled_backup_settings SET b2_region = NULL, b2_bucket = NULL, b2_prefix = NULL, b2_credential_id = NULL, b2_enabled = 0 WHERE id = 1").run();
     } else if (input.b2) {
       const target = input.b2;
-      const encrypted = target.applicationKey ? encryptSecret(target.applicationKey)
-        : target.keyId === current.b2_key_id ? current.b2_key_enc : null;
-      if (!encrypted) throw new ScheduledBackupError(400, "Enter the Backblaze B2 application key.");
-      db.prepare("UPDATE scheduled_backup_settings SET b2_region = ?, b2_bucket = ?, b2_prefix = ?, b2_key_id = ?, b2_key_enc = ? WHERE id = 1")
-        .run(target.region, target.bucket, target.prefix, target.keyId, encrypted);
+      let credentialId = "credentialId" in target ? target.credentialId : current.b2_credential_id;
+      if ("keyId" in target && target.applicationKey) {
+        const timestamp = new Date(now).toISOString();
+        credentialId = Number(db.prepare(`INSERT INTO credentials (type, alias, username, secret_enc, created_at, updated_at)
+          VALUES ('backblaze_b2', ?, ?, ?, ?, ?)`).run(`backblaze-backup-${randomUUID().slice(0, 8)}`, target.keyId, encryptSecret(target.applicationKey), timestamp, timestamp).lastInsertRowid);
+      }
+      const credential = b2Credential(db, credentialId);
+      if (!credential || ("keyId" in target && target.keyId !== credential.username)) throw new ScheduledBackupError(400, "Select a saved Backblaze B2 credential.");
+      db.prepare("UPDATE scheduled_backup_settings SET b2_region = ?, b2_bucket = ?, b2_prefix = ?, b2_credential_id = ?, b2_enabled = ? WHERE id = 1")
+        .run(target.region, target.bucket, target.prefix, credentialId, "enabled" in target && !target.enabled ? 0 : 1);
     }
     for (const previous of getBackupSchedules(db)) {
       const revised = previous.scope === "configuration" ? input.configuration : input.full;
@@ -161,7 +180,7 @@ export function saveBackupSettings(db: Database.Database, input: SettingsInput, 
       if (previous.scope === "full" && input.full?.enabled && !input.full.acknowledgeDowntime) {
         throw new ScheduledBackupError(400, "Acknowledge that full backups stop running projects.");
       }
-      const weekday = previous.scope === "full" ? input.full?.weekday ?? null : null;
+      const weekday = revised.weekday ?? null;
       const window = previous.scope === "full" ? input.full?.windowMinutes ?? null : null;
       const unchanged = previous.enabled && revised.enabled && previous.timeUtc === revised.timeUtc && previous.weekday === weekday;
       if (!unchanged || previous.windowMinutes !== window) {

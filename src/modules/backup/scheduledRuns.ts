@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import { ensureInstanceIdentity } from "./instance";
 import { BACKUP_ID, scheduledBackupName } from "./backupFiles";
-import { BACKUP_SCOPES, currentB2Target, getBackupSchedules, nextBackupSlot, ScheduledBackupError, type ScheduledBackupScope } from "./scheduledSettings";
+import { BACKUP_SCOPES, getBackupSchedules, nextBackupSlot, ScheduledBackupError, type ScheduledBackupScope } from "./scheduledSettings";
+import { automaticBackupDestination } from "./externalStorage";
 
 type ArchiveState = "queued" | "running" | "done" | "failed" | "missed" | "canceled";
 type UploadState = "disabled" | "pending" | "uploading" | "retrying" | "done" | "failed";
@@ -12,7 +13,8 @@ export interface BackupRun {
   created_at: number; finished_at: number | null; archive_state: ArchiveState; archive_error: string | null;
   size: number | null; sha256: string | null; pruned_at: number | null;
   upload_state: UploadState; upload_error: string | null; upload_attempts: number; upload_retry_at: number | null; uploaded_at: number | null;
-  remote_region: string | null; remote_bucket: string | null; remote_prefix: string | null; remote_key: string | null;
+  remote_bucket: string | null; remote_key: string | null;
+  remote_provider: string | null; remote_destination: string | null;
 }
 interface BackupRunView {
   id: string; scope: ScheduledBackupScope; scheduledFor: number | null; createdAt: number; finishedAt: number | null;
@@ -41,17 +43,17 @@ function fullBackupBusy(db: Database.Database): boolean {
 
 function insertRun(db: Database.Database, scope: ScheduledBackupScope, now: number, scheduledFor: number | null, windowEndsAt: number | null): BackupRun {
   const missed = windowEndsAt !== null && now >= windowEndsAt;
-  const target = missed ? null : currentB2Target(db);
+  const target = missed ? null : automaticBackupDestination(db);
   const id = randomUUID();
   const key = target ? [target.prefix, ensureInstanceIdentity(db).id, scope, scheduledBackupName(scope, id)].filter(Boolean).join("/") : null;
   db.prepare(`
     INSERT INTO scheduled_backup_runs (
       id, scope, scheduled_for, window_ends_at, created_at, finished_at, archive_state, archive_error,
-      upload_state, remote_region, remote_bucket, remote_prefix, remote_key
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      upload_state, remote_destination, remote_bucket, remote_key, remote_provider, remote_region, remote_prefix
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(id, scope, scheduledFor, windowEndsAt, now, missed ? now : null, missed ? "missed" : "queued",
     missed ? "The maintenance window ended before the backup could start." : null, target ? "pending" : "disabled",
-    target?.region ?? null, target?.bucket ?? null, target?.prefix ?? null, key);
+    target?.identity ?? null, target?.label ?? null, key, target?.provider ?? null, target?.legacyRegion ?? null, target?.prefix ?? null);
   return backupRun(db, id)!;
 }
 
@@ -89,7 +91,8 @@ export function claimUpload(db: Database.Database, now: number): BackupRun | nul
       ORDER BY created_at LIMIT 1
     `).get(now) as BackupRun | undefined;
     if (!candidate) return null;
-    db.prepare("UPDATE scheduled_backup_runs SET upload_state = 'uploading', upload_attempts = upload_attempts + 1, upload_retry_at = NULL WHERE id = ?")
+    db.prepare(`UPDATE scheduled_backup_runs SET upload_state = 'uploading', upload_attempts = upload_attempts + 1,
+      upload_retry_at = NULL, upload_claim_revision = upload_claim_revision + 1 WHERE id = ?`)
       .run(candidate.id);
     return { ...candidate, upload_state: "uploading", upload_attempts: candidate.upload_attempts + 1, upload_retry_at: null };
   }).immediate();

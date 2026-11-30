@@ -8,7 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { AddressInfo } from "node:net";
 import { S3Client } from "@aws-sdk/client-s3";
 import { config } from "../src/config/env";
-import { backblazeDeps, testB2, uploadBackupToB2 } from "../src/modules/backup/backblaze";
+import { backblazeDeps, downloadB2Backup, listB2Backups, testB2, uploadBackupToB2 } from "../src/modules/backup/backblaze";
 import { sha256Backup } from "../src/modules/backup/backupFiles";
 
 async function bodyOf(req: IncomingMessage): Promise<Buffer> {
@@ -32,6 +32,7 @@ test("B2 transfer streams a multipart archive, verifies metadata, and reuses an 
   const parts = new Map<number, Buffer>();
   let metadata: string | undefined;
   const failures: unknown[] = [];
+  const recoverableKey = "instance/6baa8514-e40a-4093-baa6-09907ca9f629/configuration/stackport-configuration-325b7c09-cbfd-467e-8793-17fbb5abeaf7.spbackup";
 
   const server = createServer((req, res) => {
     void (async () => {
@@ -40,7 +41,13 @@ test("B2 transfer streams a multipart archive, verifies metadata, and reuses an 
       const xml = (content: string) => { res.setHeader("content-type", "application/xml"); res.end(content); };
       if (req.method === "GET" && url.searchParams.has("list-type")) {
         assert.equal(url.searchParams.get("prefix"), "instance/");
-        xml("<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>");
+        if (url.searchParams.get("continuation-token") === "page-2") {
+          xml(`<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>${recoverableKey}</Key><Size>7</Size></Contents><Contents><Key>instance/other-file</Key><Size>6</Size></Contents></ListBucketResult>`);
+        } else {
+          xml("<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>page-2</NextContinuationToken></ListBucketResult>");
+        }
+      } else if (req.method === "GET" && url.pathname.endsWith(recoverableKey)) {
+        res.writeHead(200, { "content-length": "7" }).end("archive");
       } else if (req.method === "POST" && url.searchParams.has("uploads")) {
         initiated += 1;
         if (!url.pathname.includes("connection-test")) metadata = String(req.headers["x-amz-meta-sha256"]);
@@ -104,6 +111,17 @@ test("B2 transfer streams a multipart archive, verifies metadata, and reuses an 
     assert.equal(cancellation.signal.aborted, true);
     assert.equal(canceledRequest, true, "cancellation closes an active upload request");
     assert.equal(aborted, 2, "the multipart upload is removed after cancellation");
+    const first = await listB2Backups(settings);
+    assert.equal(first.cursor, "page-2");
+    const second = await listB2Backups(settings, first.cursor);
+    assert.deepEqual(second.objects, [{ key: recoverableKey, size: 7, modifiedAt: null }]);
+    const recovery = await downloadB2Backup(settings, recoverableKey, AbortSignal.timeout(5000));
+    try {
+      const chunks: Buffer[] = [];
+      for await (const chunk of recovery.stream) chunks.push(chunk as Buffer);
+      assert.equal(Buffer.concat(chunks).toString(), "archive");
+    } finally { recovery.close(); }
+    await assert.rejects(() => downloadB2Backup(settings, "outside/other-file", AbortSignal.timeout(5000)), /configured bucket and prefix/);
     assert.deepEqual(failures, []);
   } finally {
     backblazeDeps.client = original;

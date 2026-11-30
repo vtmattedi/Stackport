@@ -1,9 +1,16 @@
 import fs from "fs";
+import { pipeline } from "node:stream/promises";
 import { Router, type Request, type Response } from "express";
+import { getDatabase } from "../../config/database";
 import { auditLog, logger } from "../../shared/logger";
 import { requireAuth } from "../../modules/identity/middleware/session";
 import { FullBackupError, deleteFullBackup, fullBackupFile, getFullBackup, listFullBackups, startFullBackup } from "../../modules/backup/fullBackup";
 import { RestoreError, cancelRestore, confirmFull, finishProjects, inspectFull, receiveUpload, restoreStatus } from "../../modules/backup/fullRestore";
+import { externalBackupStorage, testExternalBackupStorage } from "../../modules/backup/externalStorage";
+import { StorageProviderError } from "../../modules/backup/storageProvider";
+import { scheduledDownload } from "../../modules/backup/scheduledBackups";
+import { backupRunHistory } from "../../modules/backup/scheduledRuns";
+import { ScheduledBackupError } from "../../modules/backup/scheduledSettings";
 
 /** A full backup of this instance (settings, secrets and every project's data) to download, and a full restore from an uploaded one. The admin's session only: a paired
  *  controller has no rule for these paths, so the control channel's default-deny never reaches them. */
@@ -11,6 +18,9 @@ const router = Router();
 
 function fail(res: Response, error: unknown): void {
   if (error instanceof FullBackupError || error instanceof RestoreError) { res.status(error.status).json({ error: error.message, code: error.code }); return; }
+  if (error instanceof ScheduledBackupError || error instanceof StorageProviderError) {
+    res.status(error instanceof ScheduledBackupError ? error.status : 502).json({ error: error.message }); return;
+  }
   logger.error({ error: error instanceof Error ? error.message : String(error) }, "full-backup.route-failed");
   res.status(500).json({ error: "This instance could not complete the request.", code: "internal" });
 }
@@ -48,6 +58,54 @@ router.delete("/full/:id", requireAuth, (req: Request<{ id: string }>, res: Resp
 router.get("/restore", requireAuth, async (_req, res) => {
   try { res.json(await restoreStatus()); } catch (error) { fail(res, error); }
 });
+router.get("/restore/sources", requireAuth, (_req, res) => {
+  const full = listFullBackups().filter((backup) => backup.state === "done" && fullBackupFile(backup.id))
+    .map((backup) => ({ id: backup.id, kind: "manual", scope: "full", createdAt: Date.parse(backup.createdAt), size: backup.size }));
+  const scheduled = backupRunHistory(getDatabase()).runs.filter((backup) => backup.localAvailable && scheduledDownload(getDatabase(), backup.id))
+    .map((backup) => ({ id: backup.id, kind: "scheduled", scope: backup.scope, createdAt: backup.createdAt, size: backup.size }));
+  res.json([...full, ...scheduled].sort((a, b) => b.createdAt - a.createdAt));
+});
+router.post("/restore/local", requireAuth, async (req, res) => {
+  const id = text(req.body?.id);
+  const file = req.body?.kind === "manual" ? fullBackupFile(id) : req.body?.kind === "scheduled" ? scheduledDownload(getDatabase(), id) : null;
+  if (!file) { res.status(404).json({ error: "The local backup is unavailable." }); return; }
+  // eslint-disable-next-line security/detect-non-literal-fs-filename -- both lookups return a validated local backup path.
+  const stream = fs.createReadStream(file.path);
+  try { res.json(await receiveUpload(stream, file.size)); }
+  catch (error) { fail(res, error); }
+  finally { stream.destroy(); }
+});
+router.get("/external/:provider/objects", requireAuth, async (req: Request<{ provider: string }>, res) => {
+  try { res.json(await externalBackupStorage(getDatabase(), req.params.provider).list(text(req.query.cursor).slice(0, 4096) || undefined)); }
+  catch (error) { fail(res, error); }
+});
+router.post("/external/:provider/test", requireAuth, async (req: Request<{ provider: string }>, res) => {
+  try {
+    await testExternalBackupStorage(getDatabase(), req.params.provider);
+    res.json({ ok: true });
+  } catch (error) { fail(res, error); }
+});
+router.get("/external/:provider/download", requireAuth, async (req: Request<{ provider: string }>, res) => {
+  const controller = new AbortController();
+  res.once("close", () => controller.abort());
+  try {
+    const archive = await externalBackupStorage(getDatabase(), req.params.provider).download(text(req.query.key), controller.signal);
+    try {
+      res.set("Cache-Control", "no-store").attachment(archive.name).type("application/octet-stream");
+      if (archive.size !== null) res.set("Content-Length", String(archive.size));
+      await pipeline(archive.stream, res);
+    } finally { archive.close(); }
+  } catch (error) { if (!res.headersSent && !res.destroyed) fail(res, error); }
+});
+router.post("/restore/external/:provider", requireAuth, async (req: Request<{ provider: string }>, res) => {
+  const controller = new AbortController();
+  res.once("close", () => controller.abort());
+  try {
+    const archive = await externalBackupStorage(getDatabase(), req.params.provider).download(text(req.body?.key), controller.signal);
+    try { res.json(await receiveUpload(archive.stream, archive.size)); }
+    finally { archive.close(); }
+  } catch (error) { if (!res.destroyed) fail(res, error); }
+});
 router.put("/restore/upload", requireAuth, async (req: Request, res: Response) => {
   try {
     const length = Number(req.get("content-length"));
@@ -60,7 +118,7 @@ router.post("/restore/inspect", requireAuth, async (req: Request, res: Response)
   try { res.json(await inspectFull(text(req.body?.passphrase))); } catch (error) { fail(res, error); }
 });
 router.post("/restore/confirm", requireAuth, async (req: Request, res: Response) => {
-  try { res.status(202).json(await confirmFull({ passphrase: text(req.body?.passphrase), mode: text(req.body?.mode) as "recover" | "clone", confirm: text(req.body?.confirm) })); } catch (error) { fail(res, error); }
+  try { res.status(202).json(await confirmFull({ previewId: text(req.body?.previewId), passphrase: text(req.body?.passphrase), mode: text(req.body?.mode) as "recover" | "clone", confirm: text(req.body?.confirm) })); } catch (error) { fail(res, error); }
 });
 router.post("/restore/projects", requireAuth, async (req: Request, res: Response) => {
   try { res.status(202).json(await finishProjects(text(req.body?.passphrase))); } catch (error) { fail(res, error); }

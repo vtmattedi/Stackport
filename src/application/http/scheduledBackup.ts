@@ -3,12 +3,13 @@ import { Router, type Response } from "express";
 import { z } from "zod";
 import { getDatabase } from "../../config/database";
 import { requireAuth } from "../../modules/identity/middleware/session";
-import { B2Error, testB2 } from "../../modules/backup/backblaze";
+import { B2Error } from "../../modules/backup/backblaze";
+import { BACKUP_PROVIDER, testExternalBackupStorage } from "../../modules/backup/externalStorage";
 import { restorePlanExists } from "../../modules/backup/backupFiles";
 import { scheduledBackupWorker, scheduledDownload } from "../../modules/backup/scheduledBackups";
 import { backupRunHistory, backupRunView, queueBackupNow, retryBackupUpload } from "../../modules/backup/scheduledRuns";
 import {
-  BACKUP_SCOPES, backupPassphrase, backupSettingsInput, b2Credentials, getBackupSettings, saveBackupSettings,
+  BACKUP_SCOPES, backupPassphrase, backupSettingsInput, currentB2Target, getBackupSettings, saveBackupSettings,
   ScheduledBackupError,
 } from "../../modules/backup/scheduledSettings";
 import { auditLog, logger } from "../../shared/logger";
@@ -43,15 +44,11 @@ router.patch("/settings", (req, res) => {
   } catch (error) { fail(res, error); }
 });
 
-let testingB2 = false;
 router.post("/b2/test", async (_req, res) => {
-  if (testingB2) { res.status(409).json({ error: "A Backblaze B2 connection test is already running." }); return; }
-  testingB2 = true;
   try {
-    await testB2(b2Credentials(getDatabase()));
+    await testExternalBackupStorage(getDatabase(), BACKUP_PROVIDER);
     res.json({ ok: true });
   } catch (error) { fail(res, error); }
-  finally { testingB2 = false; }
 });
 
 router.post("/run", (req, res) => {
@@ -73,7 +70,7 @@ router.post("/run", (req, res) => {
 router.post("/:id/retry-upload", (req, res) => {
   try {
     const db = getDatabase();
-    b2Credentials(db);
+    if (!currentB2Target(db)) throw new ScheduledBackupError(409, "Enable automatic uploads to retry this archive.");
     retryBackupUpload(db, req.params.id);
     auditLog(req.user ?? "unknown", "scheduled-backup.retry-upload", req.params.id, "ok");
     scheduledBackupWorker.wake();

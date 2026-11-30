@@ -16,6 +16,8 @@ import { getProjectById } from "../src/modules/deployments/operations";
 import { closeDatabase } from "../src/config/database";
 import { config } from "../src/config/env";
 import { restoreBackup } from "../src/modules/backup/restore";
+import { createBackup } from "../src/modules/backup/export";
+import { setInstanceName } from "../src/modules/backup/instance";
 import { actionRegistry, projectRepoKey } from "../src/modules/actions/registry";
 import { emitProjectDeploy } from "../src/application/realtime";
 
@@ -140,12 +142,13 @@ test("a full backup stops each project only while it is copied, and restores on 
   const uploaded = await receiveUpload(fs.createReadStream(file.path), file.size);
   assert.equal(uploaded.size, file.size);
   await assert.rejects(() => inspectFull("not the passphrase"), /./);
+  const initialPreview = await inspectFull(PASS, target);
   const preview = await inspectFull(PASS, target);
-  assert.deepEqual((await inspectFull(PASS, target)).projects, preview.projects, "a reloaded preview can recheck the uploaded archive");
+  assert.deepEqual(preview.projects, initialPreview.projects, "a reloaded preview can recheck the uploaded archive");
   assert.deepEqual(preview.projects.map((p) => [p.name, p.hostnames, p.wasRunning]), [["Shop", ["shop.example.com"], true], [previewBranch.name, ["shop-feature-preview.example.com"], false]]);
   assert.equal(preview.current.projects, 1);
 
-  await assert.rejects(() => confirmFull({ passphrase: PASS, mode: "recover", confirm: "wrong name" }, target), /Type the name/);
+  await assert.rejects(() => confirmFull({ previewId: preview.previewId, passphrase: PASS, mode: "recover", confirm: "wrong name" }, target), /Type the name/);
   const launched: { file: string; mode: string }[] = [];
   restoreDeps.launchHostRestore = async (hostFile, mode, hostPassphrase) => {
     launched.push({ file: hostFile, mode });
@@ -155,7 +158,7 @@ test("a full backup stops each project only while it is copied, and restores on 
     restoreBackup({ archivePath: hostFile, passphrase: PASS, mode: "recover", sqlitePath: config.sqlitePath, deployRoot: config.deployRoot, scriptsDir: config.scriptsDir });
     initializeDatabase();
   };
-  await confirmFull({ passphrase: PASS, mode: "recover", confirm: preview.confirmName }, target);
+  await confirmFull({ previewId: preview.previewId, passphrase: PASS, mode: "recover", confirm: preview.confirmName }, target);
   assert.equal(launched.length, 1);
   assert.match(launched[0].file, /restore\/parts\/parts\/instance\.spbackup$/);
   assert.equal(readPlan()?.projects.length, 2);
@@ -193,6 +196,44 @@ test("a file that is not a full backup is refused, and so is an empty or oversiz
   await assert.rejects(() => receiveUpload(Readable.from([Buffer.from("x")]), 0), /size/);
   await receiveUpload(Readable.from([Buffer.from("not an archive at all")]), 21);
   await assert.rejects(() => inspectFull(PASS), /./);
+});
+
+test("the dashboard previews and launches a configuration-only archive through the host restore", async () => {
+  const { getDatabase } = await import("../src/config/database");
+  const db = getDatabase();
+  db.prepare("INSERT INTO projects (name, source_type) VALUES ('Configuration fixture', 'github')").run();
+  const file = path.join(path.dirname(config.sqlitePath), "configuration-fixture.spbackup");
+  createBackup({ level: 2, outPath: file, passphrase: PASS, db });
+  await receiveUpload(fs.createReadStream(file), fs.statSync(file).size);
+  await assert.rejects(() => inspectFull("incorrect passphrase", db));
+  const preview = await inspectFull(PASS, db);
+  assert.equal(preview.configurationOnly, true);
+  assert.deepEqual(preview.projects, []);
+  const replacement = path.join(path.dirname(config.sqlitePath), "replacement-fixture.spbackup");
+  setInstanceName("Replacement fixture", db);
+  createBackup({ level: 2, outPath: replacement, passphrase: PASS, db });
+  setInstanceName(preview.confirmName, db);
+  await receiveUpload(fs.createReadStream(replacement), fs.statSync(replacement).size);
+  let launched = false;
+  restoreDeps.launchHostRestore = async (hostFile) => {
+    assert.match(hostFile, /\/restore\/upload\.spbackup$/);
+    const destination = path.join(path.dirname(config.sqlitePath), "configuration-destination", "stackport.sqlite");
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    const result = restoreBackup({ archivePath: hostFile, passphrase: PASS, mode: "recover", sqlitePath: destination,
+      scriptsDir: path.join(path.dirname(destination), "scripts"), deployRoot: path.join(path.dirname(destination), "repos") });
+    assert.equal(result.manifest.tables.projects, 1);
+    launched = true;
+  };
+  const rechecked = await inspectFull(PASS, db);
+  assert.equal(rechecked.source.instance.name, "Replacement fixture");
+  assert.notEqual(rechecked.previewId, preview.previewId);
+  await assert.rejects(() => confirmFull({ previewId: preview.previewId, passphrase: PASS, mode: "recover", confirm: preview.confirmName }, db), /preview has changed/);
+  await assert.rejects(() => confirmFull({ previewId: rechecked.previewId, passphrase: "incorrect passphrase", mode: "recover", confirm: preview.confirmName }, db));
+  assert.equal(launched, false);
+  await confirmFull({ previewId: rechecked.previewId, passphrase: PASS, mode: "recover", confirm: preview.confirmName }, db);
+  assert.equal(launched, true);
+  assert.equal((await restoreStatus()).finish?.finished, true);
+  assert.equal(readPlan(), null);
 });
 
 test("a copy that fails gives every project back, and a restart in the middle does too", async () => {
@@ -327,7 +368,7 @@ async function prepareProjectRestore() {
   await receiveUpload(fs.createReadStream(file.path), file.size);
   const preview = await inspectFull(PASS, db);
   restoreDeps.launchHostRestore = async () => undefined;
-  await confirmFull({ passphrase: PASS, mode: "recover", confirm: preview.confirmName }, db);
+  await confirmFull({ previewId: preview.previewId, passphrase: PASS, mode: "recover", confirm: preview.confirmName }, db);
   db.exec("DELETE FROM projects");
   return db;
 }
