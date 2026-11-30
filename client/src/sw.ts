@@ -7,11 +7,23 @@ declare const self: ServiceWorkerGlobalScope & { __WB_MANIFEST: { url: string; r
 declare const __APP_VERSION__: string;
 
 setCacheNameDetails({ prefix: "stackport-client", suffix: __APP_VERSION__ });
-precacheAndRoute(self.__WB_MANIFEST);
-cleanupOutdatedCaches();
-registerRoute(new NavigationRoute(createHandlerBoundToURL("/index.html"), {
-  denylist: [/^\/api(?:\/|$)/, /^\/mcp(?:\/|$)/, /^\/health(?:\/|$)/],
+// Register before the precache route so a visit to "/" also goes to the network.
+registerRoute(new NavigationRoute(async (options) => {
+  try {
+    return await fetch(options.request, { cache: "no-cache" });
+  } catch {
+    return createHandlerBoundToURL("/index.html")(options);
+  }
+}, {
+  // MCP OAuth starts with a browser navigation to /authorize. Serving the SPA
+  // there would skip the server redirect to the consent screen.
+  denylist: [
+    /^\/(?:api|mcp|health|oauth|\.well-known)(?:[/?]|$)/,
+    /^\/(?:authorize|register|token|revoke)(?:[/?]|$)/,
+  ],
 }));
+precacheAndRoute(self.__WB_MANIFEST, { directoryIndex: "", cleanURLs: false });
+cleanupOutdatedCaches();
 self.addEventListener("message", (event) => {
   if (event.data?.type === "SKIP_WAITING") void self.skipWaiting();
 });

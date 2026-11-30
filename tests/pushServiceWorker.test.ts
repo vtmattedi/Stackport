@@ -16,6 +16,10 @@ function worker() {
   const lifecycle: string[] = [];
   let focused = 0;
   let windows: object[] = [];
+  let navigate: ((options: { request: Request }) => Promise<Response>) | undefined;
+  let denylist: RegExp[] = [];
+  let offline = false;
+  const network: string[] = [];
   const self = {
     __WB_MANIFEST: [{ url: "/index.html", revision: "one" }],
     location: { origin: "https://stackport.example.com" },
@@ -29,17 +33,34 @@ function worker() {
   };
   const imports: Record<string, unknown> = {
     "workbox-core": { clientsClaim: () => lifecycle.push("clientsClaim"), setCacheNameDetails: () => {} },
-    "workbox-precaching": { precacheAndRoute: () => lifecycle.push("precache"), cleanupOutdatedCaches: () => lifecycle.push("cleanup"), createHandlerBoundToURL: () => () => {} },
-    "workbox-routing": { NavigationRoute: class {}, registerRoute: () => {} },
+    "workbox-precaching": { precacheAndRoute: () => lifecycle.push("precache"), cleanupOutdatedCaches: () => lifecycle.push("cleanup"), createHandlerBoundToURL: () => () => new Response("cached dashboard") },
+    "workbox-routing": { NavigationRoute: class {
+      constructor(handler: typeof navigate, options: { denylist: RegExp[] }) {
+        navigate = handler;
+        denylist = options.denylist;
+      }
+    }, registerRoute: () => {} },
   };
-  vm.runInNewContext(compiled, { self, URL, exports: {}, __APP_VERSION__: "test", require: (name: string) => imports[name] });
+  const fetch = async (request: Request, init: RequestInit) => {
+    network.push(request.url);
+    assert.equal(init.cache, "no-cache");
+    if (offline) throw new Error("offline");
+    return new Response("current dashboard");
+  };
+  vm.runInNewContext(compiled, { self, URL, fetch, exports: {}, __APP_VERSION__: "test", require: (name: string) => imports[name] });
   async function fire(name: string, data: object) {
     let completion: Promise<unknown> | undefined;
     handlers[name]({ ...data, waitUntil: (promise: Promise<unknown>) => { completion = promise; } });
     assert.ok(completion, "event keeps the service worker alive until work completes");
     await completion;
   }
-  return { shown, opened, navigation, lifecycle, fire, sendMessage: (data: unknown) => handlers["message"]({ data }), get focused() { return focused; },
+  return { shown, opened, navigation, lifecycle, fire, network, sendMessage: (data: unknown) => handlers["message"]({ data }), get focused() { return focused; },
+    goOffline() { offline = true; },
+    navigate(target: string) {
+      const url = new URL(target, self.location.origin);
+      if (denylist.some((rule) => rule.test(url.pathname + url.search))) return undefined;
+      return navigate?.({ request: new Request(url) });
+    },
     useWindow(url = "https://stackport.example.com/projects") {
       const client = { url, navigate: async (target: string) => { navigation.push(target); return client; }, focus: async () => { focused++; } };
       windows = [client];
@@ -98,4 +119,47 @@ test("custom worker precaches and claims clients, but activates only when reques
   assert.deepEqual(sw.lifecycle, ["precache", "cleanup", "clientsClaim"]);
   sw.sendMessage({ type: "SKIP_WAITING" });
   assert.deepEqual(sw.lifecycle, ["precache", "cleanup", "clientsClaim", "skipWaiting"]);
+});
+
+test("OAuth navigations reach the server even with a cached dashboard", () => {
+  const sw = worker();
+  for (const url of ["/authorize?client_id=fixture", "/oauth/consent?request=fixture", "/register", "/token",
+    "/revoke", "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server", "/api", "/mcp", "/health?ready=1"]) {
+    assert.equal(sw.navigate(url), undefined, url);
+  }
+  assert.deepEqual(sw.network, []);
+});
+
+test("dashboard navigation revalidates online and falls back to the offline shell", async () => {
+  const sw = worker();
+  assert.equal(await (await sw.navigate("/"))?.text(), "current dashboard");
+  sw.goOffline();
+  assert.equal(await (await sw.navigate("/projects/7"))?.text(), "cached dashboard");
+  assert.equal(sw.network.length, 2);
+});
+
+test("a new service worker defers reload until the active archive transfer finishes", async () => {
+  const code = fs.readFileSync(path.join(__dirname, "../client/src/pwa.ts"), "utf8").replace("import.meta.env.PROD", "true");
+  const script = ts.transpileModule(code, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const serviceWorker = Object.assign(new EventTarget(), {
+    controller: {},
+    register: () => Promise.resolve(Object.assign(new EventTarget(), { update: async () => undefined })),
+  });
+  let reloads = 0;
+  const window = Object.assign(new EventTarget(), {
+    location: { reload: () => { reloads++; } },
+    setInterval: () => undefined,
+  });
+  const document = Object.assign(new EventTarget(), { querySelector: () => null });
+  const exports = {} as { registerPwa(): void; withoutPwaReload<T>(operation: () => Promise<T>): Promise<T> };
+  vm.runInNewContext(script, { exports, window, document, navigator: { serviceWorker, onLine: true }, CustomEvent });
+  exports.registerPwa();
+  let finish!: () => void;
+  const transfer = exports.withoutPwaReload(() => new Promise<void>((resolve) => { finish = resolve; }));
+  serviceWorker.controller = {};
+  serviceWorker.dispatchEvent(new Event("controllerchange"));
+  assert.equal(reloads, 0);
+  finish();
+  await transfer;
+  assert.equal(reloads, 1);
 });

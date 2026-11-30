@@ -11,7 +11,7 @@ import mcpRouter from "./transports/mcp/http";
 import { oauthRouter } from "./modules/identity/oauth/router";
 import { createControlRouter } from "./modules/peers/controlRouter";
 import { getReadiness } from "./modules/maintenance/readiness";
-import { runningSha } from "./modules/maintenance/version";
+import { packageVersion, runningSha } from "./modules/maintenance/version";
 import { createTrustedProxy } from "./modules/ingress/trustedProxy";
 import { logger } from "./shared/logger";
 
@@ -97,10 +97,9 @@ app.use("/api", (_req, res) => {
 // In development, Vite serves the frontend on its own port with a proxy to this server.
 if (config.nodeEnv === "production") {
   const clientDist = path.join(__dirname, "../client/dist");
-  // The PWA polls this to notice a new deploy (client/src/pwa.ts). The build's own
-  // version.json only changes when package.json does; the commit changes every release.
+  // Older installed clients poll this before checking for a new service worker.
   app.get("/version.json", (_req, res) => {
-    res.set("Cache-Control", "no-store").json({version: runningSha() ?? "unknown"});
+    res.set("Cache-Control", "no-store").json({ version: runningSha() ?? packageVersion() });
   });
   // Worker scripts and navigation HTML must revalidate on every request.
   // Fingerprinted Vite assets are immutable and safe to cache for a year.
@@ -115,6 +114,7 @@ if (config.nodeEnv === "production") {
     },
   }));
   app.use((_req, res, next) => {
+    res.set("Cache-Control", "no-cache, must-revalidate");
     res.sendFile(path.join(clientDist, "index.html"), (err?: Error) => {
       if (err) next(err);
     });
