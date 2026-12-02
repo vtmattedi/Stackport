@@ -42,7 +42,8 @@ import {
   validateComposeFileChoice,
 } from "../../modules/deployments/operations";
 import { setComposePolicyEnforced } from "../../modules/deployments/compose/enforcement";
-import { checkProjectIngress } from "../../modules/ingress/health";
+import { checkProjectIngress, probeRoute } from "../../modules/ingress/health";
+import { upstreamAlias } from "../../shared/ingressNames";
 import { getProjectBranches } from "../../modules/automation/githubPolling";
 import { actionRegistry, projectRepoKey, projectSslKey, projectSslKeyPrefix, respondActionStarted, respondActionBusy } from "../../modules/actions/registry";
 import { deleteProjectActionLogs } from "../../modules/actions/log";
@@ -68,6 +69,13 @@ import {
   insertTcpExposure,
   listTcpExposures,
   reconcileTcpExposure,
+  reservedProxyAddresses,
+  projectUsesProxyProtocol,
+  updateTcpExposure,
+  tcpListenerState,
+  reconcileStoredTcpExposure,
+  withProjectTcpOperation,
+  projectTcpOperationPending,
   type TcpExposure,
   TcpExposureError,
 } from "../../modules/ingress/tcp";
@@ -81,8 +89,11 @@ import { bindProjectToApp, candidatesForRepo, resolveAppRepository, unbindProjec
 import { GithubAppError } from "../../modules/github/app";
 import { assignNetworkGroup, getNetworkGroupView, NetworkGroupError } from "../../modules/deployments/networkGroupAssignment";
 import multer from "multer";
+import projectCertificates from "./projectCertificates";
+import { listProjectCertificates } from "../../modules/ingress/certificates/projectExports";
 
 const router = Router();
+router.use(projectCertificates);
 
 function nginxFlowId(source: string, projectId?: number): string {
   return `${source}:${projectId ?? "all"}:${Date.now()}`;
@@ -781,6 +792,8 @@ router.put("/:id/ingress-isolation", requireAuth, async (req: Request<{ id: stri
   if (!getProjectById(id)) { res.status(404).json({ error: "Project not found" }); return; }
   const enabled: unknown = req.body?.enabled;
   if (typeof enabled !== "boolean") { res.status(400).json({ error: "enabled must be true or false" }); return; }
+  if (projectTcpOperationPending(id)) { res.status(409).json({ error: "Wait for the current TCP exposure change to finish." }); return; }
+  if (!enabled && projectUsesProxyProtocol(id)) { res.status(409).json({ error: "Disable the project's PROXY protocol exposures before leaving isolated ingress." }); return; }
   if (isIngressIsolated(id) === enabled && actionRegistry.get(projectRepoKey(id))?.status !== "running") { res.json({ ok: true, isolated: enabled, steps: ["Already in that state."] }); return; }
 
   let outcome: IsolationResult | null = null;
@@ -822,6 +835,9 @@ router.put("/:id/compose-policy-enforcement", requireAuth, (req: Request<{ id: s
   if (!Number.isInteger(id) || id < 1) { res.status(400).json({ error: "Invalid id" }); return; }
   const enforced: unknown = req.body?.enforced;
   if (typeof enforced !== "boolean") { res.status(400).json({ error: "enforced must be true or false" }); return; }
+  if (!enforced && (projectUsesProxyProtocol(id) || listProjectCertificates(id).length > 0)) {
+    res.status(409).json({ error: "PROXY protocol and managed certificates require Compose policy enforcement." }); return;
+  }
   if (!setComposePolicyEnforced(id, enforced)) { res.status(404).json({ error: "Project not found" }); return; }
   auditLog(req.user ?? "unknown", "project.compose-policy-enforcement", String(id), "ok", { enforced });
   res.json({ composePolicyEnforced: enforced });
@@ -869,22 +885,43 @@ router.get("/:id/domains", requireAuth, (req: Request<{ id: string }>, res: Resp
   res.json(listProjectDomains(id));
 });
 
-router.get("/:id/tcp-exposures", requireAuth, (req: Request<{ id: string }>, res: Response): void => {
+router.get("/:id/tcp-exposures", requireAuth, async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id < 1) { res.status(400).json({ error: "Invalid id" }); return; }
   if (!getProjectById(id)) { res.status(404).json({ error: "Project not found" }); return; }
-  res.json(listTcpExposures(id));
+  const isolated = isIngressIsolated(id);
+  res.json(await Promise.all(listTcpExposures(id).map(async (exposure) => ({
+    ...exposure,
+    listener: await tcpListenerState(exposure),
+    backendReachable: !(await probeRoute(upstreamAlias(id, exposure.service, isolated), exposure.containerPort)).failure,
+  }))));
 });
 
-router.post("/:id/tcp-exposures", requireAuth, async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+type TcpRequest = Request<{ id: string; exposureId?: string }>;
+
+function tcpMutation(handler: (req: TcpRequest, res: Response) => Promise<void>) {
+  return (req: TcpRequest, res: Response): Promise<void> => {
+    const projectId = Number(req.params.id);
+    return withProjectTcpOperation(projectId, async () => {
+      if (actionRegistry.get(projectRepoKey(projectId))?.status === "running") {
+        res.status(409).json({ error: "Wait for the current project operation to finish." }); return;
+      }
+      await handler(req, res);
+    });
+  };
+}
+
+router.post("/:id/tcp-exposures", requireAuth, tcpMutation(async (req, res): Promise<void> => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id < 1) { res.status(400).json({ error: "Invalid id" }); return; }
   const project = getProjectById(id);
   if (!project) { res.status(404).json({ error: "Project not found" }); return; }
 
-  const publicPort = parseContainerPort((req.body as Record<string, unknown>).publicPort);
+  const payload = (req.body ?? {}) as Record<string, unknown>;
+  const publicPort = parseContainerPort(payload.publicPort);
   if (!publicPort) { res.status(400).json({ error: "publicPort must be a TCP port from 1 to 65535" }); return; }
-  const { service, containerPort } = req.body as Record<string, unknown>;
+  const { service, containerPort, proxyProtocol = "off" } = payload;
+  if (proxyProtocol !== "off" && proxyProtocol !== "v1" && proxyProtocol !== "v2") { res.status(400).json({ error: "proxyProtocol must be off, v1, or v2." }); return; }
   const route = await validateDomainRoute(project, service, containerPort);
   if (!route.ok) { res.status(400).json({ error: route.error }); return; }
 
@@ -892,7 +929,8 @@ router.post("/:id/tcp-exposures", requireAuth, async (req: Request<{ id: string 
   try {
     const conflict = await findPublishedPortConflict(publicPort);
     if (conflict) throw new TcpExposureError(409, `Port ${publicPort} is already published by ${conflict}.`);
-    const exposure = insertTcpExposure(id, publicPort, route.service, route.containerPort);
+    const addresses = proxyProtocol === "off" ? [] : await reservedProxyAddresses(id);
+    const exposure = insertTcpExposure(id, publicPort, route.service, route.containerPort, proxyProtocol, addresses);
     created = exposure;
     await ensureProjectProxyNetwork(id);
     await reconcileTcpExposure(exposure);
@@ -905,12 +943,44 @@ router.post("/:id/tcp-exposures", requireAuth, async (req: Request<{ id: string 
   }
 
   auditLog(req.user ?? "unknown", "project.tcp-exposure-add", `${project.name}:${publicPort}`, "ok", {
-    service: route.service, containerPort: route.containerPort,
+    service: route.service, containerPort: route.containerPort, proxyProtocol,
   });
   res.status(201).json(created);
-});
+}));
 
-router.delete("/:id/tcp-exposures/:exposureId", requireAuth, async (req: Request<{ id: string; exposureId: string }>, res: Response): Promise<void> => {
+router.patch("/:id/tcp-exposures/:exposureId", requireAuth, tcpMutation(async (req, res): Promise<void> => {
+  const id = Number(req.params.id);
+  const project = getProjectById(id);
+  const current = listTcpExposures(id).find((exposure) => exposure.id === Number(req.params.exposureId));
+  if (!project || !current) { res.status(404).json({ error: "TCP exposure not found" }); return; }
+  const { service = current.service, containerPort = current.containerPort, proxyProtocol = current.proxyProtocol } = req.body ?? {};
+  if (proxyProtocol !== "off" && proxyProtocol !== "v1" && proxyProtocol !== "v2") { res.status(400).json({ error: "proxyProtocol must be off, v1, or v2." }); return; }
+  const route = await validateDomainRoute(project, service, containerPort);
+  if (!route.ok) { res.status(400).json({ error: route.error }); return; }
+  try {
+    const addresses = proxyProtocol === "off" ? [] : await reservedProxyAddresses(id);
+    const updated = await updateTcpExposure(current, route.service, route.containerPort, proxyProtocol, addresses, () => ensureProjectProxyNetwork(id));
+    auditLog(req.user ?? "unknown", "project.tcp-exposure-update", `${project.name}:${updated.publicPort}`, "ok", { service, containerPort, proxyProtocol });
+    res.json(updated);
+  } catch (err) {
+    res.status(err instanceof TcpExposureError ? err.statusCode : 502).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+}));
+
+router.post("/:id/tcp-exposures/:exposureId/retry", requireAuth, tcpMutation(async (req, res) => {
+  const id = Number(req.params.id);
+  const exposure = listTcpExposures(id).find((item) => item.id === Number(req.params.exposureId));
+  if (!exposure) { res.status(404).json({ error: "TCP exposure not found." }); return; }
+  try {
+    await ensureProjectProxyNetwork(id);
+    await reconcileStoredTcpExposure(exposure);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(err instanceof TcpExposureError ? err.statusCode : 502).json({ error: (err as Error).message });
+  }
+}));
+
+router.delete("/:id/tcp-exposures/:exposureId", requireAuth, tcpMutation(async (req, res): Promise<void> => {
   const id = Number(req.params.id);
   const exposureId = Number(req.params.exposureId);
   if (!Number.isInteger(id) || id < 1 || !Number.isInteger(exposureId) || exposureId < 1) {
@@ -921,11 +991,11 @@ router.delete("/:id/tcp-exposures/:exposureId", requireAuth, async (req: Request
   try {
     if (!(await deleteTcpExposure(id, exposureId))) { res.status(404).json({ error: "TCP exposure not found" }); return; }
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : "Failed to remove TCP proxy" }); return;
+    res.status(err instanceof TcpExposureError ? err.statusCode : 502).json({ error: err instanceof Error ? err.message : "Failed to remove TCP proxy" }); return;
   }
   auditLog(req.user ?? "unknown", "project.tcp-exposure-remove", project.name, "ok", { exposureId });
   res.json({ ok: true });
-});
+}));
 
 router.post("/:id/domains", requireAuth, async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   const id = parseInt(req.params.id, 10);

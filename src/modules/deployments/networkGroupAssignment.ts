@@ -1,6 +1,7 @@
 import { getNetworkGroup, listNetworkGroupPeers, setNetworkGroup } from "../projects/networkGroups";
 import { groupAlias, isServiceName, normalizeNetworkGroup } from "../../shared/networkGroups";
 import { applyProjectNetworkGroup, getProjectById, getProjectComposeServiceNames } from "./operations";
+import { projectUsesProxyProtocol } from "../ingress/tcp";
 
 /** Changing a project's network group (S15): checking the request, saving it, and applying it to the
  *  running containers. Shared by the admin API and the MCP tools so both enforce the same rules. */
@@ -55,6 +56,9 @@ export async function validateNetworkGroupAssignment(projectId: number, rawGroup
  *  false when Docker could not be updated now; the setting is kept and applied on the next deploy. */
 export async function assignNetworkGroup(projectId: number, rawGroup: unknown, rawServices: unknown): Promise<{ assignment: ValidatedAssignment; applied: boolean; warning?: string }> {
   const assignment = await validateNetworkGroupAssignment(projectId, rawGroup, rawServices);
+  if (assignment.group && projectUsesProxyProtocol(projectId)) {
+    throw new NetworkGroupError(409, "Disable PROXY protocol exposures before assigning a network group.");
+  }
   setNetworkGroup(projectId, assignment.group, assignment.services);
   try {
     await applyProjectNetworkGroup(projectId);

@@ -7,6 +7,8 @@ import type Database from "better-sqlite3";
 import { getDatabase } from "../../config/database";
 import { packageVersion } from "../maintenance/version";
 import { currentVolumeRoots, managedVolumesRoot, type VolumeRoots } from "../deployments/compose/managedVolumes";
+import { projectCertificateSuggestionsForArchive, parseCertificateSuggestions, type CertificateRestoreSuggestion } from "../ingress/certificates/projectExports";
+import { assertRouteDoesNotClaimCertificate, certificateRouteAliases } from "../ingress/certificates/claims";
 import { DOMAIN_RE } from "../ingress/domainName";
 import { APEX_LABEL, LABEL_RE, splitOnBase } from "../ingress/managedDomains";
 import { sealEnvVariables, tryReadEnvVariables, type EnvVariable, type ProjectEnvFileRow } from "../projects/envFiles";
@@ -91,6 +93,7 @@ export interface ProjectManifest {
   /** Made while the project was running: the volumes' trees are not expected to match, and the importer reports them as unverified. */
   live?: boolean;
   hostnames: SourceHostname[];
+  certificateSuggestions?: CertificateRestoreSuggestion[];
   /** The branch the running revision was deployed from (a one-off deploy of another branch than the configured one): the target deploys that one first. */
   deployedBranch?: string | null;
   /** The commit that was running: the target deploys exactly it, so a project that was behind its branch (or rolled back) is not silently updated by being moved. */
@@ -326,6 +329,7 @@ export async function exportProject(options: ExportProjectOptions): Promise<Proj
     const content: ProjectContent = { ...dbContent, volumes, dirs: found.dirs.map((d) => d.slice("files/".length)), files: files.map((f) => ({ ...f, name: f.name.slice("files/".length) })) };
     const hostnames: SourceHostname[] = (db.prepare("SELECT id, domain, service, container_port, use_ssl, redirect_apex FROM project_domains WHERE project_id = ? ORDER BY id").all(project.id) as { id: number; domain: string; service: string | null; container_port: number | null; use_ssl: number | null; redirect_apex: number | null }[])
       .map((d) => ({ domain: d.domain, service: d.service ?? "", containerPort: d.container_port, useSsl: !!d.use_ssl, redirectApex: !!d.redirect_apex, healthCheck: d.id === project["health_check_domain_id"] }));
+    const certificateSuggestions = projectCertificateSuggestionsForArchive(db, project.id);
     // The revision that ran: its branch, which a one-off deploy may have chosen instead of the configured one.
     const ran = project.source_type === "github" ? (db.prepare("SELECT branch, commit_sha FROM project_deployments WHERE project_id = ? AND status IN ('active', 'superseded') AND branch IS NOT NULL ORDER BY (status = 'active') DESC, id DESC LIMIT 1").get(project.id) as { branch: string; commit_sha: string | null } | undefined) : undefined;
     const deployedBranch = ran && SAFE_BRANCH.test(ran.branch) ? ran.branch : null;
@@ -350,6 +354,7 @@ export async function exportProject(options: ExportProjectOptions): Promise<Proj
       schemaVersion: LATEST_SCHEMA_VERSION,
       source: { instance: ensureInstanceIdentity(db), projectId: project.id, name: project.name },
       content, digest: contentDigest(content), meta, blobs, live: engine && options.allowRunning ? true : undefined, hostnames, deployedBranch, deployedCommit,
+      certificateSuggestions: certificateSuggestions.length ? certificateSuggestions : undefined,
       rawNginx: nginx.extraConfig || nginx.extraBlocks ? nginx : null,
       notCarried, skippedSpecialFiles: found.skipped,
     };
@@ -543,6 +548,7 @@ export async function importProject(options: ImportProjectOptions): Promise<Impo
   let created: { id: number; dirs: ProjectDirs | null; volumes: VolumeSource[] } | null = null;
   try {
     const { manifest } = await stageProjectArchive(options.archivePath, options.passphrase, staging);
+    const certificateSuggestions = parseCertificateSuggestions(manifest.certificateSuggestions ?? []);
     if (manifest.schemaVersion > LATEST_SCHEMA_VERSION) throw new ProjectArchiveError(`This archive was made by a newer Stackport (schema ${manifest.schemaVersion}; this one understands up to ${LATEST_SCHEMA_VERSION}). Update this instance first.`, "unsupported");
     if (options.requireVerified && manifest.live) throw new ProjectArchiveError("This archive was copied while the project was running, so its data cannot be verified. Stop the project and archive it again.", "running");
     const volumeRecords = manifest.content.volumes ?? [];
@@ -589,12 +595,14 @@ export async function importProject(options: ImportProjectOptions): Promise<Impo
         const split = splitOnBase(domain.domain, bases);
         const managed = split && (split.label === APEX_LABEL || LABEL_RE.test(split.label)) ? split : null;
         const redirectApex = domain.redirectApex && managed?.label === "www" ? 1 : 0;
+        assertRouteDoesNotClaimCertificate(db, domain.domain, id, certificateRouteAliases(domain.domain, managed?.label ?? null, !!redirectApex));
         const added = Number(db.prepare("INSERT INTO project_domains (project_id, domain, use_ssl, service, container_port, managed_domain_id, label, redirect_apex, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
           .run(id, domain.domain, domain.useSsl ? 1 : 0, domain.service, domain.containerPort, managed?.base.id ?? null, managed?.label ?? null, redirectApex, now, now).lastInsertRowid);
         firstDomain ??= added;
         if (domain.healthCheck) healthDomain = added;
       }
       if ((healthDomain ?? firstDomain) !== null) db.prepare("UPDATE projects SET health_check_domain_id = ? WHERE id = ?").run(healthDomain ?? firstDomain, id);
+      if (certificateSuggestions.length) db.prepare("UPDATE projects SET certificate_restore_suggestions = ? WHERE id = ?").run(JSON.stringify(certificateSuggestions), id);
       return id;
     })();
     const project = { id: projectId, name, source_type: String(cfg["source_type"] ?? "github") };

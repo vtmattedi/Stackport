@@ -186,7 +186,7 @@ export function addManagedProjectDomain(projectId: number, managedDomainId: unkn
   const label = validateLabel(labelInput, base.name);
   if (label === APEX_LABEL && canonical === "www") {
     // The bare domain is answered by the redirect, so it has to be free too.
-    ensureDomainAvailable(base.name);
+    ensureDomainAvailable(base.name, undefined, projectId);
     return addProjectDomain(projectId, `www.${base.name}`, useSsl, service, containerPort, { managedDomainId: base.id, label: "www", redirectApex: true });
   }
   return addProjectDomain(projectId, hostnameFor(label, base.name), useSsl, service, containerPort, { managedDomainId: base.id, label });

@@ -36,6 +36,7 @@ export const TABLE_TIERS: Record<string, TableTier> = {
   project_env_removals: "l2", // Uploaded checkouts may still contain copies waiting for removal.
   project_domains: "l2",
   tcp_exposures: "l2",
+  project_certificates: "never", // Portable restores confirm the destination's hostname before recreating a binding.
   project_deployments: "l2",
   network_group_services: "l2",
   legacy_mount_sources: "l2",

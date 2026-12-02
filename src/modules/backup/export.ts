@@ -8,6 +8,7 @@ import { config } from "../../config/env";
 import { getDatabase } from "../../config/database";
 import { packageVersion } from "../maintenance/version";
 import { expectedComposeProjectName } from "../projects/workspace";
+import { projectCertificateSuggestionsForArchive } from "../ingress/certificates/projectExports";
 import { ArchiveWriter } from "./archive";
 import { HOST_ENV_KEYS, META_KEYS, SECRET_ENV_KEYS, TABLE_TIERS, tierIncluded, type BackupLevel } from "./classification";
 import { ensureInstanceIdentity } from "./instance";
@@ -30,6 +31,11 @@ export function scrubDatabase(db: Database.Database, level: BackupLevel): ScrubR
   const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as { name: string }[]).map((row) => row.name);
   db.pragma("foreign_keys = OFF");
   db.transaction(() => {
+    if (level === 2 && tables.includes("project_certificates")) {
+      const projects = db.prepare("SELECT DISTINCT project_id FROM project_certificates WHERE removing = 0").all() as { project_id: number }[];
+      const save = db.prepare("UPDATE projects SET certificate_restore_suggestions = ? WHERE id = ?");
+      for (const { project_id: id } of projects) save.run(JSON.stringify(projectCertificateSuggestionsForArchive(db, id)), id);
+    }
     for (const table of tables) {
       const tier = TABLE_TIERS[table];
       if (tier === undefined) report.unclassified.push(table);
@@ -43,6 +49,8 @@ export function scrubDatabase(db: Database.Database, level: BackupLevel): ScrubR
       } else if (table === "api_tokens") {
         // Tokens an OAuth client holds are credentials that expire within the hour; only the tokens an admin created are kept.
         db.exec("DELETE FROM api_tokens WHERE oauth_client_id IS NOT NULL");
+      } else if (table === "tcp_exposures" && tables.includes("project_certificates")) {
+        db.exec("DELETE FROM tcp_exposures WHERE proxy_protocol <> 'off' OR pending_spec IS NOT NULL");
       }
       const after = (db.prepare(`SELECT COUNT(*) AS n FROM ${quote(table)}`).get() as { n: number }).n;
       report.tables[table] = { kept: after, dropped: before - after };

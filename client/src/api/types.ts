@@ -112,6 +112,8 @@ export interface ProjectDomain {
   updatedAt: string;
 }
 
+export type ProxyProtocol = "off" | "v1" | "v2";
+
 export interface TcpExposure {
   id: number;
   projectId: number;
@@ -119,8 +121,33 @@ export interface TcpExposure {
   service: string;
   containerPort: number;
   lastError: string | null;
+  proxyProtocol: ProxyProtocol;
+  proxyAddress: string | null;
+  backendTrust: "not-applicable" | "unverified";
+  listener?: "bound" | "unavailable" | "unknown";
+  backendReachable?: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface CertificateConsumer {
+  service: string;
+  target: string;
+  gid: number;
+}
+
+export interface ProjectCertificate {
+  id: number;
+  hostname: string;
+  consumers: CertificateConsumer[];
+  issued: boolean;
+  published: boolean;
+  mounted: boolean | null;
+  removing: boolean;
+  expiresAt: string | null;
+  fingerprint: string | null;
+  issueError: string | null;
+  deliveryError: string | null;
 }
 
 export interface ComposeEnvFileRef {

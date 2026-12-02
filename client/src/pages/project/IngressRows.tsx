@@ -76,16 +76,20 @@ export function DomainRow({ domain, cert, certRecord, certbotAvailable, onToggle
 }
 
 /** One public TCP port passed through to a compose service. */
-export function TcpExposureRow({ exposure, onRemove }: { exposure: TcpExposure; onRemove: () => void }) {
+export function TcpExposureRow({ exposure, onRemove, onEdit, onRetry }: { exposure: TcpExposure; onRemove: () => void; onEdit: () => void; onRetry: () => void }) {
   return (
     <div className={styles.ingressRow}>
       <div className={styles.ingressRowHead}>
         <span className="mono">:{exposure.publicPort}</span>
         <span className={cn("mono", styles.ingressTarget)}>→ {exposure.service}:{exposure.containerPort}</span>
+        {exposure.proxyAddress && <span className="mono">PROXY {exposure.proxyProtocol} · {exposure.proxyAddress} · backend trust unverified</span>}
         {exposure.lastError
           ? <span className={cn(styles.statusPill, styles.statusDown)} title={exposure.lastError}>error</span>
-          : <span className={cn(styles.statusPill, styles.statusUp)}>configured</span>}
-        <Button type="button" variant="outline" size="xs" className={cn(styles.dangerAction, styles.pushRight)} onClick={onRemove}>
+          : <span className={cn(styles.statusPill, exposure.listener === "unavailable" ? styles.statusDown : styles.statusUp)}>{exposure.listener ?? "configured"}</span>}
+        {exposure.backendReachable !== undefined && <span>{exposure.backendReachable ? "Backend reachable" : "Backend unavailable"}</span>}
+        {(exposure.lastError || exposure.listener === "unavailable") && <Button type="button" variant="outline" size="xs" onClick={onRetry}>Retry</Button>}
+        <Button type="button" variant="outline" size="xs" className={styles.pushRight} onClick={onEdit}>Edit</Button>
+        <Button type="button" variant="outline" size="xs" className={styles.dangerAction} onClick={onRemove}>
           <Trash2 size={12} /> Remove
         </Button>
       </div>

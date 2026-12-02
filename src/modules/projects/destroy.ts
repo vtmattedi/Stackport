@@ -9,6 +9,7 @@ import { leaveNetworkGroup, stopProject } from "../deployments/operations";
 import { dockerRun, removeIngressNetwork } from "../ingress/networks";
 import { removeIsolatedNetworkQuietly } from "../ingress/isolation";
 import { removeProjectTcpRuntime } from "../ingress/tcp";
+import { cleanupProjectCertificates, listProjectCertificates, markCertificateRemoving } from "../ingress/certificates/projectExports";
 import { expectedComposeProjectName } from "./workspace";
 import type { ProjectRow } from "./types";
 
@@ -21,7 +22,8 @@ export async function destroyProject(id: number, db: Database.Database = getData
   if (!row) return { ok: false, error: "Project not found" };
   if (hasBranchDeployments(id)) return { ok: false, error: "Remove this project's branch deployments first." };
 
-  if (row.branch_parent_id && row.compose_file) {
+  const certificates = listProjectCertificates(id);
+  if ((row.branch_parent_id || certificates.length) && row.compose_file) {
     try {
       const name = expectedComposeProjectName(row);
       const containers = await dockerRun(["ps", "-a", "-q", "--filter", `label=com.docker.compose.project=${name}`]);
@@ -31,6 +33,15 @@ export async function destroyProject(id: number, db: Database.Database = getData
       }
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+  if (certificates.length) {
+    try {
+      for (const certificate of certificates) markCertificateRemoving(certificate);
+      await cleanupProjectCertificates(id);
+      if (listProjectCertificates(id).length) return { ok: false, error: "Detach the managed certificate mounts before deleting the project." };
+    } catch (err) {
+      return { ok: false, error: `Could not clean up managed certificates: ${String(err)}` };
     }
   }
   await leaveNetworkGroup({ id, name: row.name }).catch(() => undefined);

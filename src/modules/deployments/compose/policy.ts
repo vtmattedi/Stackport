@@ -328,7 +328,7 @@ function checkTopLevelNetworks(networks: Record<string, unknown> | null, project
     if (!network) continue;
     const name = typeof network["name"] === "string" ? network["name"] : key;
     if (network["external"] === true || network["external"] === "true") {
-      if (!allowedExternal.includes(name)) {
+      if (!allowedExternal.includes(name) || key !== name) {
         add(key, "external", `joining the existing network "${name}" is not allowed for managed projects.`, "Remove the external network; services reach each other on the project's own network, and Stackport attaches the ingress network itself.", "networks");
       }
       continue;
@@ -350,6 +350,9 @@ function checkIngressAttachment(name: string, service: Record<string, unknown>, 
   const networks = asRecord(service["networks"]);
   const attached = networks?.[ingress];
   if (attached === undefined) return;
+  if (asRecord(attached)?.["ipv4_address"] || asRecord(attached)?.["ipv6_address"] || asRecord(attached)?.["mac_address"]) {
+    add(name, "networks", "Static addresses are reserved for Stackport on ingress networks.", "Remove the address from this ingress attachment.", "networks");
+  }
   if (isReservedIngressServiceName(name)) {
     add(name, "networks", `the service name "${name}" is reserved on the ingress network (nginx would take it for Stackport or another project).`, "Rename the service.", "networks");
   }

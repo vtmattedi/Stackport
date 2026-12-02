@@ -103,17 +103,19 @@ export async function applyStackportProxyNetwork(
   }
 
   let changed = false;
-  // A file rewritten by 1.3.0 still names a per-project network; it must not stay there.
-  for (const service of Object.values(servicesDoc as Record<string, unknown>)) {
+  const routed = new Set(services);
+  // Remove obsolete Stackport attachments even from services that lost their last route.
+  for (const [name, service] of Object.entries(servicesDoc as Record<string, unknown>)) {
     if (!service || typeof service !== "object") continue;
     const serviceObj = service as Record<string, unknown>;
     const current = serviceObj["networks"];
-    if (Array.isArray(current) && current.some((n) => typeof n === "string" && isLegacy(n))) {
-      const rest = current.filter((n) => !(typeof n === "string" && isLegacy(n)));
+    const obsolete = (network: string) => isLegacy(network) || network === otherNetwork || (network === wantedNetwork && !routed.has(name));
+    if (Array.isArray(current) && current.some((n) => typeof n === "string" && obsolete(n))) {
+      const rest = current.filter((n) => !(typeof n === "string" && obsolete(n)));
       if (rest.length) serviceObj["networks"] = rest; else delete serviceObj["networks"];
       changed = true;
-    } else if (current && typeof current === "object" && !Array.isArray(current) && Object.keys(current).some(isLegacy)) {
-      const rest = Object.fromEntries(Object.entries(current as Record<string, unknown>).filter(([name]) => !isLegacy(name)));
+    } else if (current && typeof current === "object" && !Array.isArray(current) && Object.keys(current).some(obsolete)) {
+      const rest = Object.fromEntries(Object.entries(current as Record<string, unknown>).filter(([network]) => !obsolete(network)));
       if (Object.keys(rest).length) serviceObj["networks"] = rest; else delete serviceObj["networks"];
       changed = true;
     }
