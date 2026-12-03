@@ -79,7 +79,7 @@ import {
   type TcpExposure,
   TcpExposureError,
 } from "../../modules/ingress/tcp";
-import { defaultIsolationDeps, switchToIsolated, switchToShared, type IsolationResult } from "../../modules/ingress/isolation";
+import { defaultIsolationDeps, finishSharedIngressCleanup, switchToIsolated, switchToShared, type IsolationResult } from "../../modules/ingress/isolation";
 import { isIngressIsolated } from "../../modules/ingress/isolationState";
 import { modeAvailable } from "../../modules/github/ci";
 import { realRenameDeps, startProjectDomainTls } from "../../modules/ingress/hostnameOps";
@@ -794,7 +794,8 @@ router.put("/:id/ingress-isolation", requireAuth, async (req: Request<{ id: stri
   if (typeof enabled !== "boolean") { res.status(400).json({ error: "enabled must be true or false" }); return; }
   if (projectTcpOperationPending(id)) { res.status(409).json({ error: "Wait for the current TCP exposure change to finish." }); return; }
   if (!enabled && projectUsesProxyProtocol(id)) { res.status(409).json({ error: "Disable the project's PROXY protocol exposures before leaving isolated ingress." }); return; }
-  if (isIngressIsolated(id) === enabled && actionRegistry.get(projectRepoKey(id))?.status !== "running") { res.json({ ok: true, isolated: enabled, steps: ["Already in that state."] }); return; }
+  const retryCleanup = !enabled && req.body?.retryCleanup === true;
+  if (!retryCleanup && isIngressIsolated(id) === enabled && actionRegistry.get(projectRepoKey(id))?.status !== "running") { res.json({ ok: true, isolated: enabled, steps: ["Already in that state."] }); return; }
 
   let outcome: IsolationResult | null = null;
   let failure: unknown = null;
@@ -803,7 +804,8 @@ router.put("/:id/ingress-isolation", requireAuth, async (req: Request<{ id: stri
   const started = actionRegistry.tryStart(projectRepoKey(id), "network", { projectId: id, triggeredBy: "manual" }, async () => {
     try {
       const deps = await defaultIsolationDeps();
-      outcome = enabled ? await switchToIsolated(id, deps) : await switchToShared(id, deps);
+      outcome = enabled ? await switchToIsolated(id, deps)
+        : isIngressIsolated(id) ? await switchToShared(id, deps) : await finishSharedIngressCleanup(id, deps);
       return { ok: outcome.ok, output: [...outcome.steps, ...(outcome.reason ? [outcome.reason] : [])].join("\n") };
     } catch (err) {
       failure = err;

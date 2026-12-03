@@ -2,6 +2,7 @@
 import { createHash, createPrivateKey, randomBytes, X509Certificate } from "crypto";
 import type Database from "better-sqlite3";
 import * as fs from "fs/promises";
+import { renameSync } from "fs";
 import path from "path";
 import { getDatabase } from "../../../config/database";
 import { config } from "../../../config/env";
@@ -65,6 +66,8 @@ interface BindingRow {
   expires_at: string | null;
   issued_fingerprint: string | null;
   last_issue_attempt: number | null;
+  revision: number;
+  published_revision: number | null;
   issue_error: string | null;
   delivery_error: string | null;
 }
@@ -115,12 +118,31 @@ export function createProjectCertificate(projectId: number, input: unknown, cons
 }
 
 export function updateCertificateConsumers(binding: BindingRow, consumers: CertificateConsumer[]): void {
-  getDatabase().prepare("UPDATE project_certificates SET consumers = ?, delivery_error = NULL WHERE id = ? AND removing = 0")
-    .run(JSON.stringify(consumers), binding.id);
+  const result = getDatabase().prepare("UPDATE project_certificates SET consumers = ?, revision = revision + 1, delivery_error = NULL WHERE id = ? AND revision = ? AND removing = 0")
+    .run(JSON.stringify(consumers), binding.id, binding.revision);
+  if (!result.changes) throw new Error("The certificate binding changed. Refresh and try again.");
 }
 
 export function markCertificateRemoving(binding: BindingRow): void {
-  getDatabase().prepare("UPDATE project_certificates SET removing = 1 WHERE id = ?").run(binding.id);
+  getDatabase().prepare("UPDATE project_certificates SET removing = 1, revision = revision + 1 WHERE id = ? AND removing = 0").run(binding.id);
+}
+
+export function projectCertificateDeploymentPending(projectId: number, db: Database.Database = getDatabase()): boolean {
+  if (certificateRestoreSuggestions(projectId, db).length > 0) return true;
+  return !!db.prepare(`
+    SELECT 1 FROM project_certificates WHERE project_id = ? AND removing = 0 AND
+    (published_revision IS NULL OR published_revision <> revision OR fingerprint IS NULL OR expires_at IS NULL OR expires_at <= ?)
+  `).get(projectId, new Date().toISOString());
+}
+
+/** Hold SQLite's writer lock across the filesystem commit so a revocation cannot interleave with it. */
+export function commitCertificatePublication(binding: Pick<BindingRow, "id" | "revision">, publish: () => void): boolean {
+  const db = getDatabase();
+  return db.transaction(() => {
+    if (!db.prepare("SELECT 1 FROM project_certificates WHERE id = ? AND revision = ? AND removing = 0").get(binding.id, binding.revision)) return false;
+    publish();
+    return true;
+  }).immediate();
 }
 
 function exportRoot(binding: BindingRow, host: boolean): string {
@@ -164,7 +186,7 @@ async function setReaderGroup(file: string, gid: number): Promise<void> {
   await dockerRun(["exec", "--user", "0", "stackport", "chgrp", String(gid), file]);
 }
 
-async function publish(binding: BindingRow, consumer: CertificateConsumer, material: { fullchain: string; key: string }, fingerprint: string): Promise<void> {
+async function publish(binding: BindingRow, consumer: CertificateConsumer, material: { fullchain: string; key: string }, fingerprint: string): Promise<boolean> {
   const directory = certificateMountSource(binding, consumer, false);
   const { gid } = consumer;
   const fingerprintName = fingerprint.replaceAll(":", "").toLowerCase();
@@ -178,10 +200,14 @@ async function publish(binding: BindingRow, consumer: CertificateConsumer, mater
   ]).then(([chain, key]) => chain === material.fullchain && key === material.key).catch(() => false);
   let generation = linked;
   if (!filesMatch) {
-    generation = `${fingerprintName}-${randomBytes(8).toString("hex")}`;
-    const staging = await fs.mkdtemp(path.join(directory, ".staging-"));
-    const link = path.join(directory, `.current-${randomBytes(8).toString("hex")}`);
+    const nextGeneration = `${fingerprintName}-${randomBytes(8).toString("hex")}`;
+    generation = nextGeneration;
+    // Stage outside the service's bind mount. The generation becomes visible only inside the writer lock.
+    const work = await fs.mkdtemp(path.join(path.dirname(directory), ".staging-"));
+    const staging = path.join(work, "generation");
+    const link = path.join(work, "current");
     try {
+      await fs.mkdir(staging, { mode: 0o700 });
       for (const [name, bytes] of [["fullchain.pem", material.fullchain], ["privkey.pem", material.key]]) {
         const file = path.join(staging, name);
         await fs.writeFile(file, bytes, { mode: 0o640, flag: "wx" });
@@ -189,12 +215,13 @@ async function publish(binding: BindingRow, consumer: CertificateConsumer, mater
       }
       await setReaderGroup(staging, gid);
       await fs.chmod(staging, 0o750);
-      await fs.rename(staging, path.join(directory, generation));
-      await fs.symlink(generation, link);
-      await fs.rename(link, current);
+      await fs.symlink(nextGeneration, link);
+      if (!commitCertificatePublication(binding, () => {
+        renameSync(staging, path.join(directory, nextGeneration));
+        renameSync(link, current);
+      })) return false;
     } finally {
-      await fs.rm(staging, { recursive: true, force: true });
-      await fs.rm(link, { force: true });
+      await fs.rm(work, { recursive: true, force: true });
     }
   }
   // A consumer may have resolved the previous generation just before publication.
@@ -207,6 +234,7 @@ async function publish(binding: BindingRow, consumer: CertificateConsumer, mater
       await fs.rm(old, { recursive: true, force: true });
     }
   }
+  return true;
 }
 
 const pending = new Map<number, Promise<void>>();
@@ -231,24 +259,25 @@ async function reconcile(id: number, issue: boolean): Promise<void> {
       db.prepare("UPDATE project_certificates SET last_issue_attempt = ? WHERE id = ?").run(Date.now(), id);
       const result = await runProjectCertificateAction(binding.hostname, binding.lineage, "issue");
       if (!result.ok) {
-        db.prepare("UPDATE project_certificates SET issue_error = ? WHERE id = ?").run(result.output.slice(0, 1200), id);
+        db.prepare("UPDATE project_certificates SET issue_error = ? WHERE id = ? AND revision = ? AND removing = 0").run(result.output.slice(0, 1200), id, binding.revision);
         return;
       }
       material = await readLineage(binding);
     }
     if (!material) return;
     const cert = verifyCertificatePair(binding.hostname, material.fullchain, material.key);
-    db.prepare("UPDATE project_certificates SET issue_error = NULL, issued_fingerprint = ? WHERE id = ?").run(cert.fingerprint, id);
+    db.prepare("UPDATE project_certificates SET issue_error = NULL, issued_fingerprint = ? WHERE id = ? AND revision = ? AND removing = 0").run(cert.fingerprint, id, binding.revision);
     for (const consumer of certificateConsumers(binding)) {
       const current = findBinding(id);
-      if (!current || current.removing || current.consumers !== binding.consumers) return;
-      await publish(binding, consumer, material, cert.fingerprint);
+      if (!current || current.removing || current.revision !== binding.revision) return;
+      if (!await publish(binding, consumer, material, cert.fingerprint)) return;
     }
-    db.prepare("UPDATE project_certificates SET fingerprint = ?, expires_at = ?, delivery_error = NULL WHERE id = ?")
-      .run(cert.fingerprint, cert.expiresAt, id);
+    db.prepare("UPDATE project_certificates SET fingerprint = ?, expires_at = ?, published_revision = ?, delivery_error = NULL WHERE id = ? AND revision = ? AND removing = 0")
+      .run(cert.fingerprint, cert.expiresAt, binding.revision, id, binding.revision);
   } catch (err) {
     logger.warn({ certificateId: id }, "project certificate publication failed");
-    db.prepare("UPDATE project_certificates SET delivery_error = ? WHERE id = ?").run((err instanceof Error ? err.message : "Publication failed").slice(0, 500), id);
+    db.prepare("UPDATE project_certificates SET delivery_error = ? WHERE id = ? AND revision = ? AND removing = 0")
+      .run((err instanceof Error ? err.message : "Publication failed").slice(0, 500), id, binding.revision);
   }
 }
 

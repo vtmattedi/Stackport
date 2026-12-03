@@ -114,19 +114,29 @@ interface Fake {
 }
 
 /** `reachable` decides which aliases answer, `nginxOk` what the nginx apply says, `running` how many containers exist. */
-function fake(options: { reachable?: (alias: string) => boolean; nginxOk?: boolean; running?: number; createFails?: string } = {}): Fake {
+function fake(options: { reachable?: (alias: string) => boolean; nginxOk?: boolean; running?: number; createFails?: string; existing?: boolean; removeFails?: string; foreignEndpoint?: boolean } = {}): Fake {
   const calls: string[][] = [];
   const nginxApplied: boolean[] = [];
   const flags: boolean[] = [];
   const composeApplied: boolean[] = [];
-  let networkExists = false;
+  let networkExists = options.existing ?? false;
   let tcp = 0;
   const docker: DockerRun = async (args) => {
     calls.push(args);
-    if (args[0] === "network" && args[1] === "inspect") { if (!networkExists) throw new Error("Error: No such network: x"); return "id"; }
+    if (args[0] === "network" && args[1] === "inspect") {
+      if (!networkExists) throw new Error("Error: No such network: x");
+      return args.includes("{{json .}}") ? JSON.stringify({
+        Labels: { "com.stackport.isolated-project": "7" },
+        Containers: { nginx: { Name: "stackport-nginx" }, prior: { Name: "7-app-removed-route-1" }, ...(options.foreignEndpoint ? { foreign: { Name: "8-app-web-1" } } : {}) },
+      }) : "id";
+    }
     if (args[0] === "network" && args[1] === "create") { if (options.createFails) throw new Error(options.createFails); networkExists = true; return ""; }
+    if (args[0] === "network" && args[1] === "rm") { if (options.removeFails) throw new Error(options.removeFails); networkExists = false; return ""; }
     if (args[0] === "ps") return Array.from({ length: options.running ?? 1 }, (_, i) => `c${i}`).join("\n");
-    if (args[0] === "inspect") return "{}";
+    if (args[0] === "inspect") {
+      if (args[2]?.includes("com.docker.compose.project")) return args.at(-1) === "prior" ? "7-app" : "8-app";
+      return "{}";
+    }
     return "";
   };
   const deps: IsolationDeps = {
@@ -214,7 +224,7 @@ test("switch: a subnet Docker refuses is reported with the way out, and nothing 
 });
 
 test("switch back: the shared route is checked first, then nginx, and the isolated network is removed last", async () => {
-  const f = fake();
+  const f = fake({ existing: true });
   const result = await switchToShared(7, f.deps);
   assert.equal(result.ok, true, result.reason);
   assert.deepEqual(f.flags, [false]);
@@ -222,7 +232,18 @@ test("switch back: the shared route is checked first, then nginx, and the isolat
   const connectShared = f.calls.findIndex((c) => isNet(c, "connect") && c.includes(INGRESS_NETWORK));
   const removeIso = f.calls.findIndex((c) => isNet(c, "rm") && c[2] === "stackport-iso-7");
   assert.ok(connectShared >= 0 && removeIso > connectShared);
+  assert.ok(f.calls.some((c) => isNet(c, "disconnect") && c.at(-1) === "prior"), "a service whose last route was removed still gets detached");
   assert.equal(f.tcpCount(), 1);
+});
+
+test("switch back: a foreign endpoint is left alone and Docker cleanup errors are reported", async () => {
+  const f = fake({ existing: true, foreignEndpoint: true, removeFails: "network has active endpoints" });
+  const result = await switchToShared(7, f.deps);
+  assert.equal(result.ok, false);
+  assert.equal(result.cleanupPending, true);
+  assert.match(result.reason ?? "", /network has active endpoints/);
+  assert.deepEqual(f.flags, [false]);
+  assert.ok(!f.calls.some((c) => isNet(c, "disconnect") && c.at(-1) === "foreign"));
 });
 
 test("switch back: if the shared route is not working nothing is changed", async () => {

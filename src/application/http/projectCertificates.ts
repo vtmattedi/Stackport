@@ -43,7 +43,9 @@ async function validatedConsumers(project: NonNullable<ReturnType<typeof getProj
 function view(binding: ReturnType<typeof listProjectCertificates>[number], mounted: boolean | null) {
   return {
     id: binding.id, hostname: binding.hostname, consumers: certificateConsumers(binding),
-    issued: !!binding.issued_fingerprint, published: !!binding.fingerprint && binding.fingerprint === binding.issued_fingerprint && !binding.delivery_error, mounted,
+    issued: !!binding.issued_fingerprint,
+    published: !binding.removing && binding.published_revision === binding.revision && !!binding.fingerprint && binding.fingerprint === binding.issued_fingerprint && !binding.delivery_error,
+    mounted,
     removing: !!binding.removing, expiresAt: binding.expires_at, fingerprint: binding.fingerprint,
     issueError: binding.issue_error, deliveryError: binding.delivery_error,
   };

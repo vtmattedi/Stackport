@@ -10,6 +10,7 @@ import { logger } from "../../shared/logger";
 import { INGRESS_NETWORK, isolatedNetworkName, NGINX_CONTAINER, upstreamAlias } from "../../shared/ingressNames";
 import { ensureSharedIngressNetwork } from "./networks";
 import { isIngressIsolated } from "./isolationState";
+import { expectedComposeProjectName } from "../projects/workspace";
 import { HAPROXY_IMAGE, HAPROXY_PORT, proxyAddressPool, renderTcpProxy, safeProxyPeer, type ProxyProtocol } from "./proxyProtocol";
 
 const execFileAsync = promisify(execFile);
@@ -289,6 +290,9 @@ async function verifyProxyBoundary(exposure: TcpExposure): Promise<void> {
   const pool = await reservedProxyAddresses(exposure.projectId);
   if (!exposure.proxyAddress || !pool.includes(exposure.proxyAddress)) throw new TcpExposureError(409, "Reserved proxy address no longer matches the ingress network.");
   const endpoints = JSON.parse(await docker(["network", "inspect", "--format", "{{json .Containers}}", proxyNetwork(exposure)])) as Record<string, { Name: string }> | null;
+  const project = getDatabase().prepare("SELECT id, name FROM projects WHERE id = ?").get(exposure.projectId) as { id: number; name: string };
+  const composeProject = expectedComposeProjectName(project);
+  const proxyNames = new Set(listTcpExposures(exposure.projectId).map(({ id }) => containerName(id)));
   for (const [id, peer] of Object.entries(endpoints ?? {})) {
     if (peer.Name === NGINX_CONTAINER || peer.Name === containerName(exposure.id)) continue;
     const peerInfo = JSON.parse(await docker(["inspect", "--format", "{{json .}}", id])) as {
@@ -298,7 +302,12 @@ async function verifyProxyBoundary(exposure: TcpExposure): Promise<void> {
     };
     const host = peerInfo.HostConfig;
     const labels = peerInfo.Config?.Labels;
-    if (labels?.["com.stackport.managed"] === "tcp-exposure" && labels["com.stackport.project-id"] === String(exposure.projectId)) continue;
+    if (!labels?.["com.docker.compose.project"] && proxyNames.has(peer.Name) && labels?.["com.stackport.managed"] === "tcp-exposure"
+      && labels["com.stackport.project-id"] === String(exposure.projectId)
+      && peer.Name === containerName(Number(labels["com.stackport.tcp-exposure-id"]))) continue;
+    if (labels?.["com.docker.compose.project"] !== composeProject) {
+      throw new TcpExposureError(409, `Container "${peer.Name}" does not belong to the isolated project's Compose stack.`);
+    }
     const networks = peerInfo.NetworkSettings?.Networks ?? {};
     if (host?.Privileged || !safeProxyPeer(host?.CapAdd, host?.CapDrop) || Object.hasOwn(networks, INGRESS_NETWORK)) {
       throw new TcpExposureError(409, `Container "${peer.Name}" must leave shared ingress and drop NET_RAW before enabling PROXY protocol.`);

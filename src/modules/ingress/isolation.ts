@@ -56,6 +56,7 @@ export interface IsolationDeps {
 
 export interface IsolationResult {
   ok: boolean;
+  cleanupPending?: boolean;
   /** What was done, in order, for the admin to read. */
   steps: string[];
   /** Why it stopped, when it did. */
@@ -143,12 +144,36 @@ async function disconnectFrom(network: string, composeProject: string, services:
   }
 }
 
-/** Takes the isolated network away again: services and nginx off it, then the network removed. Best effort. */
-async function removeIsolatedNetwork(projectId: number, composeProject: string, services: string[], docker: DockerRun): Promise<void> {
+/** Detach actual project endpoints, including services whose routes have been deleted. */
+async function removeIsolatedNetwork(projectId: number, composeProject: string, docker: DockerRun): Promise<void> {
   const network = isolatedNetworkName(projectId);
-  await disconnectFrom(network, composeProject, services, docker).catch(() => undefined);
-  try { await docker(["network", "disconnect", "--force", network, NGINX_CONTAINER]); } catch { /* not connected */ }
-  try { await docker(["network", "rm", network]); } catch { /* still in use or already gone */ }
+  try {
+    const info = JSON.parse(await docker(["network", "inspect", "--format", "{{json .}}", network])) as {
+      Labels?: Record<string, string>; Containers?: Record<string, { Name: string }>;
+    };
+    if (info.Labels?.["com.stackport.isolated-project"] !== String(projectId)) throw new Error(`Network "${network}" is not owned by Stackport for this project.`);
+    for (const [id, { Name: name }] of Object.entries(info.Containers ?? {})) {
+      if (name === NGINX_CONTAINER) {
+        await docker(["network", "disconnect", "--force", network, name]).catch((err: unknown) => { if (!notThere(err)) throw err; });
+        continue;
+      }
+      if (!composeProject) continue;
+      try {
+        const owner = (await docker(["inspect", "--format", '{{index .Config.Labels "com.docker.compose.project"}}', id])).trim();
+        if (owner === composeProject) await docker(["network", "disconnect", "--force", network, id]);
+      } catch (err) { if (!notThere(err)) throw err; }
+    }
+    await docker(["network", "rm", network]);
+  } catch (err) { if (!notThere(err)) throw err; }
+}
+
+export async function finishSharedIngressCleanup(projectId: number, deps: Pick<IsolationDeps, "composeProject" | "docker">): Promise<IsolationResult> {
+  try {
+    await removeIsolatedNetwork(projectId, deps.composeProject(projectId), deps.docker);
+    return { ok: true, steps: [`No isolated network remains for project ${projectId}.`] };
+  } catch (err) {
+    return { ok: false, cleanupPending: true, steps: [], reason: `Shared ingress is active. Isolated network cleanup failed: ${text(err)}` };
+  }
 }
 
 const distinctServices = (routes: IsolationRoute[]): string[] => [...new Set(routes.map((r) => r.service))];
@@ -176,7 +201,7 @@ export async function switchToIsolated(projectId: number, deps: IsolationDeps): 
     steps.push("Undone: the project is as it was.");
     return { ok: false, steps, reason };
   };
-  const removeNew = (): Promise<void> => removeIsolatedNetwork(projectId, project, services, deps.docker);
+  const removeNew = (): Promise<void> => removeIsolatedNetwork(projectId, project, deps.docker);
 
   try {
     steps.push(`Network ${isolatedNetworkName(projectId)}: ${await ensureIsolatedNetwork(projectId, deps.docker, deps.range)} (${isolatedSubnet(projectId, deps.range)}).`);
@@ -253,9 +278,8 @@ export async function switchToShared(projectId: number, deps: IsolationDeps): Pr
   catch (err) { steps.push(`TCP proxies could not be moved (${text(err)}); the next start-up retries it.`); }
   const compose = await deps.applyCompose(projectId, false);
   if (!compose.ok) steps.push(`The Compose file could not be updated for the next deploy (${compose.message.trim()}); the next deploy repairs it.`);
-  await removeIsolatedNetwork(projectId, project, services, deps.docker);
-  steps.push(`${isolatedNetworkName(projectId)} removed.`);
-  return { ok: true, steps };
+  const cleanup = await finishSharedIngressCleanup(projectId, deps);
+  return { ...cleanup, steps: [...steps, ...cleanup.steps] };
 }
 
 /** For a project that is being deleted: nginx off its network and the network removed, if nothing is still on it. */

@@ -570,8 +570,8 @@ export const api = {
   refreshGithubInstallation: (installationId: number) =>
     request<{ repositories: number }>(`/github-app/installations/${installationId}/refresh`, { method: "POST" }),
   forgetGithubApp: () => request<void>("/github-app", { method: "DELETE" }),
-  setProjectIngressIsolation: (projectId: number, enabled: boolean) =>
-    request<IngressIsolationResult>(`/projects/${projectId}/ingress-isolation`, { method: "PUT", body: JSON.stringify({ enabled }) }),
+  setProjectIngressIsolation: (projectId: number, enabled: boolean, retryCleanup = false) =>
+    request<IngressIsolationResult>(`/projects/${projectId}/ingress-isolation`, { method: "PUT", body: JSON.stringify({ enabled, retryCleanup }) }),
   getProjectIngressHealth: (projectId: number) => request<IngressHealth>(`/projects/${projectId}/ingress-health`),
   getNetworkHeadroom: () => request<NetworkHeadroom>("/system/network-headroom"),
   getNetworks: () => request<NetworkOverview>("/system/networks"),

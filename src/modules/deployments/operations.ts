@@ -608,6 +608,11 @@ async function runCompose(
     if (composeSubcommandNeedsPolicy(args[0])) {
       // Resolved once: the policy, the mount rewrite and the hardening all work from the same snapshot.
       resolution = await resolveComposeConfigDetailed(repoPath, composeFile, composeProjectName);
+      if (args[0] === "up" && !resolution.ok) {
+        const message = `Deployment refused: Stackport could not verify isolated network ownership (${resolution.reason}).`;
+        emit(projectId, action, "stderr", message);
+        return { ok: false, output: message, stdout: "", command: "compose network policy check" };
+      }
       const policy = await checkComposePolicy(projectId, repoPath, composeFile, resolution);
       if (!policy.ok) {
         emit(projectId, action, "stderr", policy.message);
@@ -1374,19 +1379,19 @@ export function deployProject(projectId: number, triggeredBy: "manual" | "auto" 
   return runProjectAction(projectId, "deploy", true, triggeredBy, branch, commitSha);
 }
 
-export async function pullProject(projectId: number, branch?: string | null, triggeredBy: "manual" | "auto" = "manual"): Promise<DeployResult> {
+export async function pullProject(projectId: number, branch?: string | null, triggeredBy: "manual" | "auto" = "manual", options: { allowPaused?: boolean; commitSha?: string | null } = {}): Promise<DeployResult> {
   const project = getProjectById(projectId);
   if (!project) {
     return { ok: false, projectId, repoPath: "", output: "Project not found", action: "pull" };
   }
-  if (project.paused) {
+  if (project.paused && !options.allowPaused) {
     return { ok: false, projectId, repoPath: "", output: "Project is paused", action: "pull" };
   }
 
   const repoPath = projectRepoDir(project);
   const output: string[] = [];
   emit(projectId, "pull", "status", branch ? `Pull from GitHub started (branch: ${branch})\n` : "Pull from GitHub started\n");
-  const repoResults = await ensureRepo(project, repoPath, "pull", branch);
+  const repoResults = await ensureRepo(project, repoPath, "pull", branch, options.commitSha);
   output.push(...repoResults.map((result) => result.output));
   const ok = repoResults.every((result) => result.ok);
   if (!ok) {

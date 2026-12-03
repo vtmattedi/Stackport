@@ -1,14 +1,33 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
+import Database from "better-sqlite3";
 import { closeDatabase, initializeDatabase } from "../src/config/database";
 import { validateCertificateMounts } from "../src/modules/deployments/compose/projectCertificates";
+import { evaluateResolvedPolicy } from "../src/modules/deployments/compose/policy";
 import { assertRouteDoesNotClaimCertificate } from "../src/modules/ingress/certificates/claims";
-import { certificateRestoreSuggestions, createProjectCertificate, parseCertificateConsumers, parseCertificateSuggestions } from "../src/modules/ingress/certificates/projectExports";
+import { certificateRestoreSuggestions, commitCertificatePublication, createProjectCertificate, listProjectCertificates, markCertificateRemoving, parseCertificateConsumers, parseCertificateSuggestions, projectCertificateDeploymentPending, updateCertificateConsumers } from "../src/modules/ingress/certificates/projectExports";
 import { proxyAddressPool, renderTcpProxy, safeProxyPeer } from "../src/modules/ingress/proxyProtocol";
 import { insertTcpExposure } from "../src/modules/ingress/tcp";
 
 const db = initializeDatabase();
 after(closeDatabase);
+
+test("isolated network ownership is required in warning-mode projects", () => {
+  const options = { projectId: 7, enforced: false, projectDir: "/app/repos/7-mail" };
+  const evaluate = (name: string, external: boolean) => evaluateResolvedPolicy({
+    ok: true, doc: { name: "7-mail", networks: { [name]: { external, name } } },
+  }, options);
+  assert.equal(evaluate("stackport-iso-8", true).ok, false);
+  assert.equal(evaluate("stackport-iso-7", false).ok, false);
+  assert.equal(evaluate("stackport-iso-7", true).ok, true);
+  assert.equal(evaluate("existing-network", true).ok, true);
+  const namespace = (networkMode: string) => evaluateResolvedPolicy({
+    ok: true, doc: { services: { mail: { network_mode: networkMode }, peer: {} } },
+  }, options);
+  assert.equal(namespace("container:foreign-container").ok, false);
+  assert.equal(namespace("stackport-iso-8").ok, false);
+  assert.equal(namespace("service:peer").ok, true);
+});
 
 test("isolated proxy addresses are outside the dynamic range", () => {
   const pool = proxyAddressPool("10.212.0.32/27");
@@ -69,4 +88,24 @@ test("export mounts cannot shadow existing service paths or another certificate"
   assert.throws(() => validateCertificateMounts({ services: { mail: {} } }, [consumer, consumer]), /conflicts with another mount/);
   assert.throws(() => validateCertificateMounts({ services: { mail: {}, worker: { volumes_from: ["mail:ro"] } } }, [consumer]), /would inherit/);
   assert.throws(() => parseCertificateConsumers([{ ...consumer, target: "/run/tls/../tls/project" }]), /dedicated absolute/);
+});
+
+test("a consumer edit or removal invalidates an in-flight certificate publication", () => {
+  const owner = Number(db.prepare("INSERT INTO projects(name, source_type) VALUES ('certificate revision', 'upload')").run().lastInsertRowid);
+  const old = createProjectCertificate(owner, "revision.example.test", [{ service: "mail", target: "/run/tls/project", gid: 1000 }]);
+  assert.equal(projectCertificateDeploymentPending(owner), true);
+  let swaps = 0;
+  updateCertificateConsumers(old, [{ service: "mail", target: "/run/tls/new", gid: 1000 }]);
+  assert.equal(commitCertificatePublication(old, () => { swaps++; }), false);
+  const current = listProjectCertificates(owner)[0];
+  const secondConnection = new Database(db.name, { timeout: 0 });
+  try {
+    assert.equal(commitCertificatePublication(current, () => {
+      assert.throws(() => secondConnection.prepare("UPDATE project_certificates SET removing = 1 WHERE id = ?").run(current.id), /database is locked/);
+      swaps++;
+    }), true);
+  } finally { secondConnection.close(); }
+  markCertificateRemoving(current);
+  assert.equal(commitCertificatePublication(current, () => { swaps++; }), false);
+  assert.equal(swaps, 1);
 });

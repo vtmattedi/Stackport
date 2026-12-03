@@ -631,6 +631,7 @@ export interface GithubManifestStart {
 /** The outcome of switching a project onto its own network, or back. */
 export interface IngressIsolationResult {
   ok: boolean;
+  cleanupPending?: boolean;
   isolated: boolean;
   /** What was done, in order. */
   steps: string[];
@@ -1377,7 +1378,7 @@ export interface PeersOverview {
 }
 /** Moving a project between instances: this instance is the controller, and each side is this instance or a paired peer. */
 export type MoveEndpoint = { kind: "local" } | { kind: "peer"; peerId: number };
-export type MoveRunState = "preparing" | "transferring" | "importing" | "starting" | "awaiting-confirmation" | "committing" | "done" | "aborting" | "aborted" | "failed" | "interrupted" | "needs-attention";
+export type MoveRunState = "preparing" | "transferring" | "importing" | "certificate-review" | "starting" | "awaiting-confirmation" | "committing" | "done" | "aborting" | "aborted" | "failed" | "interrupted" | "needs-attention";
 export interface MoveStep { name: string; status: "running" | "ok" | "failed"; detail: string; at: string }
 export interface MoveRun {
   id: string;
@@ -1390,7 +1391,7 @@ export interface MoveRun {
   createdAt: string;
   updatedAt: string;
   /** What the target last said about its copy, and the source about its move (null when it cannot be reached or the move has ended). */
-  transfer: { state: string; receivedBytes: number; digest: string | null; warnings: string[]; notCarried: string[]; hostnames: string[] } | null;
+  transfer: { state: string; projectId: number | null; receivedBytes: number; digest: string | null; warnings: string[]; notCarried: string[]; hostnames: string[] } | null;
   sourceMove: { state: string; sentBytes: number; digest: string | null } | null;
 }
 /** How the target instance reaches GitHub for a moved project: its own token, its own GitHub App, or nothing (a public repository). */

@@ -178,6 +178,12 @@ project_api() {
 }
 project_url=http://localhost:3000/api/projects/1
 project_api -X PUT -d '{"enabled":true}' "$project_url/ingress-isolation" | jq -e '.ok and .isolated'
+docker run --rm -d --name stackport-unowned-peer --network stackport-iso-1 --cap-drop ALL --entrypoint sleep alpine/socat:1.8.0.3 60 >/dev/null
+foreign_status=$(curl -sS -o /foreign-peer.json -w '%{http_code}' -H "Authorization: Bearer $tcp_token" -H 'Content-Type: application/json' \
+  -d '{"publicPort":18884,"service":"proxy-test","containerPort":1025,"proxyProtocol":"v1"}' "$project_url/tcp-exposures")
+docker rm -f stackport-unowned-peer >/dev/null
+[[ "$foreign_status" == 409 ]] || { cat /foreign-peer.json; exit 1; }
+jq -e '.error | contains("does not belong")' /foreign-peer.json
 project_api -d '{"publicPort":18884,"service":"proxy-test","containerPort":1025,"proxyProtocol":"v1"}' "$project_url/tcp-exposures" > /proxy.json
 proxy_id=$(jq -er '.id' /proxy.json)
 proxy_ip=$(jq -er '.proxyAddress' /proxy.json)
@@ -217,6 +223,8 @@ for _ in {1..20}; do
 done
 [[ "$actual_ip" == "$proxy_ip" ]]
 project_api -X DELETE "$project_url/tcp-exposures/$proxy_id" >/dev/null
+project_api -X PUT -d '{"enabled":false}' "$project_url/ingress-isolation" | jq -e '.ok and (.isolated == false)'
+if docker network inspect stackport-iso-1 >/dev/null 2>&1; then echo 'FAIL: a former TCP target kept the isolated network alive'; exit 1; fi
 echo 'PASS: PROXY v1/v2, trusted backend fixture, and persistent address'
 
 if ! project_api -d '{"hostname":"mail.install.test","consumers":[{"service":"proxy-test","target":"/run/tls/project","gid":1000}]}' "$project_url/certificates" > /certificate.json; then
@@ -249,7 +257,6 @@ docker exec "$container" node -e '
 project_api -X DELETE "$project_url/certificates/$certificate_id" >/dev/null
 docker exec --user node -w /app stackport node -e 'require("./dist/config/database").initializeDatabase(); require("./dist/modules/deployments/operations").recreateProject(1).then(result => { if (!result.ok) { console.error(result.output); process.exitCode=1; } });'
 project_api "$project_url/certificates" | jq -e 'length == 0'
-project_api -X PUT -d '{"enabled":false}' "$project_url/ingress-isolation" | jq -e '.ok and (.isolated == false)'
 echo 'PASS: certificate-only issuance, read-only project mount, rotation without recreation, and removal'
 docker exec --user node -w /app stackport node -e 'require("./dist/config/database").initializeDatabase(); const assert=require("assert"); const n=require("./dist/modules/ingress/nginx/configWriter"); (async()=>{const before=(await n.getNginxLayerStatus()).lastOperation.restartCount; await require("./dist/modules/ingress/certificates/renewal").certbotRenewalMonitor.check(); const after=(await n.getNginxLayerStatus()).lastOperation.restartCount; assert(after>before,"successful renewal must reload nginx"); console.log("PASS: automatic renewal reloads nginx even with a legacy host setting")})().catch(e=>{console.error(e);process.exit(1)});'
 curl --retry 10 --retry-all-errors --retry-delay 1 -fsS --resolve site.install.test:443:127.0.0.1 https://site.install.test/ >/dev/null
