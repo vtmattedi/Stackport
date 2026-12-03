@@ -4,6 +4,7 @@ import { INGRESS_NETWORK, ingressAlias, isolatedAlias, isolatedNetworkName, NGIN
 import { logger } from "../../shared/logger";
 import { dockerRun, type DockerRun } from "./networks";
 import { probeRoute } from "./health";
+import { proxyAddressPool } from "./proxyProtocol";
 
 /**
  * A network of its own for a project's routed services (P7).
@@ -41,6 +42,7 @@ export interface IsolationDeps {
   probe: (alias: string, port: number) => Promise<{ failure: string | null; detail: string }>;
   /** The project's routed services and the ports nginx connects to. */
   routes: (projectId: number) => IsolationRoute[];
+  hasCompose?: (projectId: number) => boolean;
   composeProject: (projectId: number) => string;
   setFlag: (projectId: number, isolated: boolean) => void;
   /** Rewrites and applies nginx's config from the current state, so upstreams follow the flag. */
@@ -48,12 +50,13 @@ export interface IsolationDeps {
   /** Rewrites the project's Compose attachments to match the flag, so a later deploy keeps them. */
   applyCompose: (projectId: number, isolated: boolean) => Promise<{ ok: boolean; message: string }>;
   /** Recreates the project's TCP proxies on the network the project is now reached on. */
-  applyTcp: () => Promise<void>;
+  applyTcp: (projectId: number) => Promise<void>;
   range: string;
 }
 
 export interface IsolationResult {
   ok: boolean;
+  cleanupPending?: boolean;
   /** What was done, in order, for the admin to read. */
   steps: string[];
   /** Why it stopped, when it did. */
@@ -83,7 +86,8 @@ export async function ensureIsolatedNetwork(projectId: number, docker: DockerRun
   const subnet = isolatedSubnet(projectId, range);
   if (!subnet) throw new IsolationError(`The isolation range ${range} has no room for project ${projectId}. Set STACKPORT_ISOLATION_RANGE to a larger range.`);
   try {
-    await docker(["network", "create", "--driver", "bridge", "--subnet", subnet, "--label", `com.stackport.isolated-project=${projectId}`, name]);
+    await docker(["network", "create", "--driver", "bridge", "--subnet", subnet, "--ip-range", proxyAddressPool(subnet).dynamicRange,
+      "--label", `com.stackport.isolated-project=${projectId}`, name]);
   } catch (err) {
     if (alreadyThere(err)) return "present";
     throw new IsolationError(`Docker could not create ${name} (${subnet}): ${text(err)}. If this range overlaps another network on the host, set STACKPORT_ISOLATION_RANGE to a free one.`);
@@ -140,12 +144,36 @@ async function disconnectFrom(network: string, composeProject: string, services:
   }
 }
 
-/** Takes the isolated network away again: services and nginx off it, then the network removed. Best effort. */
-async function removeIsolatedNetwork(projectId: number, composeProject: string, services: string[], docker: DockerRun): Promise<void> {
+/** Detach actual project endpoints, including services whose routes have been deleted. */
+async function removeIsolatedNetwork(projectId: number, composeProject: string, docker: DockerRun): Promise<void> {
   const network = isolatedNetworkName(projectId);
-  await disconnectFrom(network, composeProject, services, docker).catch(() => undefined);
-  try { await docker(["network", "disconnect", "--force", network, NGINX_CONTAINER]); } catch { /* not connected */ }
-  try { await docker(["network", "rm", network]); } catch { /* still in use or already gone */ }
+  try {
+    const info = JSON.parse(await docker(["network", "inspect", "--format", "{{json .}}", network])) as {
+      Labels?: Record<string, string>; Containers?: Record<string, { Name: string }>;
+    };
+    if (info.Labels?.["com.stackport.isolated-project"] !== String(projectId)) throw new Error(`Network "${network}" is not owned by Stackport for this project.`);
+    for (const [id, { Name: name }] of Object.entries(info.Containers ?? {})) {
+      if (name === NGINX_CONTAINER) {
+        await docker(["network", "disconnect", "--force", network, name]).catch((err: unknown) => { if (!notThere(err)) throw err; });
+        continue;
+      }
+      if (!composeProject) continue;
+      try {
+        const owner = (await docker(["inspect", "--format", '{{index .Config.Labels "com.docker.compose.project"}}', id])).trim();
+        if (owner === composeProject) await docker(["network", "disconnect", "--force", network, id]);
+      } catch (err) { if (!notThere(err)) throw err; }
+    }
+    await docker(["network", "rm", network]);
+  } catch (err) { if (!notThere(err)) throw err; }
+}
+
+export async function finishSharedIngressCleanup(projectId: number, deps: Pick<IsolationDeps, "composeProject" | "docker">): Promise<IsolationResult> {
+  try {
+    await removeIsolatedNetwork(projectId, deps.composeProject(projectId), deps.docker);
+    return { ok: true, steps: [`No isolated network remains for project ${projectId}.`] };
+  } catch (err) {
+    return { ok: false, cleanupPending: true, steps: [], reason: `Shared ingress is active. Isolated network cleanup failed: ${text(err)}` };
+  }
 }
 
 const distinctServices = (routes: IsolationRoute[]): string[] => [...new Set(routes.map((r) => r.service))];
@@ -165,13 +193,15 @@ export async function switchToIsolated(projectId: number, deps: IsolationDeps): 
   const routes = deps.routes(projectId);
   const services = distinctServices(routes);
   const project = deps.composeProject(projectId);
-  if (!routes.length) return { ok: false, steps, reason: "This project has no routed domain, so there is nothing to isolate." };
+  if (!routes.length && !deps.hasCompose?.(projectId)) {
+    return { ok: false, steps, reason: "This project has no routed domain or active Compose file. Select its Compose file first." };
+  }
   const fail = async (reason: string, undo: () => Promise<void>): Promise<IsolationResult> => {
     await undo().catch((err: unknown) => logger.warn({ err, projectId }, "isolation: undo after a failed switch also failed"));
     steps.push("Undone: the project is as it was.");
     return { ok: false, steps, reason };
   };
-  const removeNew = (): Promise<void> => removeIsolatedNetwork(projectId, project, services, deps.docker);
+  const removeNew = (): Promise<void> => removeIsolatedNetwork(projectId, project, deps.docker);
 
   try {
     steps.push(`Network ${isolatedNetworkName(projectId)}: ${await ensureIsolatedNetwork(projectId, deps.docker, deps.range)} (${isolatedSubnet(projectId, deps.range)}).`);
@@ -179,7 +209,7 @@ export async function switchToIsolated(projectId: number, deps: IsolationDeps): 
     steps.push("nginx joined it.");
     const placed = await connectIsolatedServices(projectId, project, services, deps.docker);
     steps.push(`${placed} running container${placed === 1 ? "" : "s"} joined it.`);
-    if (placed === 0) return await fail("None of the project's routed services is running, so the new route cannot be checked. Start the project and try again.", removeNew);
+    if (services.length && placed === 0) return await fail("None of the project's routed services is running, so the new route cannot be checked. Start the project and try again.", removeNew);
   } catch (err) {
     return fail(text(err), removeNew);
   }
@@ -194,14 +224,14 @@ export async function switchToIsolated(projectId: number, deps: IsolationDeps): 
   const revert = async (): Promise<void> => {
     deps.setFlag(projectId, false);
     await deps.applyNginx();
-    if (tcpMoved) await deps.applyTcp().catch((err: unknown) => logger.warn({ err, projectId }, "isolation: moving TCP proxies back failed"));
+    if (tcpMoved) await deps.applyTcp(projectId).catch((err: unknown) => logger.warn({ err, projectId }, "isolation: moving TCP proxies back failed"));
     await removeNew();
   };
   deps.setFlag(projectId, true);
   const nginx = await deps.applyNginx();
   if (!nginx.ok) return fail(`nginx refused the new configuration: ${nginx.message.trim() || "no message"}. The old configuration was restored.`, revert);
   steps.push("nginx now uses the new route.");
-  try { tcpMoved = true; await deps.applyTcp(); steps.push("TCP proxies follow the project onto its network."); }
+  try { tcpMoved = true; await deps.applyTcp(projectId); steps.push("TCP proxies follow the project onto its network."); }
   catch (err) { steps.push(`TCP proxies could not be moved (${text(err)}); the next start-up retries it.`); }
 
   const stillUnreachable = await verifyAll(routes, (s) => isolatedAlias(projectId, s), deps.probe);
@@ -244,13 +274,12 @@ export async function switchToShared(projectId: number, deps: IsolationDeps): Pr
     return { ok: false, steps, reason: `nginx refused the configuration: ${nginx.message.trim() || "no message"}. The isolated configuration was restored.` };
   }
   steps.push("nginx now uses the shared route.");
-  try { await deps.applyTcp(); steps.push("TCP proxies follow the project back to the shared network."); }
+  try { await deps.applyTcp(projectId); steps.push("TCP proxies follow the project back to the shared network."); }
   catch (err) { steps.push(`TCP proxies could not be moved (${text(err)}); the next start-up retries it.`); }
   const compose = await deps.applyCompose(projectId, false);
   if (!compose.ok) steps.push(`The Compose file could not be updated for the next deploy (${compose.message.trim()}); the next deploy repairs it.`);
-  await removeIsolatedNetwork(projectId, project, services, deps.docker);
-  steps.push(`${isolatedNetworkName(projectId)} removed.`);
-  return { ok: true, steps };
+  const cleanup = await finishSharedIngressCleanup(projectId, deps);
+  return { ...cleanup, steps: [...steps, ...cleanup.steps] };
 }
 
 /** For a project that is being deleted: nginx off its network and the network removed, if nothing is still on it. */
@@ -278,14 +307,19 @@ export async function reconcileIsolatedProject(projectId: number, deps: Pick<Iso
 
 /** The real dependencies, wired lazily so the modules that need isolation state do not import nginx or Compose code. */
 export async function defaultIsolationDeps(): Promise<IsolationDeps> {
-  const [{ listProjectDomains }, { writeNginxConfig }, { setIngressIsolated }, { applyStackportProxyNetwork }, { getProjectById }, workspace, { reconcileAllTcpExposures }] = await Promise.all([
+  const [{ listProjectDomains }, { writeNginxConfig }, { setIngressIsolated }, { applyStackportProxyNetwork }, { getProjectById }, workspace, { listTcpExposures, reconcileProjectTcpExposures }] = await Promise.all([
     import("./domains"), import("./nginx/configWriter"), import("./isolationState"),
     import("../deployments/compose/networking"), import("../deployments/operations"), import("../projects/workspace"), import("./tcp"),
   ]);
+  const routes = (projectId: number) => [
+    ...listProjectDomains(projectId).filter((d) => d.service && d.containerPort).map((d) => ({ service: d.service, port: d.containerPort as number })),
+    ...listTcpExposures(projectId).map((exposure) => ({ service: exposure.service, port: exposure.containerPort })),
+  ];
   return {
     docker: dockerRun,
     probe: (alias, port) => probeRoute(alias, port),
-    routes: (projectId) => listProjectDomains(projectId).filter((d) => d.service && d.containerPort).map((d) => ({ service: d.service, port: d.containerPort as number })),
+    routes,
+    hasCompose: (projectId) => !!getProjectById(projectId)?.composeFile,
     composeProject: (projectId) => {
       const project = getProjectById(projectId);
       return project ? workspace.expectedComposeProjectName(project) : "";
@@ -295,10 +329,10 @@ export async function defaultIsolationDeps(): Promise<IsolationDeps> {
     applyCompose: async (projectId, isolated) => {
       const project = getProjectById(projectId);
       if (!project?.composeFile) return { ok: true, message: "" };
-      const services = [...new Set(listProjectDomains(projectId).filter((d) => d.service).map((d) => d.service))];
+      const services = [...new Set(routes(projectId).map((route) => route.service))];
       return applyStackportProxyNetwork(workspace.projectRepoDir(project), project.composeFile, services, projectId, isolated);
     },
-    applyTcp: () => reconcileAllTcpExposures(),
+    applyTcp: (projectId) => reconcileProjectTcpExposures(projectId),
     range: config.isolationRange,
   };
 }

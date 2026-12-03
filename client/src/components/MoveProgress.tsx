@@ -78,6 +78,12 @@ export function MoveProgress({ moveId, sourceName, targetName, targetPeerId }: {
       </ol>
 
       {run.sourceMove && run.sourceMove.state === "transferring" && run.sourceMove.sentBytes > 0 && <div className="text-xs text-[var(--dim)]">Sent {formatBytes(run.sourceMove.sentBytes)} so far.</div>}
+      {run.state === "certificate-review" && (
+        <Alert><AlertDescription>
+          Review certificates for <strong>{run.projectName}</strong> on {targetName}. The source project is stopped while review is pending.
+          {targetPeerId === null && run.transfer?.projectId != null && <> <Link to={`/projects/${run.transfer.projectId}/domains`} className="underline">Open project domains</Link>.</>}
+        </AlertDescription></Alert>
+      )}
 
       {run.transfer && (run.transfer.notCarried.length > 0 || run.transfer.warnings.length > 0 || run.transfer.hostnames.length > 0) && (
         <div className="rounded-md border border-border p-3 text-xs">

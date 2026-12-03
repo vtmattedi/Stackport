@@ -15,6 +15,7 @@ import { currentVolumeRoots } from "../deployments/compose/managedVolumes";
 import { deployProject, getProjectById } from "../deployments/operations";
 import { healthChecker } from "../deployments/health";
 import { runCertbotAction } from "../ingress/certificates/operations";
+import { certificateRestoreSuggestions } from "../ingress/certificates/projectExports";
 import { listProjectDomains, setProjectDomainSsl } from "../ingress/domains";
 import { writeNginxConfig } from "../ingress/nginx/configWriter";
 import { currentImage, updaterRunArgs } from "../maintenance/selfUpdate";
@@ -393,8 +394,9 @@ export async function finishProjects(passphrase: string, db: Database.Database =
         }
         applyAuth(result.projectId, project, db);
         const notes = [...result.warnings];
+        const certificatesPending = certificateRestoreSuggestions(result.projectId, db).length > 0;
         // A recovered project that was running is started again; a clone, and anything that was stopped or paused, stays as it is.
-        if (plan.mode === "recover" && project.wasRunning && !project.paused && !project.storageNotes?.length) {
+        if (plan.mode === "recover" && project.wasRunning && !project.paused && !project.storageNotes?.length && !certificatesPending) {
           outcome.state = "starting";
           db.prepare("UPDATE projects SET paused = 0, updated_at = ? WHERE id = ?").run(new Date().toISOString(), result.projectId);
           const deployed = await restoreDeps.deploy(result.projectId, result.deployedBranch, result.deployedCommit).catch((error: unknown) => ({ ok: false, output: error instanceof Error ? error.message : String(error) }));
@@ -406,7 +408,7 @@ export async function finishProjects(passphrase: string, db: Database.Database =
           if (started && deployed.ok) healthChecker.schedule(started);
         } else {
           db.prepare("UPDATE projects SET paused = 1 WHERE id = ?").run(result.projectId);
-          notes.push(project.storageNotes?.length ? "Restored paused for storage review." : plan.mode === "clone" ? "Restored paused (a clone)." : "Restored paused, as it was.", ...(project.storageNotes ?? []));
+          notes.push(certificatesPending ? "Restored paused for managed certificate review." : project.storageNotes?.length ? "Restored paused for storage review." : plan.mode === "clone" ? "Restored paused (a clone)." : "Restored paused, as it was.", ...(project.storageNotes ?? []));
         }
         project.completed = true;
         savePlan(plan);

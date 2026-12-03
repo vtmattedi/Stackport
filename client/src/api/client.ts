@@ -9,6 +9,9 @@ import type {
   ProjectWebhookInfo,
   ProjectDomain,
   TcpExposure,
+  ProxyProtocol,
+  CertificateConsumer,
+  ProjectCertificate,
   ComposeEnvFileRef,
   ComposeIngressTarget,
   ActionStartResponse,
@@ -366,10 +369,27 @@ export const api = {
     request<ProjectDomain & { sslActionId?: string }>(`/projects/${projectId}/domains/${domainId}/route`, { method: "PATCH", body: JSON.stringify({ service, containerPort }) }),
   listTcpExposures: (projectId: number) =>
     request<TcpExposure[]>(`/projects/${projectId}/tcp-exposures`),
-  addTcpExposure: (projectId: number, publicPort: number, service: string, containerPort: number) =>
-    request<TcpExposure>(`/projects/${projectId}/tcp-exposures`, { method: "POST", body: JSON.stringify({ publicPort, service, containerPort }) }),
+  addTcpExposure: (projectId: number, publicPort: number, service: string, containerPort: number, proxyProtocol: ProxyProtocol = "off") =>
+    request<TcpExposure>(`/projects/${projectId}/tcp-exposures`, { method: "POST", body: JSON.stringify({ publicPort, service, containerPort, proxyProtocol }) }),
+  updateTcpExposure: (projectId: number, exposureId: number, service: string, containerPort: number, proxyProtocol: ProxyProtocol) =>
+    request<TcpExposure>(`/projects/${projectId}/tcp-exposures/${exposureId}`, { method: "PATCH", body: JSON.stringify({ service, containerPort, proxyProtocol }) }),
+  retryTcpExposure: (projectId: number, exposureId: number) =>
+    request<{ ok: boolean }>(`/projects/${projectId}/tcp-exposures/${exposureId}/retry`, { method: "POST" }),
   removeTcpExposure: (projectId: number, exposureId: number) =>
     request<{ ok: boolean }>(`/projects/${projectId}/tcp-exposures/${exposureId}`, { method: "DELETE" }),
+  listProjectCertificates: (projectId: number) => request<ProjectCertificate[]>(`/projects/${projectId}/certificates`),
+  listCertificateSuggestions: (projectId: number) =>
+    request<{ hostname: string; consumers: CertificateConsumer[] }[]>(`/projects/${projectId}/certificate-suggestions`),
+  dismissCertificateSuggestion: (projectId: number, hostname: string) =>
+    request<{ ok: boolean }>(`/projects/${projectId}/certificate-suggestions/${encodeURIComponent(hostname)}`, { method: "DELETE" }),
+  addProjectCertificate: (projectId: number, hostname: string, consumers: CertificateConsumer[]) =>
+    request<ProjectCertificate>(`/projects/${projectId}/certificates`, { method: "POST", body: JSON.stringify({ hostname, consumers }) }),
+  updateProjectCertificate: (projectId: number, id: number, consumers: CertificateConsumer[]) =>
+    request<{ ok: boolean }>(`/projects/${projectId}/certificates/${id}`, { method: "PATCH", body: JSON.stringify({ consumers }) }),
+  retryProjectCertificate: (projectId: number, id: number) =>
+    request<{ ok: boolean }>(`/projects/${projectId}/certificates/${id}/retry`, { method: "POST" }),
+  removeProjectCertificate: (projectId: number, id: number) =>
+    request<{ ok: boolean }>(`/projects/${projectId}/certificates/${id}`, { method: "DELETE" }),
   deleteProject: (id: number) => request<void>(`/projects/${id}`, { method: "DELETE" }),
   pauseProject: (id: number) => request<Project>(`/projects/${id}/pause`, { method: "POST" }),
   resumeProject: (id: number) => request<Project>(`/projects/${id}/resume`, { method: "POST" }),
@@ -550,8 +570,8 @@ export const api = {
   refreshGithubInstallation: (installationId: number) =>
     request<{ repositories: number }>(`/github-app/installations/${installationId}/refresh`, { method: "POST" }),
   forgetGithubApp: () => request<void>("/github-app", { method: "DELETE" }),
-  setProjectIngressIsolation: (projectId: number, enabled: boolean) =>
-    request<IngressIsolationResult>(`/projects/${projectId}/ingress-isolation`, { method: "PUT", body: JSON.stringify({ enabled }) }),
+  setProjectIngressIsolation: (projectId: number, enabled: boolean, retryCleanup = false) =>
+    request<IngressIsolationResult>(`/projects/${projectId}/ingress-isolation`, { method: "PUT", body: JSON.stringify({ enabled, retryCleanup }) }),
   getProjectIngressHealth: (projectId: number) => request<IngressHealth>(`/projects/${projectId}/ingress-health`),
   getNetworkHeadroom: () => request<NetworkHeadroom>("/system/network-headroom"),
   getNetworks: () => request<NetworkOverview>("/system/networks"),

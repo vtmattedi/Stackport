@@ -15,6 +15,7 @@ const LABEL: Record<MoveRunState, { text: string; variant: "default" | "secondar
   transferring: { text: "Copying", variant: "secondary" },
   importing: { text: "Verifying", variant: "secondary" },
   starting: { text: "Starting", variant: "secondary" },
+  "certificate-review": { text: "Certificate review", variant: "default" },
   "awaiting-confirmation": { text: "Waiting for you", variant: "default" },
   committing: { text: "Removing the original", variant: "secondary" },
   done: { text: "Done", variant: "outline" },

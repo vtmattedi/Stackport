@@ -36,6 +36,10 @@ import { buildHardeningOverride, getHardeningDefaults, isHardeningEnabled } from
 import { buildVolumesOverride, currentVolumeRoots, planManagedVolumes } from "./compose/managedVolumes";
 import { getProjectHealthCheckDomain, listProjectDomains, listRoutedServiceNames } from "../ingress/domains";
 import { projectCertificateDeps, provisionProjectDomainTls } from "../ingress/certificates/project";
+import { projectUsesProxyProtocol, reconcileProjectTcpExposures } from "../ingress/tcp";
+import { checkProxyPeerConfig } from "../ingress/proxyProtocol";
+import { certificateRestoreSuggestions, cleanupProjectCertificates, listProjectCertificates } from "../ingress/certificates/projectExports";
+import { prepareCertificateOverride } from "./compose/projectCertificates";
 import { findUnroutedManagedHostname, routeReservedHostname } from "../ingress/managedDomains";
 import { beginDeployReport, finishDeployReport } from "../github/reporting";
 import { hasUsableCertificate, writeNginxConfig } from "../ingress/nginx/configWriter";
@@ -604,18 +608,49 @@ async function runCompose(
     if (composeSubcommandNeedsPolicy(args[0])) {
       // Resolved once: the policy, the mount rewrite and the hardening all work from the same snapshot.
       resolution = await resolveComposeConfigDetailed(repoPath, composeFile, composeProjectName);
+      if (args[0] === "up" && !resolution.ok) {
+        const message = `Deployment refused: Stackport could not verify isolated network ownership (${resolution.reason}).`;
+        emit(projectId, action, "stderr", message);
+        return { ok: false, output: message, stdout: "", command: "compose network policy check" };
+      }
       const policy = await checkComposePolicy(projectId, repoPath, composeFile, resolution);
       if (!policy.ok) {
         emit(projectId, action, "stderr", policy.message);
         return { ok: false, output: policy.message, stdout: "", command: "compose policy check" };
       }
       if (policy.warning) emit(projectId, action, "stderr", policy.warning);
+      if (projectUsesProxyProtocol(projectId) && resolution.ok) {
+        try {
+          checkProxyPeerConfig(resolution.doc);
+        } catch (err) {
+          const message = (err as Error).message;
+          emit(projectId, action, "stderr", message);
+          return { ok: false, output: message, stdout: "", command: "PROXY protocol peer policy" };
+        }
+      }
     }
     if (args[0] === "up") await warnUnresolvedStackportVariables(projectId, action, composeFile);
   }
   const compose = await composeCommand();
   const fileArgs = composeFile ? ["-f", composeFile] : [];
   const env = dockerEnv();
+  const managedCertificates = listProjectCertificates(projectId);
+  if (args[0] === "up" && certificateRestoreSuggestions(projectId).length > 0) {
+    const message = "Review the restored certificate suggestions in the project Domains tab before starting this project.";
+    emit(projectId, action, "stderr", message);
+    return { ok: false, output: message, stdout: "", command: "certificate mount preparation" };
+  }
+  if (args[0] === "up" && managedCertificates.some((binding) => !binding.removing)) {
+    try {
+      if (!isComposePolicyEnforced(projectId) || !resolution?.ok) throw new Error("Managed certificates require Compose policy enforcement and a valid Compose configuration.");
+      const override = await prepareCertificateOverride(projectId, resolution.doc);
+      if (override) fileArgs.push("-f", override);
+    } catch (err) {
+      const message = (err as Error).message;
+      emit(projectId, action, "stderr", message);
+      return { ok: false, output: message, stdout: "", command: "certificate mount preparation" };
+    }
+  }
   // A build does not run containers, so it needs no mounts or limits, only the policy above.
   if (resolution && args[0] !== "build") {
     const managed = isVolumesManaged(projectId);
@@ -687,6 +722,14 @@ async function runCompose(
   // still leave containers partially changed.
   if (args[0] === "up" || args[0] === "down") {
     invalidateContainers();
+  }
+  if (args[0] === "up" && result.ok) {
+    if (projectUsesProxyProtocol(projectId)) {
+      await reconcileProjectTcpExposures(projectId).catch((err: unknown) => emit(projectId, action, "stderr", `TCP reconcile: ${String(err)}`));
+    }
+  }
+  if ((args[0] === "up" || args[0] === "down") && managedCertificates.length > 0) {
+    await cleanupProjectCertificates(projectId).catch((err: unknown) => emit(projectId, action, "stderr", `Certificate cleanup: ${String(err)}`));
   }
   if (args[0] === "up" && result.ok) {
     // New containers start without the group network (it is not in the Compose file).
@@ -1336,19 +1379,19 @@ export function deployProject(projectId: number, triggeredBy: "manual" | "auto" 
   return runProjectAction(projectId, "deploy", true, triggeredBy, branch, commitSha);
 }
 
-export async function pullProject(projectId: number, branch?: string | null, triggeredBy: "manual" | "auto" = "manual"): Promise<DeployResult> {
+export async function pullProject(projectId: number, branch?: string | null, triggeredBy: "manual" | "auto" = "manual", options: { allowPaused?: boolean; commitSha?: string | null } = {}): Promise<DeployResult> {
   const project = getProjectById(projectId);
   if (!project) {
     return { ok: false, projectId, repoPath: "", output: "Project not found", action: "pull" };
   }
-  if (project.paused) {
+  if (project.paused && !options.allowPaused) {
     return { ok: false, projectId, repoPath: "", output: "Project is paused", action: "pull" };
   }
 
   const repoPath = projectRepoDir(project);
   const output: string[] = [];
   emit(projectId, "pull", "status", branch ? `Pull from GitHub started (branch: ${branch})\n` : "Pull from GitHub started\n");
-  const repoResults = await ensureRepo(project, repoPath, "pull", branch);
+  const repoResults = await ensureRepo(project, repoPath, "pull", branch, options.commitSha);
   output.push(...repoResults.map((result) => result.output));
   const ok = repoResults.every((result) => result.ok);
   if (!ok) {

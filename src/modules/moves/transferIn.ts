@@ -12,11 +12,12 @@ import { DockerVolumeEngine, type VolumeEngine, type VolumeSource } from "../bac
 import { importProject, ProjectArchiveError, projectDirs, removeImportedProject } from "../backup/projectArchive";
 import { currentVolumeRoots, managedVolumesRoot } from "../deployments/compose/managedVolumes";
 import { healthChecker } from "../deployments/health";
-import { deployProject, ensureProjectProxyNetwork, getProjectById, stopAndPurgeProject } from "../deployments/operations";
+import { deployProject, ensureProjectProxyNetwork, getProjectById, pullProject, stopAndPurgeProject } from "../deployments/operations";
 import { DOMAIN_RE } from "../ingress/domainName";
 import { listManagedDomains } from "../ingress/managedDomains";
 import { writeNginxConfig } from "../ingress/nginx/configWriter";
 import { runCertbotAction } from "../ingress/certificates/operations";
+import { certificateRestoreSuggestions, projectCertificateDeploymentPending } from "../ingress/certificates/projectExports";
 import { listProjectDomains, parseContainerPort, parseServiceName, setProjectDomainSsl } from "../ingress/domains";
 import { bindProjectToApp, candidatesForRepo, resolveAppRepository, verifyRepositoryAccess } from "../github/binding";
 import { GithubAppError } from "../github/app";
@@ -43,9 +44,9 @@ const MAX_OPEN_TICKETS = 3;
 /** A copy the controller has not asked about for this long was abandoned (the source took the project back by itself): it is removed. */
 const SILENCE_MS = 30 * 60 * 1000;
 
-export type TransferState = "awaiting" | "receiving" | "received" | "importing" | "imported" | "starting" | "started" | "committed" | "failed" | "aborted";
+export type TransferState = "awaiting" | "receiving" | "received" | "importing" | "imported" | "certificate-review" | "starting" | "started" | "committed" | "failed" | "aborted";
 /** Transfers that still hold something: files, a project, a slot. A failed one holds only a project, if it got that far, until it is aborted. */
-const OPEN: TransferState[] = ["awaiting", "receiving", "received", "importing", "imported", "starting", "started"];
+const OPEN: TransferState[] = ["awaiting", "receiving", "received", "importing", "imported", "certificate-review", "starting", "started"];
 
 export class TransferError extends Error {
   constructor(readonly status: number, message: string, readonly code = "transfer-error", readonly extra: Record<string, unknown> = {}) {
@@ -75,6 +76,8 @@ function notesOf(r: Row): ImportNotes {
 export const transferDeps = {
   engine: (): Promise<VolumeEngine | null> => DockerVolumeEngine.create(),
   deploy: (projectId: number, branch?: string | null, commit?: string | null): Promise<{ ok: boolean; output: string }> => deployProject(projectId, "manual", branch ?? null, commit ?? null),
+  prepareCheckout: (projectId: number, branch: string | null, commit: string | null): Promise<{ ok: boolean; output: string }> =>
+    pullProject(projectId, branch, "manual", { allowPaused: true, commitSha: commit }),
   /** A certificate for a hostname that served TLS on the source, then the TLS route. Needs DNS to point here already: a failure leaves the HTTP route as it is. */
   issueSsl: async (projectId: number, domain: string): Promise<{ ok: boolean; output: string }> => {
     const row = listProjectDomains(projectId).find((d) => d.domain.toLowerCase() === domain.toLowerCase());
@@ -312,7 +315,7 @@ export function getTransfer(id: string, controllerInstance: string, db: Database
 export function keepAlive(id: string, controllerInstance: string, db: Database.Database = getDatabase()): TransferView {
   const r = row(id, db);
   owned(r, controllerInstance);
-  if (r.state === "imported" || r.state === "started") db.prepare("UPDATE project_transfers_in SET updated_at = ? WHERE id = ?").run(now(), id);
+  if (r.state === "imported" || r.state === "certificate-review" || r.state === "started") db.prepare("UPDATE project_transfers_in SET updated_at = ? WHERE id = ?").run(now(), id);
   return view(row(id, db));
 }
 
@@ -320,7 +323,7 @@ export function keepAlive(id: string, controllerInstance: string, db: Database.D
 export function startImport(id: string, controllerInstance: string, db: Database.Database = getDatabase()): TransferView {
   const r = row(id, db);
   owned(r, controllerInstance);
-  if (r.state === "importing" || r.state === "imported") return view(r);
+  if (r.state === "importing" || r.state === "imported" || r.state === "certificate-review") return view(r);
   if (r.state !== "received") throw new TransferError(409, `This transfer is ${r.state}: the archive has not been received completely.`, "wrong-state", { state: r.state });
   const free = freeBytes();
   if (free !== null && r.size !== null && free < r.size * 2) throw new TransferError(507, `Importing needs about twice the archive's size free (${Math.ceil((r.size * 2) / 1024 ** 3)} GB); this instance has ${Math.floor(free / 1024 ** 3)} GB.`, "no-space");
@@ -330,6 +333,12 @@ export function startImport(id: string, controllerInstance: string, db: Database
       const engine = await transferDeps.engine();
       const domains = (JSON.parse(r.domains_json) as DomainChoice[]).map((d) => ({ ...d, useSsl: false }));
       const result = await importProject({ archivePath: archiveFile(id), passphrase: decryptSecret(r.key_enc), name: r.name, domains, engine, requireVerified: true, allowRawNginx: false, db });
+      if (certificateRestoreSuggestions(result.projectId, db).length && getProjectById(result.projectId)?.githubRepo) {
+        db.prepare("UPDATE project_transfers_in SET project_id = ? WHERE id = ?").run(result.projectId, id);
+        applyAuth(result.projectId, r.auth_json ? (JSON.parse(r.auth_json) as MoveAuth) : null, db);
+        const checkout = await transferDeps.prepareCheckout(result.projectId, result.deployedBranch, result.deployedCommit);
+        if (!checkout.ok) throw new Error(`Could not prepare the checkout for certificate review: ${checkout.output.slice(-400)}`);
+      }
       setState(id, "imported", db, { digest: result.digest, project_id: result.projectId, warnings_json: JSON.stringify({ warnings: result.warnings, notCarried: result.notCarried, hostnames: result.hostnames.map((h) => h.domain), ssl: result.sslHostnames, branch: result.deployedBranch, commit: result.deployedCommit } satisfies ImportNotes) });
       auditLog(`peer:${controllerInstance}`, "transfer.imported", r.name, "ok", { transferId: id, projectId: result.projectId });
     } catch (error) {
@@ -351,9 +360,14 @@ export function startImport(id: string, controllerInstance: string, db: Database
 export function startImported(id: string, controllerInstance: string, db: Database.Database = getDatabase()): TransferView {
   const r = row(id, db);
   owned(r, controllerInstance);
+  if (aborting.has(id)) return view(r);
   if (r.state === "starting" || r.state === "started") return view(r);
-  if (r.state !== "imported" || r.project_id === null) throw new TransferError(409, `This transfer is ${r.state}: nothing has been imported to start.`, "wrong-state", { state: r.state });
+  if ((r.state !== "imported" && r.state !== "certificate-review") || r.project_id === null) throw new TransferError(409, `This transfer is ${r.state}: nothing has been imported to start.`, "wrong-state", { state: r.state });
   const projectId = r.project_id;
+  if (projectCertificateDeploymentPending(projectId, db)) {
+    if (r.state !== "certificate-review") setState(id, "certificate-review", db);
+    return view(row(id, db));
+  }
   setState(id, "starting", db);
   const job = (async (): Promise<void> => {
     try {
@@ -488,7 +502,7 @@ async function doAbort(id: string, r: Row, controllerInstance: string | null, db
 
 /** Tickets that ran out before they finished are undone; finished rows are kept for a week, then dropped. */
 export function purgeExpired(db: Database.Database = getDatabase()): void {
-  const stale = db.prepare(`SELECT id FROM project_transfers_in WHERE (expires_at < ? AND state IN ('awaiting','receiving','received')) OR (state IN ('importing','starting')) OR (state IN ('imported','started','failed') AND updated_at < ?)`).all(now(), new Date(Date.now() - SILENCE_MS).toISOString()) as { id: string }[];
+  const stale = db.prepare(`SELECT id FROM project_transfers_in WHERE (expires_at < ? AND state IN ('awaiting','receiving','received')) OR (state IN ('importing','starting')) OR (state IN ('imported','certificate-review','started','failed') AND updated_at < ?)`).all(now(), new Date(Date.now() - SILENCE_MS).toISOString()) as { id: string }[];
   // importing and starting run in this process: one with no job here was cut short by a restart, and its half-made project goes.
   for (const { id } of stale.filter((s) => !inflight.has(s.id))) void abortTransfer(id, null, db).catch((error: unknown) => logger.error({ error: String(error), transferId: id }, "transfer.purge-failed"));
   db.prepare("DELETE FROM project_transfers_in WHERE state IN ('aborted','committed','failed') AND updated_at < ?").run(new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString());

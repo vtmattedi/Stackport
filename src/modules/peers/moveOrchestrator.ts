@@ -20,7 +20,7 @@ import { getTarget } from "./store";
  */
 
 export type EndpointRef = { kind: "local" } | { kind: "peer"; peerId: number };
-export type MoveRunState = "preparing" | "transferring" | "importing" | "starting" | "awaiting-confirmation" | "committing" | "done" | "aborting" | "aborted" | "failed" | "interrupted" | "needs-attention";
+export type MoveRunState = "preparing" | "transferring" | "importing" | "certificate-review" | "starting" | "awaiting-confirmation" | "committing" | "done" | "aborting" | "aborted" | "failed" | "interrupted" | "needs-attention";
 const TERMINAL: MoveRunState[] = ["done", "aborted", "failed", "interrupted", "needs-attention"];
 
 export interface MoveRequest { source: EndpointRef; target: EndpointRef; projectId: number; /** The project's GitHub repository (owner/name), when it has one: the target then needs its own way to reach it. */ githubRepo?: string | null; auth?: MoveAuth | null; /** The project's name on the source, for display. */ projectName: string; /** The name on the target; the project's own by default. */ name?: string; domains?: DomainChoice[]; allowSameInstance?: boolean }
@@ -296,9 +296,25 @@ async function run(id: string, request: MoveRequest & { name: string }, db: Data
     if (!sourceView.digest || transfer.digest !== sourceView.digest) throw new MoveFailed("The target's copy does not match what the source archived (digests differ). Nothing was destroyed.");
     step("Import and verify on the target", "ok", `Verified: the target's data matches the source's (${transfer.digest.slice(0, 12)}…).`);
 
+    const stillHeld = async (): Promise<void> => {
+      const held = await source.get(begun.id);
+      if (held.state !== "awaiting-confirmation") throw new MoveFailed(`The source took the project back (${held.state}${held.error ? `: ${held.error}` : ""}), so the copy cannot continue.`);
+    };
+    await stillHeld();
+    if ((await target.start(ticket.transferId)).state === "certificate-review") {
+      save(id, db, { state: "certificate-review" });
+      step("Review managed certificates", "running", "On the target, review the imported project's certificate suggestions and wait for the requested certificates to publish. The move resumes automatically.");
+      await waitFor(id, source, () => ctx, async () => {
+        await stillHeld();
+        await target.keepAlive(ticket.transferId);
+        const next = await target.start(ticket.transferId);
+        if (next.state === "failed" || next.state === "aborted") throw new MoveFailed(next.error ?? "The destination copy is unavailable.");
+        return next.state === "starting" || next.state === "started";
+      }, timing.confirmTimeoutMs, "destination certificate review");
+      step("Review managed certificates", "ok");
+    }
     save(id, db, { state: "starting" });
     step("Start the project on the target", "running");
-    await target.start(ticket.transferId);
     await waitFor(id, source, () => ctx, async () => {
       const t = await target.get(ticket.transferId);
       if (t.state === "failed") throw new MoveFailed(t.error ?? "The project did not start on the target.");
@@ -310,10 +326,6 @@ async function run(id: string, request: MoveRequest & { name: string }, db: Data
     save(id, db, { state: "awaiting-confirmation" });
     step("Your confirmation", "running", "The source is stopped, the copy is verified and running. Confirm to remove the source, or abort to go back.");
     // Both sides are watched while the user decides: if the source took the project back on its own (its lease lapsed), the copy must not be confirmed.
-    const stillHeld = async (): Promise<void> => {
-      const held = await source.get(begun.id);
-      if (held.state !== "awaiting-confirmation") throw new MoveFailed(`The source took the project back (${held.state}${held.error ? `: ${held.error}` : ""}), so the copy cannot be confirmed.`);
-    };
     await waitFor(id, source, () => ctx, async () => {
       await target.keepAlive(ticket.transferId); // tells the target someone is still here
       await stillHeld();

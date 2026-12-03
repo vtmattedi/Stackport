@@ -1,6 +1,7 @@
 import { config } from "../../../config/env";
 import { getDatabase } from "../../../config/database";
 import { DOMAIN_RE } from "../domainName";
+import { assertRouteDoesNotClaimCertificate } from "../certificates/claims";
 
 const APP_NGINX_ENABLED_KEY = "nginx_app_enabled";
 
@@ -38,6 +39,7 @@ export function validateNginxAppConfig(input: { enabled: boolean; domain: string
 
   const db = getDatabase();
   if (input.enabled) {
+    assertRouteDoesNotClaimCertificate(db, domain, undefined, []);
     const portConflict = db.prepare("SELECT name FROM projects WHERE internal_port = ? LIMIT 1").get(config.port) as { name: string } | undefined;
     if (portConflict) {
       throw new Error(`Cannot enable app Nginx publishing because project "${portConflict.name}" already uses backend port ${config.port}`);

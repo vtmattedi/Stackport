@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Globe, Loader, Plus } from "lucide-react";
 import { api, ApiError } from "../../api/client";
-import type { ActionRecord, ManagedDomain, Project, ProjectDomain, TcpExposure } from "../../api/types";
+import type { ActionRecord, ManagedDomain, Project, ProjectDomain, ProxyProtocol, TcpExposure } from "../../api/types";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { ExpandableCard } from "../../components/ExpandableCard";
 import { AppSelect } from "../../components/AppSelect";
@@ -21,6 +21,13 @@ import { notify } from "../../lib/notify";
 import styles from "../ProjectDetails.module.scss";
 import { DomainRow, TcpExposureRow } from "./IngressRows";
 import { useProjectTcpExposures } from "./useProjectData";
+import { ProjectCertificates } from "./ProjectCertificates";
+
+const proxyOptions = [
+  { value: "off", label: "Plain TCP" },
+  { value: "v1", label: "PROXY v1" },
+  { value: "v2", label: "PROXY v2" },
+];
 
 type Updater<T> = T | ((current: T) => T);
 
@@ -66,6 +73,8 @@ export function DomainsTab({ project, setProject, domains, setDomains }: {
   const [newTcpPublicPort, setNewTcpPublicPort] = useState("");
   const [newTcpService, setNewTcpService] = useState("");
   const [newTcpContainerPort, setNewTcpContainerPort] = useState("");
+  const [proxyProtocol, setProxyProtocol] = useState<ProxyProtocol>("off");
+  const [editingTcp, setEditingTcp] = useState<TcpExposure | null>(null);
   const [addingTcpExposure, setAddingTcpExposure] = useState(false);
   const [tcpExposureError, setTcpExposureError] = useState("");
   const domainNames = domains.map((d) => d.domain);
@@ -157,8 +166,12 @@ export function DomainsTab({ project, setProject, domains, setDomains }: {
     setAddingTcpExposure(true);
     setTcpExposureError("");
     try {
-      const created = await api.addTcpExposure(project.id, publicPort, newTcpService, containerPort);
-      setTcpExposures((current) => [...current, created].sort((a, b) => a.publicPort - b.publicPort));
+      const created = editingTcp
+        ? await api.updateTcpExposure(project.id, editingTcp.id, newTcpService, containerPort, proxyProtocol)
+        : await api.addTcpExposure(project.id, publicPort, newTcpService, containerPort, proxyProtocol);
+      setTcpExposures((current) => [...current.filter((item) => item.id !== created.id), created].sort((a, b) => a.publicPort - b.publicPort));
+      setEditingTcp(null);
+      setProxyProtocol("off");
       setNewTcpPublicPort("");
       setNewTcpService("");
       setNewTcpContainerPort("");
@@ -380,6 +393,7 @@ export function DomainsTab({ project, setProject, domains, setDomains }: {
               max={65535}
               placeholder="Public port"
               aria-label="Public port"
+              disabled={!!editingTcp}
               value={newTcpPublicPort === "" ? null : Number(newTcpPublicPort)}
               onValueChange={(port) => setNewTcpPublicPort(port == null ? "" : String(port))}
               className={styles.portInput}
@@ -388,26 +402,39 @@ export function DomainsTab({ project, setProject, domains, setDomains }: {
               refreshKey={project.updatedAt} disabled={addingTcpExposure}
               value={newTcpService && newTcpContainerPort ? `${newTcpService}:${newTcpContainerPort}` : ""}
               onValueChange={value => { const [service = "", port = ""] = value.split(":"); setNewTcpService(service); setNewTcpContainerPort(port); }} />
+            <AppSelect options={proxyOptions} value={proxyProtocol} onValueChange={(value) => setProxyProtocol(value as ProxyProtocol)} />
             <Button type="button" variant="outline" size="default" onClick={() => void addTcpExposure()}
               disabled={addingTcpExposure || !newTcpPublicPort || !newTcpService || !newTcpContainerPort}
               title={!newTcpPublicPort ? "Type a public port first" : !newTcpService ? "Pick the service and port it should reach" : undefined}>
               {addingTcpExposure ? <Loader size={12} className="spin" /> : <Plus size={12} />}
-              Expose
+              {editingTcp ? "Save changes" : "Expose"}
             </Button>
+            {editingTcp && <Button type="button" variant="ghost" onClick={() => { setEditingTcp(null); setProxyProtocol("off"); }}>Cancel</Button>}
           </div>
+          {proxyProtocol !== "off" && <Hint>Use isolated ingress and a matching backend listener restricted to the assigned proxy address. Changing modes can interrupt active connections.</Hint>}
           {tcpExposureError && <div className={styles.inlineError}>{tcpExposureError}</div>}
           {tcpExposures.length === 0 ? (
             <div className="muted-text">No public TCP ports configured.</div>
           ) : (
             <div className={styles.ingressList}>
               {tcpExposures.map((exposure) => (
-                <TcpExposureRow key={exposure.id} exposure={exposure} onRemove={() => void removeTcpExposureRow(exposure)} />
+                <TcpExposureRow key={exposure.id} exposure={exposure} onRemove={() => void removeTcpExposureRow(exposure)} onRetry={() => {
+                  void api.retryTcpExposure(project.id, exposure.id).then(() => api.listTcpExposures(project.id)).then(setTcpExposures)
+                    .catch((error: Error) => setTcpExposureError(error.message));
+                }} onEdit={() => {
+                  setEditingTcp(exposure);
+                  setNewTcpPublicPort(String(exposure.publicPort));
+                  setNewTcpService(exposure.service);
+                  setNewTcpContainerPort(String(exposure.containerPort));
+                  setProxyProtocol(exposure.proxyProtocol ?? "off");
+                }} />
               ))}
             </div>
           )}
         </div>
       </ExpandableCard>
 
+      <ProjectCertificates projectId={project.id} />
     </>
   );
 }

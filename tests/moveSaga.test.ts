@@ -11,6 +11,7 @@ import { actionRegistry, projectRepoKey } from "../src/modules/actions/registry"
 import { ensureInstanceIdentity, setInstanceName } from "../src/modules/backup/instance";
 import type { VolumeEngine, VolumeSource } from "../src/modules/backup/volumeEngine";
 import { currentVolumeRoots, managedVolumesRoot } from "../src/modules/deployments/compose/managedVolumes";
+import { createProjectCertificate } from "../src/modules/ingress/certificates/projectExports";
 import { deps as moveDeps } from "../src/modules/moves/moveOut";
 import { transferDeps } from "../src/modules/moves/transferIn";
 import { decide, getMoveRun, startMove, timing, type MoveRun } from "../src/modules/peers/moveOrchestrator";
@@ -118,6 +119,42 @@ async function until(a: Database.Database, id: string, wanted: (run: MoveRun) =>
 
 const exists = (b: Database.Database, name: string): boolean => !!b.prepare("SELECT 1 FROM projects WHERE name = ?").get(name);
 const paused = (b: Database.Database, name: string): number => (b.prepare("SELECT paused FROM projects WHERE name = ?").get(name) as { paused: number }).paused;
+
+test("a move keeps both sides held during certificate review and resumes after publication", async () => {
+  const b = await startB();
+  const a = controller("Alpha");
+  try {
+    const projectId = seedProject(b.db);
+    const hostname = "mail.example.test";
+    const consumers = [{ service: "mail", target: "/run/tls/project", gid: 1000 }];
+    b.db.prepare("UPDATE projects SET github_repo = ?, certificate_restore_suggestions = ? WHERE id = ?")
+      .run("acme/shop", JSON.stringify([{ hostname, consumers }]), projectId);
+    let checkedOut: number | null = null;
+    transferDeps.prepareCheckout = async (id) => { checkedOut = id; return { ok: true, output: "" }; };
+    const peerId = await pair(b, a, ["projects:transfer", "projects:destroy"]);
+    const ref = { kind: "peer", peerId } as const;
+    const run = startMove({ source: ref, target: ref, projectId, projectName: "Shop", name: "Shop on target", allowSameInstance: true }, a);
+    const review = await until(a, run.id, (state) => state.state === "certificate-review", "certificate review");
+    const copyId = review.transfer?.projectId;
+    assert.ok(copyId);
+    assert.equal(checkedOut, copyId);
+    assert.equal(review.transfer?.state, "certificate-review");
+    assert.equal(review.sourceMove?.state, "awaiting-confirmation");
+    assert.equal(paused(b.db, "Shop on target"), 1);
+    assert.equal(docker.deployed, false);
+    const binding = createProjectCertificate(copyId, hostname, consumers);
+    await new Promise((resolve) => setTimeout(resolve, timing.pollMs * 3));
+    assert.equal((await getMoveRun(run.id, a)).state, "certificate-review");
+    assert.equal(docker.deployed, false, "confirming the binding alone does not start the project");
+    b.db.prepare("UPDATE project_certificates SET fingerprint = 'fixture', expires_at = ?, published_revision = revision WHERE id = ?")
+      .run(new Date(Date.now() + 60_000).toISOString(), binding.id);
+    await until(a, run.id, (state) => state.state === "awaiting-confirmation", "the destination to start after publication");
+    assert.equal(docker.deployed, true);
+    assert.equal(exists(b.db, "Shop"), true);
+    await decide(run.id, "confirm", a);
+    await until(a, run.id, (state) => state.state === "done", "the move to finish");
+  } finally { a.close(); await b.stop(); }
+});
 
 test("a move stops the source, verifies the copy, starts it, and removes the source only when confirmed", async () => {
   const b = await startB();

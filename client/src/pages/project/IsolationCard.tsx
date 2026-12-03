@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Network } from "lucide-react";
 import { ExpandableCard } from "../../components/ExpandableCard";
 import { Switch } from "../../components/ui/switch";
+import { Button } from "../../components/ui/button";
 import { api } from "../../api/client";
 import type { IngressIsolationResult, Project } from "../../api/types";
 import { notify } from "../../lib/notify";
@@ -16,15 +17,15 @@ export function IsolationCard({ project, setProject }: { project: Project; setPr
   const [result, setResult] = useState<IngressIsolationResult | null>(null);
   const queryClient = useQueryClient();
 
-  async function toggle(enabled: boolean) {
+  async function toggle(enabled: boolean, retryCleanup = false) {
     setSaving(true);
     setResult(null);
     try {
-      const outcome = await api.setProjectIngressIsolation(project.id, enabled);
+      const outcome = await api.setProjectIngressIsolation(project.id, enabled, retryCleanup);
       setResult(outcome);
       setProject({ ...project, ingressIsolated: outcome.isolated });
       if (outcome.ok) notify.success(enabled ? "The project is on its own network." : "The project is back on the shared network.");
-      else notify.error(new Error(outcome.reason ?? "The change was not made"), "Nothing was changed");
+      else notify.error(new Error(outcome.reason ?? "The change was not made"), outcome.cleanupPending ? "Network cleanup pending" : "Could not switch ingress");
       void queryClient.invalidateQueries({ queryKey: ["project", project.id] });
     } catch (err) {
       notify.error(err, "Could not change the project's network");
@@ -58,6 +59,7 @@ export function IsolationCard({ project, setProject }: { project: Project; setPr
           <ul>
             {result.steps.map((step, i) => <li key={i}>{step}</li>)}
           </ul>
+          {result.cleanupPending && <Button type="button" variant="outline" size="sm" disabled={saving} onClick={() => void toggle(false, true)}>Retry network cleanup</Button>}
         </div>
       )}
     </ExpandableCard>

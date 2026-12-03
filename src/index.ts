@@ -16,6 +16,7 @@ import { hardwareSampler } from "./modules/observability/samplers/hardware";
 import { projectResourceSampler } from "./modules/observability/samplers/projects";
 import { dockerStorageMonitor } from "./modules/maintenance/storage/monitor";
 import { certbotRenewalMonitor } from "./modules/ingress/certificates/renewal";
+import { reconcileProjectCertificates } from "./modules/ingress/certificates/projectExports";
 import { ensureBootstrapCredential } from "./modules/identity/installation";
 import { ensureAppIngress } from "./modules/ingress/bootstrap";
 import { reconcileAllTcpExposures } from "./modules/ingress/tcp";
@@ -37,6 +38,7 @@ import { sweepHeldCommits } from "./modules/github/ci";
 async function startIngress(): Promise<void> {
   await reconcileIngressNetworks();
   await ensureAppIngress().catch((err: unknown) => logger.error({ err }, "ingress: nginx config at start-up failed"));
+  void reconcileProjectCertificates().catch((err: unknown) => logger.error({ err }, "ingress: project certificate reconciliation failed"));
   await reconcileAllTcpExposures().catch((err: unknown) => logger.error({ err }, "ingress: TCP exposures at start-up failed"));
   await removeLegacyIngressNetworks();
 }

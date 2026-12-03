@@ -1,4 +1,5 @@
 import { getDatabase } from "../../config/database";
+import { assertRouteDoesNotClaimCertificate, certificateRouteAliases } from "./certificates/claims";
 import { DOMAIN_RE } from "./domainName";
 import { getNginxAppConfig } from "./nginx/appConfig";
 
@@ -127,8 +128,9 @@ export function listRoutedServiceNames(projectId: number): string[] {
   const rows = getDatabase()
     .prepare(`SELECT service FROM project_domains WHERE project_id = ? AND service <> ''
               UNION SELECT service FROM tcp_exposures WHERE project_id = ? AND service <> ''
+              UNION SELECT json_extract(pending_spec, '$.service') AS service FROM tcp_exposures WHERE project_id = ? AND pending_spec IS NOT NULL
               ORDER BY service`)
-    .all(projectId, projectId) as { service: string }[];
+    .all(projectId, projectId, projectId) as { service: string }[];
   return rows.map((row) => row.service);
 }
 
@@ -138,8 +140,10 @@ export function parseDomainName(value: unknown): string | null {
   return trimmed && DOMAIN_RE.test(trimmed) ? trimmed : null;
 }
 
-export function ensureDomainAvailable(domain: string, exceptDomainId?: number): void {
+export function ensureDomainAvailable(domain: string, exceptDomainId?: number, projectId?: number, aliases?: string[]): void {
   const db = getDatabase();
+  try { assertRouteDoesNotClaimCertificate(db, domain, projectId, aliases); }
+  catch (err) { throw new ProjectDomainError(409, (err as Error).message); }
   const existing = exceptDomainId === undefined
     ? db.prepare("SELECT project_id FROM project_domains WHERE lower(domain) = lower(?)").get(domain)
     : db.prepare("SELECT project_id FROM project_domains WHERE lower(domain) = lower(?) AND id <> ?").get(domain, exceptDomainId);
@@ -181,7 +185,7 @@ export function addProjectDomain(
 ): ProjectDomain {
   const domain = parseDomainName(domainInput);
   if (!domain) throw new ProjectDomainError(400, "domain must be a valid hostname (e.g. myapp.example.com)");
-  ensureDomainAvailable(domain);
+  ensureDomainAvailable(domain, undefined, projectId, certificateRouteAliases(domain, managed?.label ?? null, managed?.redirectApex));
 
   const db = getDatabase();
   const now = new Date().toISOString();

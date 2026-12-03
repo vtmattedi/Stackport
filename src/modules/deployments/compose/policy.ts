@@ -4,7 +4,7 @@ import * as path from "path";
 import { splitPortSpec } from "./yaml";
 import { rebasePath, relativeInside } from "../../../shared/hostPath";
 import { resolveContainedPath } from "../../../shared/safePath";
-import { INGRESS_NETWORK, ingressAlias, isolatedAlias, isolatedNetworkName, isReservedIngressServiceName } from "../../../shared/ingressNames";
+import { INGRESS_NETWORK, ISOLATED_NETWORK_PREFIX, ingressAlias, isolatedAlias, isolatedNetworkName, isReservedIngressServiceName } from "../../../shared/ingressNames";
 
 /** StackPort's security/exposure boundary for managed-project compose files: the
  *  Phase 1.3 directives that let a container escape into host/StackPort authority
@@ -328,7 +328,7 @@ function checkTopLevelNetworks(networks: Record<string, unknown> | null, project
     if (!network) continue;
     const name = typeof network["name"] === "string" ? network["name"] : key;
     if (network["external"] === true || network["external"] === "true") {
-      if (!allowedExternal.includes(name)) {
+      if (!allowedExternal.includes(name) || key !== name) {
         add(key, "external", `joining the existing network "${name}" is not allowed for managed projects.`, "Remove the external network; services reach each other on the project's own network, and Stackport attaches the ingress network itself.", "networks");
       }
       continue;
@@ -350,6 +350,9 @@ function checkIngressAttachment(name: string, service: Record<string, unknown>, 
   const networks = asRecord(service["networks"]);
   const attached = networks?.[ingress];
   if (attached === undefined) return;
+  if (asRecord(attached)?.["ipv4_address"] || asRecord(attached)?.["ipv6_address"] || asRecord(attached)?.["mac_address"]) {
+    add(name, "networks", "Static addresses are reserved for Stackport on ingress networks.", "Remove the address from this ingress attachment.", "networks");
+  }
   if (isReservedIngressServiceName(name)) {
     add(name, "networks", `the service name "${name}" is reserved on the ingress network (nginx would take it for Stackport or another project).`, "Rename the service.", "networks");
   }
@@ -436,9 +439,21 @@ export function evaluateResolvedPolicy(resolution: ComposeResolution, options: R
     }
     return { ok: true, message: "", warning: `Warning — the Compose configuration could not be resolved (${resolution.reason}), so the compose policy was not checked for this project.\n` };
   }
+  const ownNetwork = options.projectId === undefined ? null : isolatedNetworkName(options.projectId);
+  const networks = asRecord(asRecord(resolution.doc)?.["networks"]);
+  for (const [key, value] of Object.entries(networks ?? {})) {
+    const network = asRecord(value);
+    const name = network?.["name"];
+    if (typeof name === "string" && name.startsWith(ISOLATED_NETWORK_PREFIX) && (name !== ownNetwork || key !== ownNetwork || network?.["external"] !== true)) {
+      return { ok: false, message: `Deployment refused: network "${name}" is reserved for Stackport's isolated ingress.\n` };
+    }
+  }
   const result = validateResolvedComposePolicy(resolution.doc, options);
   if (result.ok) return { ok: true, message: "" };
   if (options.enforced) return { ok: false, message: formatPolicyRejection(result.violations) };
+  // An external network namespace can reach isolated ingress without adding a new endpoint.
+  const networkModes = result.violations.filter((violation) => violation.key === "network_mode");
+  if (networkModes.length) return { ok: false, message: formatPolicyRejection(networkModes) };
   return {
     ok: true,
     message: "",

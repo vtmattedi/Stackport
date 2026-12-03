@@ -44,7 +44,7 @@ async function main() {
   assert.equal(response.status, 400);
   response = await fetch(`http://localhost:3000/api/projects/${project.id}/ingress-targets`, {headers});
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), [{service: 'mqtt', containerPort: 8883}, {service: 'web', containerPort: 80}]);
+  assert.deepEqual(await response.json(), [{service: 'mqtt', containerPort: 8883}, {service: 'proxy-test', containerPort: 1025}, {service: 'web', containerPort: 80}]);
   response = await fetch(`http://localhost:3000/api/projects/${project.id}/domains`, {method: 'POST', headers: jsonHeaders,
     body: JSON.stringify({domain: 'invalid.install.test', service: 'web', containerPort: 9000})});
   assert.equal(response.status, 400);

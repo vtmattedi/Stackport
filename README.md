@@ -40,6 +40,10 @@ Stackport-owned forwarding containers. This provides one place to manage
 exposure, at the cost of restricting Compose configurations and requiring
 applications to handle their own TLS for raw TCP.
 
+Stackport 1.6 adds optional PROXY v1/v2 forwarding for isolated TCP exposures
+and read-only delivery of Stackport-managed certificates to selected project
+services. See [TCP forwarding and project certificates](docs/engineering/tcp-proxy-and-project-certificates.md).
+
 **Record reproducible deployments.** GitHub deployments resolve to specific
 commits and preserve the effective Compose configuration, making application
 revisions traceable and allowing earlier revisions to be redeployed. This is

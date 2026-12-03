@@ -4,6 +4,7 @@ import { getDatabase } from "../../../config/database";
 import { pollingCadenceS } from "../../../config/pollingCadence";
 import { SingleFlightCache } from "../../../shared/singleFlightCache";
 import { CERTBOT_WEBROOT_PATH, DOMAIN_RE, getNginxLayerStatus, routedCertificateAlias } from "../nginx/configWriter";
+import { assertRouteDoesNotClaimCertificate } from "./claims";
 
 export type CertbotMode = "real";
 export type CertbotAction = "issue" | "renew" | "delete";
@@ -266,28 +267,29 @@ export async function getCertbotStatus(): Promise<CertbotStatus> {
 async function containerAction(
   domain: string,
   action: CertbotAction,
-  opts: { staging?: boolean; alias?: string | null } = {}
+  opts: { staging?: boolean; alias?: string | null; lineage?: string } = {}
 ): Promise<CertbotActionResult> {
   const letsencryptMount = ["-v", "/etc/letsencrypt:/etc/letsencrypt"];
   const webrootMount = ["-v", `${CERTBOT_WEBROOT_PATH}:/var/www/certbot`];
   let args: string[];
   let timeoutMs = 300_000;
+  const lineage = opts.lineage ?? domain;
 
   if (action === "issue") {
     const email = getCertbotEmailConfig().email;
     if (!email) {
       return { ok: false, mode: "real", domain, action, output: "CERTBOT_EMAIL is required for certbot issue actions." };
     }
-    args = ["certonly", "--webroot", "-w", "/var/www/certbot", "--cert-name", domain, "-d", domain];
+    args = ["certonly", "--webroot", "-w", "/var/www/certbot", "--cert-name", lineage, "-d", domain];
     if (opts.alias) args.push("-d", opts.alias);
     args.push("--non-interactive", "--agree-tos", "-m", email);
     if (opts.staging) args.push("--staging");
   } else if (action === "renew") {
-    args = ["renew", "--cert-name", domain, "--webroot", "-w", "/var/www/certbot", "--non-interactive"];
+    args = ["renew", "--cert-name", lineage, "--webroot", "-w", "/var/www/certbot", "--non-interactive"];
     if (opts.staging) args.push("--staging");
     timeoutMs = 600_000;
   } else {
-    args = ["delete", "--cert-name", domain, "--non-interactive"];
+    args = ["delete", "--cert-name", lineage, "--non-interactive"];
   }
 
   const mounts = action === "delete" ? letsencryptMount : [...letsencryptMount, ...webrootMount];
@@ -310,10 +312,16 @@ export function withCertbotLock<T>(run: () => Promise<T>): Promise<T> {
   return result;
 }
 
+export function runProjectCertificateAction(hostname: string, lineage: string, action: "issue" | "delete"): Promise<CertbotActionResult> {
+  if (!DOMAIN_RE.test(hostname) || !/^stackport-project-[a-f0-9]{32}$/.test(lineage)) throw new Error("Invalid project certificate binding.");
+  return withCertbotLock(() => containerAction(hostname, action, { lineage }));
+}
+
 /** The candidate admin hostname answers HTTP-01 through nginx's default server until cutover. */
 export function issueAdminHostnameCertificate(domain: string): Promise<CertbotActionResult> {
   return withCertbotLock(async () => {
     if (!DOMAIN_RE.test(domain)) throw new Error("Invalid Stackport hostname.");
+    assertRouteDoesNotClaimCertificate(getDatabase(), domain, undefined, []);
     const result = await containerAction(domain, "issue");
     if (result.ok) invalidateCertCaches();
     return result;

@@ -26,15 +26,26 @@ EOF
 cat > /fake-certbot/certbot.sh <<'EOF'
 set -eu
 [ "${1:-}" != --version ] || { echo 'certbot regression'; exit 0; }
-[ "${1:-}" != renew ] || { echo 'renewal sweep regression'; exit 0; }
+if [ "${1:-}" = renew ]; then
+  [ -f /etc/letsencrypt/rotate-project ] || { echo 'renewal sweep regression'; exit 0; }
+  lineage=$(cat /etc/letsencrypt/rotate-project)
+  rm /etc/letsencrypt/rotate-project
+  set -- certonly --cert-name "$lineage" -d mail.install.test -w /var/www/certbot
+fi
+if [ "${1:-}" = delete ]; then
+  [ "$2" = --cert-name ]
+  case "$3" in stackport-project-*) rm -r "/etc/letsencrypt/live/$3" "/etc/letsencrypt/archive/$3"; exit 0;; esac
+  exit 1
+fi
 if [ -f /etc/letsencrypt/fail-once ]; then rm /etc/letsencrypt/fail-once; echo 'simulated CA outage' >&2; exit 1; fi
-domains=''; webroot=''
+domains=''; webroot=''; lineage=''
 while [ $# -gt 0 ]; do
-  case "$1" in -d) domains="$domains $2"; shift;; -w) webroot="$2"; shift;; esac
+  case "$1" in -d) domains="$domains $2"; shift;; -w) webroot="$2"; shift;; --cert-name) lineage="$2"; shift;; esac
   shift
 done
 set -- $domains
 domain="$1"
+lineage="${lineage:-$domain}"
 mkdir -p "$webroot/.well-known/acme-challenge"
 echo verified > "$webroot/.well-known/acme-challenge/regression"
 gateway=$(ip route | awk '/default/ {print $3}')
@@ -43,14 +54,16 @@ for name in $domains; do
   test "$(curl -fsS -H "Host: $name" "http://$gateway/.well-known/acme-challenge/regression")" = verified
   san="${san:+$san,}DNS:$name"
 done
-mkdir -p "/etc/letsencrypt/archive/$domain" "/etc/letsencrypt/live/$domain"
+mkdir -p "/etc/letsencrypt/archive/$lineage" "/etc/letsencrypt/live/$lineage"
 chmod 700 /etc/letsencrypt/live /etc/letsencrypt/archive
-openssl req -newkey rsa:2048 -nodes -subj "/CN=$domain" -keyout "/etc/letsencrypt/archive/$domain/privkey1.pem" -out /tmp/request >/dev/null 2>&1
+generation=1
+[ ! -f "/etc/letsencrypt/archive/$lineage/fullchain1.pem" ] || generation=2
+openssl req -newkey rsa:2048 -nodes -subj "/CN=$domain" -keyout "/etc/letsencrypt/archive/$lineage/privkey$generation.pem" -out /tmp/request >/dev/null 2>&1
 printf 'subjectAltName=%s\n' "$san" > /tmp/extensions
-openssl x509 -req -in /tmp/request -CA /test/ca.crt -CAkey /test/ca.key -CAcreateserial -days 1 -extfile /tmp/extensions -out "/etc/letsencrypt/archive/$domain/fullchain1.pem" >/dev/null 2>&1
-chmod 600 "/etc/letsencrypt/archive/$domain/privkey1.pem"
-ln -sf "../../archive/$domain/fullchain1.pem" "/etc/letsencrypt/live/$domain/fullchain.pem"
-ln -sf "../../archive/$domain/privkey1.pem" "/etc/letsencrypt/live/$domain/privkey.pem"
+openssl x509 -req -in /tmp/request -CA /test/ca.crt -CAkey /test/ca.key -CAcreateserial -days 1 -extfile /tmp/extensions -out "/etc/letsencrypt/archive/$lineage/fullchain$generation.pem" >/dev/null 2>&1
+chmod 600 "/etc/letsencrypt/archive/$lineage/privkey$generation.pem"
+ln -sf "../../archive/$lineage/fullchain$generation.pem" "/etc/letsencrypt/live/$lineage/fullchain.pem"
+ln -sf "../../archive/$lineage/privkey$generation.pem" "/etc/letsencrypt/live/$lineage/privkey.pem"
 EOF
 docker build -q -t certbot/certbot /fake-certbot >/dev/null
 export STACKPORT_REPO=/fixture STACKPORT_INGRESS_ATTEMPTS=15 STACKPORT_BRANCH=main
@@ -102,10 +115,39 @@ services:
   web:
     image: nginx:1.30.7-alpine
     expose: ["80"]
+    cap_drop: [NET_RAW]
   mqtt:
     image: alpine/socat:1.8.0.3
     command: ["-d", "-d", "TCP-LISTEN:8883,fork,reuseaddr", "EXEC:/bin/cat"]
     expose: ["8883"]
+    cap_drop: [NET_RAW]
+  proxy-test:
+    image: stackport-regression:local
+    entrypoint: ["node", "-e"]
+    user: "1000:1000"
+    cap_drop: [ALL]
+    healthcheck: {disable: true}
+    expose: ["1025"]
+    command:
+      - |
+        const net = require('net'), os = require('os');
+        net.createServer(socket => {
+          const local = Object.values(os.networkInterfaces()).flat().find(i => i.family === 'IPv4' && i.address.startsWith('10.212.'));
+          const octets = local?.address.split('.') ?? [];
+          const trusted = [...octets.slice(0, 3), (Number(octets[3]) & 224) + 16].join('.');
+          if (socket.remoteAddress !== '::ffff:' + trusted) { socket.end(); return; }
+          let bytes = Buffer.alloc(0);
+          socket.on('data', data => {
+            bytes = Buffer.concat([bytes, data]);
+            if (bytes.subarray(0, 6).equals(Buffer.from('PROXY '))) {
+              const end = bytes.indexOf('\r\n');
+              if (end !== -1) socket.end(bytes.subarray(0, end));
+            } else if (bytes.length >= 28) {
+              if (bytes.subarray(0, 12).toString('hex') === '0d0a0d0a000d0a515549540a') socket.end('PROXY v2 ' + Array.from(bytes.subarray(16, 20)).join('.'));
+              else socket.end();
+            }
+          });
+        }).listen(1025);
 EOF
 docker compose -p 1-regression -f /var/lib/stackport/data/repos/1-regression/compose.yml up -d >/dev/null
 docker exec 1-regression-web-1 cp /usr/share/nginx/html/index.html /usr/share/nginx/html/traffic-regression
@@ -131,6 +173,91 @@ curl -fsS -H "Authorization: Bearer $tcp_token" -X DELETE "http://localhost:3000
 if docker inspect "stackport-tcp-$tcp_exposure_id" >/dev/null 2>&1; then echo 'FAIL: deleted TCP proxy still exists'; exit 1; fi
 if printf 'removed\n' | nc -w 1 127.0.0.1 18883 >/dev/null 2>&1; then echo 'FAIL: deleted TCP port is still reachable'; exit 1; fi
 echo 'PASS: MQTT-shaped TCP exposure, conflict isolation, restart reconciliation, portal continuity, and deletion'
+project_api() {
+  curl --fail-with-body -sS -H "Authorization: Bearer $tcp_token" -H 'Content-Type: application/json' "$@"
+}
+project_url=http://localhost:3000/api/projects/1
+project_api -X PUT -d '{"enabled":true}' "$project_url/ingress-isolation" | jq -e '.ok and .isolated'
+docker run --rm -d --name stackport-unowned-peer --network stackport-iso-1 --cap-drop ALL --entrypoint sleep alpine/socat:1.8.0.3 60 >/dev/null
+foreign_status=$(curl -sS -o /foreign-peer.json -w '%{http_code}' -H "Authorization: Bearer $tcp_token" -H 'Content-Type: application/json' \
+  -d '{"publicPort":18884,"service":"proxy-test","containerPort":1025,"proxyProtocol":"v1"}' "$project_url/tcp-exposures")
+docker rm -f stackport-unowned-peer >/dev/null
+[[ "$foreign_status" == 409 ]] || { cat /foreign-peer.json; exit 1; }
+jq -e '.error | contains("does not belong")' /foreign-peer.json
+project_api -d '{"publicPort":18884,"service":"proxy-test","containerPort":1025,"proxyProtocol":"v1"}' "$project_url/tcp-exposures" > /proxy.json
+proxy_id=$(jq -er '.id' /proxy.json)
+proxy_ip=$(jq -er '.proxyAddress' /proxy.json)
+jq -e '.backendTrust == "unverified"' /proxy.json
+for _ in {1..15}; do
+  response=$(printf 'PROXY TCP4 198.51.100.50 198.51.100.51 12345 25\r\n' | nc -w 1 127.0.0.1 18884 || true)
+  [[ "$response" == 'PROXY TCP4 '* ]] && break
+  sleep 1
+done
+[[ "$response" == 'PROXY TCP4 '* && "$response" != *198.51.100.50* ]]
+[[ -z "$(printf 'PROXY TCP4 198.51.100.50 198.51.100.51 12345 25\r\n' | docker exec -i 1-regression-web-1 nc -w 2 iso1-proxy-test 1025)" ]]
+backend_ip=$(docker inspect 1-regression-proxy-test-1 --format '{{(index .NetworkSettings.Networks "stackport-iso-1").IPAddress}}')
+if docker run --rm --network stackport-proxy --entrypoint node stackport-regression:local -e '
+  const socket = require("net").connect(1025, process.argv[1]);
+  socket.setTimeout(1500, () => process.exit(1));
+  socket.once("connect", () => process.exit(0));
+  socket.once("error", () => process.exit(1));
+' "$backend_ip"; then
+  echo 'FAIL: a peer on shared ingress reached the isolated backend directly'; exit 1
+fi
+if docker run --rm --network stackport-iso-1 --ip "$proxy_ip" --entrypoint true alpine/socat:1.8.0.3 2>/dev/null; then
+  echo 'FAIL: another container claimed the active proxy address'; exit 1
+fi
+project_api -X PATCH -d '{"proxyProtocol":"v2"}' "$project_url/tcp-exposures/$proxy_id" | jq -e --arg address "$proxy_ip" '.proxyAddress == $address'
+for _ in {1..15}; do
+  response=$(printf 'PROXY TCP4 198.51.100.50 198.51.100.51 12345 25\r\n' | nc -w 1 127.0.0.1 18884 || true)
+  [[ "$response" == 'PROXY v2 '* ]] && break
+  sleep 1
+done
+[[ "$response" == 'PROXY v2 '* && "$response" != *198.51.100.50* ]]
+docker rm -f "stackport-tcp-$proxy_id" >/dev/null
+docker restart stackport >/dev/null
+for _ in {1..20}; do
+  actual_ip=$(docker inspect "stackport-tcp-$proxy_id" --format '{{(index .NetworkSettings.Networks "stackport-iso-1").IPAddress}}' 2>/dev/null || true)
+  [[ "$actual_ip" == "$proxy_ip" ]] && break
+  sleep 1
+done
+[[ "$actual_ip" == "$proxy_ip" ]]
+project_api -X DELETE "$project_url/tcp-exposures/$proxy_id" >/dev/null
+project_api -X PUT -d '{"enabled":false}' "$project_url/ingress-isolation" | jq -e '.ok and (.isolated == false)'
+if docker network inspect stackport-iso-1 >/dev/null 2>&1; then echo 'FAIL: a former TCP target kept the isolated network alive'; exit 1; fi
+echo 'PASS: PROXY v1/v2, trusted backend fixture, and persistent address'
+
+if ! project_api -d '{"hostname":"mail.install.test","consumers":[{"service":"proxy-test","target":"/run/tls/project","gid":1000}]}' "$project_url/certificates" > /certificate.json; then
+  cat /certificate.json
+  exit 1
+fi
+certificate_id=$(jq -er '.id' /certificate.json)
+for _ in {1..20}; do
+  project_api "$project_url/certificates" > /certificates.json
+  jq -e '.[0].published' /certificates.json >/dev/null && break
+  sleep 1
+done
+jq -e '.[0].published' /certificates.json || { jq 'map({issueError,deliveryError})' /certificates.json; exit 1; }
+docker exec --user node -w /app stackport node -e 'require("./dist/config/database").initializeDatabase(); require("./dist/modules/deployments/operations").recreateProject(1).then(result => { if (!result.ok) { console.error(result.output); process.exitCode=1; } });'
+project_api "$project_url/certificates" | jq -e '.[0].mounted'
+container=$(docker inspect 1-regression-proxy-test-1 --format '{{.Id}}')
+docker exec "$container" test -r /run/tls/project/current/privkey.pem
+docker exec "$container" test ! -d /etc/letsencrypt
+lineage=$(docker exec --user node -w /app stackport node -e 'const db=require("./dist/config/database").initializeDatabase(); console.log(db.prepare("SELECT lineage FROM project_certificates").get().lineage);')
+printf '%s' "$lineage" > /etc/letsencrypt/rotate-project
+generation=$(docker exec "$container" readlink /run/tls/project/current)
+docker exec --user node -w /app stackport node -e 'require("./dist/config/database").initializeDatabase(); require("./dist/modules/ingress/certificates/renewal").certbotRenewalMonitor.check();'
+[[ "$generation" != "$(docker exec "$container" readlink /run/tls/project/current)" ]]
+docker exec "$container" node -e '
+  const fs=require("fs"), crypto=require("crypto");
+  const directory=fs.realpathSync("/run/tls/project/current");
+  const cert=new crypto.X509Certificate(fs.readFileSync(directory + "/fullchain.pem"));
+  if (!cert.checkPrivateKey(crypto.createPrivateKey(fs.readFileSync(directory + "/privkey.pem")))) process.exit(1);
+'
+project_api -X DELETE "$project_url/certificates/$certificate_id" >/dev/null
+docker exec --user node -w /app stackport node -e 'require("./dist/config/database").initializeDatabase(); require("./dist/modules/deployments/operations").recreateProject(1).then(result => { if (!result.ok) { console.error(result.output); process.exitCode=1; } });'
+project_api "$project_url/certificates" | jq -e 'length == 0'
+echo 'PASS: certificate-only issuance, read-only project mount, rotation without recreation, and removal'
 docker exec --user node -w /app stackport node -e 'require("./dist/config/database").initializeDatabase(); const assert=require("assert"); const n=require("./dist/modules/ingress/nginx/configWriter"); (async()=>{const before=(await n.getNginxLayerStatus()).lastOperation.restartCount; await require("./dist/modules/ingress/certificates/renewal").certbotRenewalMonitor.check(); const after=(await n.getNginxLayerStatus()).lastOperation.restartCount; assert(after>before,"successful renewal must reload nginx"); console.log("PASS: automatic renewal reloads nginx even with a legacy host setting")})().catch(e=>{console.error(e);process.exit(1)});'
 curl --retry 10 --retry-all-errors --retry-delay 1 -fsS --resolve site.install.test:443:127.0.0.1 https://site.install.test/ >/dev/null
 curl -fsS -H 'Host: site.install.test' http://127.0.0.1/.well-known/acme-challenge/regression | grep -q verified
@@ -196,12 +323,11 @@ start_ui_update
 wait_ui_update failed
 git -C /var/lib/stackport/app remote set-url origin /fixture
 echo 'PASS: UI reports a source-fetch failure instead of old-app health success'
+updated_nginx=$(docker inspect stackport-nginx --format '{{.Id}}')
 stackport rollback > /rollback.log 2>&1
-if docker inspect stackport-nginx --format '{{json .Config.Env}}' | grep -q STACKPORT_TEST_MARKER=updated; then
-  echo 'FAIL: rollback did not reconcile nginx'; exit 1
-fi
+[[ "$(docker inspect stackport-nginx --format '{{.Id}}')" == "$updated_nginx" ]] || { echo 'FAIL: app rollback replaced the running nginx container'; exit 1; }
 curl --retry 15 --retry-all-errors --retry-delay 1 -fsS --resolve sp.install.test:443:127.0.0.1 https://sp.install.test/health >/dev/null
-echo 'PASS: CLI rollback reconciles nginx configuration and preserves HTTPS'
+echo 'PASS: CLI rollback retains the running nginx container and preserves HTTPS'
 [[ "$(push_identity)" == "$push_identity_before" ]]
 assert_push_queue
 # Force the target app to fail; the same CLI flow must restore the previous app.
