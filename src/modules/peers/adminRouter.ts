@@ -56,6 +56,8 @@ router.get("/local-status", requireAuth, async (_req: Request, res: Response): P
       ...snapshot,
       projects: snapshot.projects.map(project => ({ ...project, group: groups.get(project.id) ?? null })),
       ageSeconds: statusHub.ageSeconds(),
+      stale: !statusHub.hasFreshSnapshot(),
+      observedAt: Date.now(),
     });
   } catch {
     res.status(503).json({ error: "Local status is not available yet", code: "status-unavailable" });

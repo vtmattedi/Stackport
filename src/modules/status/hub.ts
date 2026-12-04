@@ -27,6 +27,7 @@ export class StatusHub {
   private latest: StatusSnapshot | null = null;
   private groups = new Map<number, string | null>();
   private collectedAt = 0;
+  private collectionFailed = false;
   private sent = new Map<StatusSection, string>();
   private firstSeen = new Map<string, string>();
   private inFlight: Promise<void> | null = null;
@@ -64,9 +65,14 @@ export class StatusHub {
     return this.latest ? Math.round((Date.now() - this.collectedAt) / 1000) : null;
   }
 
+  /** A failed refresh does not turn the last good snapshot into current data. */
+  hasFreshSnapshot(): boolean {
+    return this.latest !== null && !this.collectionFailed && Date.now() - this.collectedAt <= FRESH_MS;
+  }
+
   /** The current state, collected now when what is held is stale. Fails when there is nothing to report: an empty answer would read as "all clear". */
   async current(): Promise<StatusSnapshot> {
-    if (!this.latest || Date.now() - this.collectedAt > FRESH_MS) await this.refresh();
+    if (!this.hasFreshSnapshot()) await this.refresh();
     if (!this.latest) throw new Error("status could not be collected");
     return this.latest;
   }
@@ -74,6 +80,7 @@ export class StatusHub {
   stop(): void {
     if (this.timer) { clearInterval(this.timer); this.timer = null; }
     this.latest = null;
+    this.collectionFailed = false;
     this.groups = new Map();
     this.sent.clear();
     this.firstSeen.clear();
@@ -108,6 +115,7 @@ export class StatusHub {
       this.latest = { ...snapshot, alerts };
       this.groups = groups;
       this.collectedAt = Date.now();
+      this.collectionFailed = false;
       for (const section of STATUS_SECTIONS) {
         // eslint-disable-next-line security/detect-object-injection -- the key is one of the fixed section names.
         const data = this.latest[section];
@@ -121,6 +129,7 @@ export class StatusHub {
         }
       }
     } catch (err) {
+      this.collectionFailed = true;
       // Keep the last good state (its age grows); the next tick tries again.
       logger.warn({ err: err instanceof Error ? err.message : String(err) }, "status.collect-failed");
     }

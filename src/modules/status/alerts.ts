@@ -35,7 +35,7 @@ export function evaluateAlerts(input: AlertInput): Condition[] {
   const out: Condition[] = [];
 
   if (!input.host.dockerAvailable) {
-    out.push(hostAlert("host_docker_down", "critical", "Docker", "Docker is not reachable, so no project's state can be confirmed."));
+    out.push(hostAlert("host_docker_down", "critical", "Docker", "Docker container state could not be read, so project container states cannot be confirmed."));
   } else if (input.host.nginxRunning === false) {
     out.push(hostAlert("host_nginx_down", "critical", "Nginx", "The Nginx container is not running, so no hostname is being served."));
   }
@@ -48,21 +48,23 @@ export function evaluateAlerts(input: AlertInput): Condition[] {
   }
 
   for (const project of input.projects) {
-    if (project.state === "paused" || project.state === "not-deployed") continue;
+    if (project.state === "paused") continue;
     const name = project.name;
     if (project.state === "down" && !input.host.dockerAvailable) {
       // The state came from the last health check, not from containers: say that, and do not claim a count that was never read.
-      out.push(projectAlert(project, "project_unhealthy", "critical", `${name}'s last health check failed (Docker is not reachable, so its containers cannot be checked).`));
+      out.push(projectAlert(project, "project_unhealthy", "critical", `${name}'s last health check failed (Docker container state could not be read).`));
     } else if (project.state === "down") {
       out.push(projectAlert(project, "project_down", "critical", `${name} is down: ${project.containers.running} of ${project.containers.total} containers are running.`));
     } else if (project.state === "problem" && project.health === "failing") {
       out.push(projectAlert(project, "project_unhealthy", "critical", `${name} is running but its health check is failing.`));
     }
 
-    if (project.latestDeployFailedAt && input.now - Date.parse(project.latestDeployFailedAt) < DEPLOY_FAILURE_WINDOW_MS) {
+    if (project.latestDeployFailedAt && input.now - Date.parse(project.latestDeployFailedAt) >= 0 && input.now - Date.parse(project.latestDeployFailedAt) < DEPLOY_FAILURE_WINDOW_MS) {
       out.push(projectAlert(project, "project_deploy_failed", "warning", `${name}'s latest deploy failed.`));
     }
 
+    // A failed first deploy matters, but being undeployed alone is not a problem.
+    if (project.state === "not-deployed") continue;
     const traffic = project.traffic;
     if (traffic && traffic.requests >= MIN_REQUESTS) {
       if (traffic.errorRatePct !== null && traffic.errorRatePct >= ERROR_RATE_WARNING_PCT) {
