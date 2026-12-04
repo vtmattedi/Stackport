@@ -7,9 +7,8 @@ import { AppSelect } from "../../components/AppSelect";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
-import { Checkbox } from "../../components/ui/checkbox";
 import { CheckRow, Field } from "../../components/ui/field";
-import { Input } from "../../components/ui/input";
+import { NumberInput } from "../../components/NumberInput";
 import { Stack } from "../../components/ui/stack";
 import { Switch } from "../../components/ui/switch";
 import { Hint, Prose } from "../../components/ui/text";
@@ -19,6 +18,12 @@ import { BackupPassphrase } from "./BackupPassphrase";
 type Save = (changes: BackupScheduleUpdate) => Promise<BackupScheduleSettings>;
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
   .map((label, value) => ({ label, value: String(value) }));
+const timeOptions = (count: number) => Array.from({ length: count }, (_, index) => {
+  const value = String(index).padStart(2, "0");
+  return { value, label: value };
+});
+const hours = timeOptions(24);
+const minutes = timeOptions(60);
 const scopeLabel: Record<ScheduledBackupScope, string> = { configuration: "Configuration", full: "Full instance" };
 const archiveStatus = { queued: "Queued", running: "Creating archive", done: "Verified locally", failed: "Archive failed", missed: "Missed window", canceled: "Schedule changed" };
 const uploadStatus = { disabled: "Local only", pending: "Upload queued", uploading: "Uploading to B2", retrying: "Upload retry pending", done: "Uploaded to B2", failed: "Upload failed" };
@@ -28,8 +33,10 @@ function PassphraseForm({ configured, save }: { configured: boolean; save: Save 
   const [passphrase, setPassphrase] = useState("");
   const [repeat, setRepeat] = useState("");
   const [busy, setBusy] = useState(false);
+  const confirm = useConfirm();
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (configured && !(await confirm({ title: "Replace the backup passphrase?", description: "The new .spkey cannot open older backups. Keep the earlier .spkey or passphrase for every archive it protects.", confirmLabel: "Replace passphrase" }))) return;
     setBusy(true);
     try {
       await save({ passphrase });
@@ -55,27 +62,29 @@ function ScheduleForm({ schedule, configured, busy, save, reload }: {
   schedule: BackupSchedule; configured: boolean; busy: boolean; save: Save; reload: () => Promise<unknown>;
 }) {
   const [draft, setDraft] = useState(schedule);
-  const [acknowledge, setAcknowledge] = useState(schedule.enabled);
+  const [retention, setRetention] = useState<number | null>(schedule.keepCount);
+  const [window, setWindow] = useState<number | null>(schedule.windowMinutes ?? 120);
   const [pending, setPending] = useState(false);
-  const confirm = useConfirm();
   const full = schedule.scope === "full";
   const id = `backup-${schedule.scope}`;
+  const [hour, minute] = draft.timeUtc.split(":");
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (retention === null || (full && window === null)) return;
     setPending(true);
-    const { enabled, timeUtc, keepCount, weekday } = draft;
+    const { enabled, timeUtc, weekday } = draft;
+    const keepCount = retention;
     try {
       await save(full ? { full: { enabled, timeUtc, keepCount, weekday,
-        windowMinutes: draft.windowMinutes ?? 120, acknowledgeDowntime: acknowledge } } : { configuration: { enabled, timeUtc, keepCount, weekday } });
+        windowMinutes: Number(window) } } : { configuration: { enabled, timeUtc, keepCount, weekday } });
       notify.success(`${scopeLabel[schedule.scope]} schedule saved.`);
     } catch (error) { notify.error(error, "Could not save the schedule"); }
     finally { setPending(false); }
   }
   async function runNow() {
-    if (full && !(await confirm({ title: "Run a full backup now?", description: "Stackport stops running projects one at a time to copy their data, then starts them again.", confirmLabel: "Run full backup" }))) return;
     setPending(true);
     try {
-      await api.runScheduledBackup(schedule.scope, full);
+      await api.runScheduledBackup(schedule.scope);
       await reload();
       notify.success("Backup queued.");
     } catch (error) { notify.error(error, "Could not queue the backup"); }
@@ -85,30 +94,28 @@ function ScheduleForm({ schedule, configured, busy, save, reload }: {
     <form onSubmit={submit} className="rounded border border-[var(--border)] p-4">
       <Stack gap={3}>
         <CheckRow title={full ? "Configuration and project data" : "Configuration only"}
-          hint={full ? "Includes supported project volumes and data. Running projects stop while they are copied." : "Includes instance settings, project definitions, managed env files, and uploaded source."}
+          hint={full ? "Copies supported volumes while projects run. Check database consistency before using an online copy for recovery." : "Includes instance settings, project definitions, managed env files, and uploaded source."}
           control={<Switch aria-label={full ? "Enable full backups" : "Enable configuration backups"} checked={draft.enabled} onCheckedChange={(enabled) => setDraft({ ...draft, enabled })} />} />
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Frequency"><AppSelect value={draft.weekday === null ? "daily" : "weekly"} options={[{ value: "daily", label: "Daily" }, { value: "weekly", label: "Weekly" }]}
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Frequency" htmlFor={`${id}-frequency`} className="sm:col-start-1"><AppSelect id={`${id}-frequency`} value={draft.weekday === null ? "daily" : "weekly"} options={[{ value: "daily", label: "Daily" }, { value: "weekly", label: "Weekly" }]}
             onValueChange={(frequency) => setDraft({ ...draft, weekday: frequency === "daily" ? null : 0 })} /></Field>
-          {draft.weekday !== null && <Field label="Day of week"><AppSelect value={String(draft.weekday)} options={weekdays} onValueChange={(day) => setDraft({ ...draft, weekday: Number(day) })} /></Field>}
-          <Field label="Start time (UTC)" htmlFor={`${id}-time`}>
-            <Input id={`${id}-time`} type="time" required value={draft.timeUtc} onChange={(e) => setDraft({ ...draft, timeUtc: e.target.value })} />
-          </Field>
+          <div className="grid grid-cols-2 gap-2" role="group" aria-label="Start time in UTC">
+            <Field label="Hour (UTC)" htmlFor={`${id}-hour`}><AppSelect id={`${id}-hour`} value={hour} options={hours} onValueChange={(value) => setDraft({ ...draft, timeUtc: `${value}:${minute}` })} /></Field>
+            <Field label="Minute" htmlFor={`${id}-minute`}><AppSelect id={`${id}-minute`} value={minute} options={minutes} onValueChange={(value) => setDraft({ ...draft, timeUtc: `${hour}:${value}` })} /></Field>
+          </div>
+          {draft.weekday !== null && <Field label="Day of week" htmlFor={`${id}-day`} className="sm:col-span-2"><AppSelect id={`${id}-day`} value={String(draft.weekday)} options={weekdays} onValueChange={(day) => setDraft({ ...draft, weekday: Number(day) })} /></Field>}
           <Field label="Local copies to keep" htmlFor={`${id}-keep`}>
-            <Input id={`${id}-keep`} type="number" min={1} max={90} required value={draft.keepCount} onChange={(e) => setDraft({ ...draft, keepCount: Number(e.target.value) })} />
+            <NumberInput id={`${id}-keep`} min={1} max={90} value={retention} onValueChange={setRetention} />
           </Field>
-          {full && <Field label="Maintenance window (minutes)" htmlFor={`${id}-window`} hint="A new project copy can start during this window. A copy in progress finishes and recovers even after it ends.">
-            <Input id={`${id}-window`} type="number" min={30} max={720} required value={draft.windowMinutes ?? 120} onChange={(e) => setDraft({ ...draft, windowMinutes: Number(e.target.value) })} />
+          {full && <Field label="Start window" htmlFor={`${id}-window`}>
+            <NumberInput id={`${id}-window`} min={30} max={720} suffix="min" value={window} onValueChange={setWindow} />
           </Field>}
         </div>
-        {full && draft.enabled && <label className="flex items-center gap-2 text-sm">
-          <Checkbox checked={acknowledge} onCheckedChange={(value) => setAcknowledge(value === true)} />
-          Allow Stackport to stop and restart projects during this window.
-        </label>}
+        {full && <Hint>New project copies can start during this window. Copies already running can finish after it closes.</Hint>}
         <Hint>{schedule.nextRun === null ? "Schedule disabled." : `Next run ${date(schedule.nextRun)} (local time).`}</Hint>
         {draft.enabled && !configured && <Hint>Save an archive passphrase to enable this schedule.</Hint>}
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" size="sm" disabled={pending || (draft.enabled && (!configured || (full && !acknowledge)))}>Save schedule</Button>
+          <Button type="submit" size="sm" disabled={pending || retention === null || (full && window === null) || (draft.enabled && !configured)}>Save schedule</Button>
           <Button type="button" variant="outline" size="sm" disabled={pending || busy || !configured} onClick={() => void runNow()}>Run now</Button>
         </div>
       </Stack>
@@ -165,7 +172,10 @@ export function ScheduledBackups({ showProviders }: { showProviders: () => void 
         <PassphraseForm configured={settings.passphraseConfigured} save={save} />
         <h3 className="text-sm font-semibold">Frequency, contents, and retention</h3>
         {settings.schedules.map((schedule) => <ScheduleForm key={schedule.scope} schedule={schedule} configured={settings.passphraseConfigured} busy={busy} save={save} reload={status.refetch} />)}
-        <div><Button type="button" variant="outline" size="sm" onClick={showProviders}>Configure external backups</Button></div>
+        <Stack gap={2}>
+          <Hint>{settings.b2?.enabled ? "Verified local archives are uploaded to Backblaze B2 automatically." : "Archives stay local. Enable an external destination to upload after verification."}</Hint>
+          <div><Button type="button" variant="outline" size="sm" onClick={showProviders}>Configure external backups</Button></div>
+        </Stack>
         {recoveringProjects && <Alert variant="destructive"><AlertDescription>Stackport is still recovering projects stopped by a full backup. New backups wait for recovery.</AlertDescription></Alert>}
         <div className="grid gap-2 sm:grid-cols-2">
           {latest.map((entry) => <div key={entry.scope} className="text-sm">

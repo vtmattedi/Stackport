@@ -26,7 +26,7 @@ export interface VolumeEngine {
   namedVolumes(composeProject: string): Promise<{ name: string; key: string }[]>;
   volumeExists(name: string): Promise<boolean>;
   /** Writes a tar of the volume's contents to `file`. */
-  exportTar(source: VolumeSource, file: string, checkWrite?: (bytes: number) => void): Promise<{ size: number; sha256: string }>;
+  exportTar(source: VolumeSource, file: string, checkWrite?: (bytes: number) => void, options?: { strict?: boolean }): Promise<{ size: number; sha256: string }>;
   /** Creates the volume (or directory) if needed and unpacks `file` into it. */
   importTar(source: VolumeSource, file: string, labels?: Record<string, string>): Promise<void>;
   /** A digest of what is in the volume: every file's content hash, mode, owner and size, directories, links. Not times. */
@@ -159,8 +159,11 @@ export class DockerVolumeEngine implements FullBackupVolumeEngine {
     try { await run(["volume", "inspect", name]); return true; } catch { return false; }
   }
 
-  async exportTar(source: VolumeSource, file: string, checkWrite?: (bytes: number) => void): Promise<{ size: number; sha256: string }> {
-    const result = await run(this.helper(source, true, ["tar", "-C", "/v", "--numeric-owner", "-cf", "-", ".", ";", "rc=$?;", "[", "$rc", "-le", "1", "]"]), { stdoutFile: file, checkWrite });
+  async exportTar(source: VolumeSource, file: string, checkWrite?: (bytes: number) => void, options?: { strict?: boolean }): Promise<{ size: number; sha256: string }> {
+    const command = ["tar", "-C", "/v", "--numeric-owner", "-cf", "-", "."];
+    // GNU tar can emit a readable, zero-padded archive and exit 1 when a file shrinks.
+    if (!options?.strict) command.push(";", "rc=$?;", "[", "$rc", "-le", "1", "]");
+    const result = await run(this.helper(source, true, command), { stdoutFile: file, checkWrite });
     return { size: result.size, sha256: result.sha256 };
   }
 
@@ -185,6 +188,7 @@ export class DockerVolumeEngine implements FullBackupVolumeEngine {
     try { await run(this.helper({ kind: "bind", hostPath: source.hostPath }, false, ["find", "/v", "-mindepth", "1", "-delete"])); } catch { /* best effort */ }
     try { await run(this.helper({ kind: "bind", hostPath: parentOf(source.hostPath) }, false, ["rmdir", `/v/${baseOf(source.hostPath)}`])); } catch { /* already gone */ }
   }
+
 }
 
 function parentOf(p: string): string { return p.replace(/[\\/][^\\/]+[\\/]?$/, "") || "/"; }

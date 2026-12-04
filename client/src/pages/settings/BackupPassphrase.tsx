@@ -67,6 +67,6 @@ export function BackupPassphrase({ value, onChange, repeat, label = "Archive pas
         void read(input.files?.[0]).finally(() => { input.value = ""; });
       }} />
     </div>
-    <Hint>A .spkey file contains the passphrase. Save it in a password manager or another secure location separate from the archive.</Hint>
+    <Hint>A .spkey file opens archives made with its passphrase. Keep earlier keys for earlier archives, and store them securely away from the backups.</Hint>
   </div>;
 }

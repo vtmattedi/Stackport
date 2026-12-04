@@ -232,6 +232,8 @@ export interface ExportProjectOptions {
   engine?: VolumeEngine | null;
   /** Copy even though the project's containers are running. The copy may be inconsistent, so its volumes cannot be verified, and the archive says so. */
   allowRunning?: boolean;
+  /** Reject changes to the live filesystem observed during capture. */
+  verifyOnlineCopy?: boolean;
   /** Full backups require every attached Docker volume to have a portable name. */
   mountedVolumeNames?: string[];
   checkWrite?: (bytes: number) => void;
@@ -310,9 +312,12 @@ export async function exportProject(options: ExportProjectOptions): Promise<Proj
           if (omitted.length) throw new ProjectArchiveError(`Full backup cannot carry these Docker volumes for ${project.name}: ${omitted.join(", ")}. Use project-owned, Compose-labeled volumes.`, "invalid");
         }
         for (const [index, { source, ...volume }] of sources.entries()) {
-          const tree = await engine.treeDigest(source);
           const tar = path.join(work, `${index}.tar`);
-          await engine.exportTar(source, tar, options.checkWrite);
+          const tree = await engine.treeDigest(source);
+          await engine.exportTar(source, tar, options.checkWrite, { strict: options.verifyOnlineCopy });
+          if (options.verifyOnlineCopy && tree !== await engine.treeDigest(source)) {
+            throw new ProjectArchiveError(`Volume ${volume.key || "(managed directories)"} changed during the online copy. Retry the backup when the volume is quiet.`, "running");
+          }
           const blob = `data/${index}.tar`;
           blobs.push({ name: blob, ...(await writer.addFileAsync(`files/${blob}`, tar)) });
           fs.rmSync(tar, { force: true });
@@ -353,7 +358,7 @@ export async function exportProject(options: ExportProjectOptions): Promise<Proj
       kind: "project", format: PROJECT_ARCHIVE_FORMAT, createdAt: (options.now ?? (() => new Date()))().toISOString(), stackportVersion: packageVersion(),
       schemaVersion: LATEST_SCHEMA_VERSION,
       source: { instance: ensureInstanceIdentity(db), projectId: project.id, name: project.name },
-      content, digest: contentDigest(content), meta, blobs, live: engine && options.allowRunning ? true : undefined, hostnames, deployedBranch, deployedCommit,
+      content, digest: contentDigest(content), meta, blobs, live: engine && options.allowRunning && !options.verifyOnlineCopy ? true : undefined, hostnames, deployedBranch, deployedCommit,
       certificateSuggestions: certificateSuggestions.length ? certificateSuggestions : undefined,
       rawNginx: nginx.extraConfig || nginx.extraBlocks ? nginx : null,
       notCarried, skippedSpecialFiles: found.skipped,

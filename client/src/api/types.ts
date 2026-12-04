@@ -1481,7 +1481,7 @@ export interface BackupScheduleSettings {
 }
 export interface BackupScheduleUpdate {
   configuration?: Pick<BackupSchedule, "enabled" | "timeUtc" | "keepCount" | "weekday">;
-  full?: NonNullable<BackupScheduleUpdate["configuration"]> & { windowMinutes: number; acknowledgeDowntime: boolean };
+  full?: NonNullable<BackupScheduleUpdate["configuration"]> & { windowMinutes: number };
   passphrase?: string;
   b2?: BackupDestination | null;
 }

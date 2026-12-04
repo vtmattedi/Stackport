@@ -70,6 +70,7 @@ function query(name, sql) {
     docker(['create', '--pull=never', '--name', stoppedName, '--label', `com.docker.compose.project=${sourceCompose}`,
       '--entrypoint', '/bin/true', 'stackport:ci']);
     const originalContainerId = docker(['inspect', '--format', '{{.Id}}', sourceName]);
+    const originalStartedAt = docker(['inspect', '--format', '{{.State.StartedAt}}', sourceName]);
     await until(() => postgresAcceptsConnections(sourceName), 'source PostgreSQL');
     query(sourceName, "CREATE TABLE recovery_probe (value text NOT NULL); INSERT INTO recovery_probe VALUES ('restored from a scheduled backup');");
     fullDeps.engine = async () => helper;
@@ -85,6 +86,7 @@ function query(name, sql) {
     await worker.stop();
     await until(() => postgresAcceptsConnections(sourceName), 'source recovery');
     assert.deepEqual(await helper.runningContainerIds(sourceCompose), [originalContainerId]);
+    assert.equal(docker(['inspect', '--format', '{{.State.StartedAt}}', sourceName]), originalStartedAt, 'the scheduled backup never restarted PostgreSQL');
     assert.equal(docker(['inspect', '--format', '{{.State.Status}}', stoppedName]), 'created');
     const archive = scheduledDownload(source, run.id);
     assert.ok(archive);

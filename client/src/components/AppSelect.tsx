@@ -17,6 +17,7 @@ export interface AppSelectOption {
 }
 
 interface AppSelectProps {
+  id?: string;
   value: string;
   onValueChange?: (value: string) => void;
   options: AppSelectOption[];
@@ -40,6 +41,7 @@ function fromRadixValue(value: string): string {
 }
 
 export function AppSelect({
+  id,
   value,
   onValueChange,
   options,
@@ -55,7 +57,7 @@ export function AppSelect({
       onValueChange={(nextValue) => onValueChange?.(fromRadixValue(nextValue))}
       disabled={disabled}
     >
-      <SelectTrigger size={size} className={cn("app-select-trigger", triggerClassName, className)}>
+      <SelectTrigger id={id} size={size} className={cn("app-select-trigger", triggerClassName, className)}>
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent position="popper" align="start">

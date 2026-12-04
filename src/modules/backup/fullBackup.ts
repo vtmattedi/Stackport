@@ -192,13 +192,19 @@ async function run(id: string, passphrase: string, engine: FullBackupVolumeEngin
       const manifest = await new Promise<Awaited<ReturnType<typeof exportProject>>>((resolve, reject) => {
         const slot = actionRegistry.tryStart(projectRepoKey(project.id), "backup", { projectId: project.id, triggeredBy: "backup" }, async () => {
           try {
-            if (scheduled?.windowEndsAt && Date.now() >= scheduled.windowEndsAt) throw new Error("The maintenance window ended before all projects could be copied.");
+            if (scheduled?.windowEndsAt && Date.now() >= scheduled.windowEndsAt) throw new Error("The backup window ended before all projects could be copied.");
             if (scheduled) await ensureBackupSpace(dir);
             const composeName = expectedComposeProjectName(project);
             const containerIds = engine ? await engine.runningContainerIds(composeName) : [];
             const mountedVolumeNames = engine ? await engine.mountedVolumeNames(composeName) : [];
             original = { wasRunning: containerIds.length > 0, paused: getProjectById(project.id)?.paused ?? project.paused, containerIds };
-            if (scheduled?.windowEndsAt && Date.now() >= scheduled.windowEndsAt) throw new Error("The maintenance window ended before all projects could be copied.");
+            if (scheduled) {
+              if (scheduled.windowEndsAt && Date.now() >= scheduled.windowEndsAt) throw new Error("The backup window ended before all projects could be copied.");
+              step(id, `Project ${index + 1} of ${rows.length}: ${project.name} (online copy)`, db);
+              resolve(await exportProject({ projectId: project.id, outPath: partPath, passphrase, engine, db, mountedVolumeNames, checkWrite,
+                allowRunning: original.wasRunning, verifyOnlineCopy: original.wasRunning }));
+              return { ok: true, output: "backed up online" };
+            }
             step(id, `Project ${index + 1} of ${rows.length}: ${project.name}${original.wasRunning ? " (stopped while it is copied)" : ""}`, db);
             let manifest: Awaited<ReturnType<typeof exportProject>> | undefined;
             let copyError: unknown;
@@ -238,8 +244,11 @@ async function run(id: string, passphrase: string, engine: FullBackupVolumeEngin
       projects.push({
         name: `parts/project-${project.id}.spbackup`, size: fs.statSync(partPath).size, sha256: await sha256Backup(partPath),
         id: project.id, projectName: project.name, wasRunning: original.wasRunning, paused: original.paused, digest: manifest.digest, hostnames: manifest.hostnames, auth: authOf(project.id, db),
-        storageNotes: (manifest.content.volumes ?? []).flatMap((volume) => volume.nameSuffix === undefined ? [] :
-          [`Volume "${volume.key}" is restored with the new project's Compose prefix and suffix "_${volume.nameSuffix}". If its Compose file uses a literal name, update it to the restored volume's name before starting the project.`]),
+        storageNotes: [
+          ...(scheduled && original.wasRunning && manifest.content.volumes?.length ? ["Project volumes were copied online and the staged files were verified. Check application data consistency before starting the restored project."] : []),
+          ...(manifest.content.volumes ?? []).flatMap((volume) => volume.nameSuffix === undefined ? [] :
+            [`Volume "${volume.key}" is restored with the new project's Compose prefix and suffix "_${volume.nameSuffix}". If its Compose file uses a literal name, update it to the restored volume's name before starting the project.`]),
+        ],
         ...(project.branchParentId ? { branchDeployment: { parentId: project.branchParentId, sharedEnv: !!project.branchShareEnv, commentOnPullRequest: !!project.branchComment } } : {}),
       });
     }
@@ -339,7 +348,7 @@ export async function reconcileFullBackups(db: Database.Database = getDatabase()
         else { delete quiesced[String(projectId)]; setQuiesced(r.id, quiesced, db); }
       }
       db.prepare("UPDATE full_backups SET state = 'failed', error = ?, quiesced_json = ?, updated_at = ? WHERE id = ?")
-        .run(r.state === "failed" && r.error ? r.error : `Interrupted by a restart.${problems.length ? ` ${problems.join(" ")}` : " Every project was given back."}`, JSON.stringify(quiesced), now(), r.id);
+        .run(r.state === "failed" && r.error ? r.error : `Interrupted by a restart.${problems.length ? ` ${problems.join(" ")}` : r.scheduled ? "" : " Every project was given back."}`, JSON.stringify(quiesced), now(), r.id);
       fs.rmSync(workDir(r.id), { recursive: true, force: true });
       auditLog("system", "full-backup.interrupted", r.id, problems.length ? "fail" : "ok", { problems });
     } finally {

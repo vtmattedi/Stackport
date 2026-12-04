@@ -728,8 +728,8 @@ export const api = {
   getScheduledBackups: () => request<ScheduledBackupStatus>("/backup/scheduled"),
   updateBackupSchedule: (settings: BackupScheduleUpdate) =>
     request<BackupScheduleSettings>("/backup/scheduled/settings", { method: "PATCH", body: JSON.stringify(settings) }),
-  runScheduledBackup: (scope: ScheduledBackupScope, acknowledgeDowntime = false) =>
-    request<ScheduledBackupRun>("/backup/scheduled/run", { method: "POST", body: JSON.stringify({ scope, acknowledgeDowntime }) }),
+  runScheduledBackup: (scope: ScheduledBackupScope) =>
+    request<ScheduledBackupRun>("/backup/scheduled/run", { method: "POST", body: JSON.stringify({ scope }) }),
   testBackupDestination: (provider: string, destination: BackupDestination) =>
     request<{ ok: true; verified: "list" | "list-and-write" }>(`/backup/external/${encodeURIComponent(provider)}/test`, {
       method: "POST", body: JSON.stringify({ destination }),
