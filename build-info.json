@@ -1,8 +1,8 @@
 {
   "name": "stackport",
-  "version": "1.7.0",
-  "builtAt": "2026-12-02T22:06:57.110Z",
-  "gitCommit": "cc143cd",
-  "gitBranch": "1.6.1",
-  "gitMessage": "Base for Stackport 1.6.1"
+  "version": "1.7.1",
+  "builtAt": "2026-12-04T17:30:05.680Z",
+  "gitCommit": "48dd7d0",
+  "gitBranch": "release-1.7-ui",
+  "gitMessage": "Merge pull request #69 from vtmattedi/hostinger-domain-management"
 }
