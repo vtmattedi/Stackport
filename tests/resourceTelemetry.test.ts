@@ -3,9 +3,27 @@ import { after, before, test } from "node:test";
 import { closeDatabase, getDatabase, initializeDatabase } from "../src/config/database";
 import { getProjectResourceSnapshot, getProjectResourcesSummary, getProjectResourcesTimeseries } from "../src/modules/observability/queries/projectResources";
 import { createProject } from "../src/modules/projects/operations";
+import { reconcileStackUsage } from "../src/modules/observability/samplers/projects";
 
 before(() => { initializeDatabase(); });
 after(() => { closeDatabase(); });
+
+test("resource totals require every expected running container exactly once", () => {
+  const ps = (id: string, stack: string, state = "running") => JSON.stringify({ ID: id, State: state, Labels: `com.docker.compose.project=${stack}` });
+  const stats = (id: string) => JSON.stringify({ ID: id, CPUPerc: "2%", MemUsage: "1MiB / 20MiB", NetIO: "0B / 0B" });
+  const inventory = [ps("a", "shop"), ps("b", "shop"), ps("c", "another"), ps("d", "shop", "exited")].join("\n");
+  const complete = [stats("a"), stats("b"), stats("c")].join("\n");
+  assert.equal(reconcileStackUsage(inventory, complete, inventory)?.byStack.get("shop")?.cpuPercent, 4);
+  for (const partial of [[stats("a"), stats("c")], [stats("a"), stats("a"), stats("b"), stats("c")]]) {
+    const result = reconcileStackUsage(inventory, partial.join("\n"), inventory);
+    assert.deepEqual([...result!.incomplete], ["shop"]);
+    assert.equal(result!.byStack.has("shop"), false);
+    assert.equal(result!.byStack.has("another"), true);
+  }
+  assert.equal(reconcileStackUsage(inventory, complete + "\n{malformed", inventory), null);
+  const after = inventory.replace(ps("b", "shop"), ps("b", "shop", "exited"));
+  assert.deepEqual([...reconcileStackUsage(inventory, complete, after)!.incomplete], ["shop"]);
+});
 
 test("resource history accepts ISO timestamps and distinguishes missing counter deltas from zero", () => {
   const project = createProject({ name: "resource-samples", sourceType: "upload" });

@@ -28,8 +28,10 @@ const dockerVersionCache = new SingleFlightCache<RunResult>(
   () => run("docker", ["version", "--format", "{{json .}}"]),
   60_000, // a temporarily unavailable daemon must be able to recover without restarting Stackport
 );
+export const readContainerList = (): Promise<RunResult> => run("docker", ["ps", "-a", "--format", "{{json .}}"]);
+
 const containerListCache = new SingleFlightCache<RunResult>(
-  () => run("docker", ["ps", "-a", "--format", "{{json .}}"]),
+  readContainerList,
   pollingCadenceS.containerState * 1000,
 );
 const containerStatsCache = new SingleFlightCache<RunResult>(
