@@ -14,6 +14,9 @@
 .bad { color: var(--danger); }
 .warn { color: #e6a817; }
 .muted { color: var(--dim); }
+.paused { color: #b59b69; }
+.unknown { color: var(--dim); opacity: 0.55; }
+.group-header:focus-visible, .project:focus-visible, .line:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
 .overview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .panel-header { border-bottom: 1px solid var(--border); padding: 10px 14px; }
 .panel-header h2, .group-title h2 { flex: 1; font-size: 13px; font-weight: 600; margin: 0; }

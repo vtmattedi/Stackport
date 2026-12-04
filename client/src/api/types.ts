@@ -1450,6 +1450,8 @@ export type LocalStatusProject = PeerStatusReport["projects"][number] & {
 };
 export interface LocalStatusReport extends Omit<PeerStatusReport, "projects"> {
   projects: LocalStatusProject[];
+  stale: boolean;
+  observedAt: number;
 }
 export interface StatusSummary {
   host: PeerHostStatus | null;

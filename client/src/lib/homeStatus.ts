@@ -1,7 +1,8 @@
 import type { LocalStatusProject, LocalStatusReport, PeerAlert } from "../api/types";
 
 export type HomeState = LocalStatusProject["state"] | "unknown";
-export type HomeProject = LocalStatusProject & { displayState: HomeState; alerts: PeerAlert[] };
+export type HomeIssue = Omit<PeerAlert, "since"> & { since: string | null };
+export type HomeProject = LocalStatusProject & { displayState: HomeState; alerts: HomeIssue[] };
 export interface HomeGroup {
   name: string | null;
   projects: HomeProject[];
@@ -13,7 +14,7 @@ const emptyCounts = (): Record<HomeState, number> => ({
   ready: 0, down: 0, problem: 0, paused: 0, "not-deployed": 0, unknown: 0,
 });
 
-const criticalCount = (alerts: PeerAlert[]) => alerts.filter(a => a.severity === "critical").length;
+const criticalCount = (alerts: HomeIssue[]) => alerts.filter(a => a.severity === "critical").length;
 export const projectNeedsAttention = (p: HomeProject) => p.displayState === "down" || p.displayState === "problem" || p.alerts.length > 0;
 const stateRank = (p: HomeProject) => p.displayState === "down" || criticalCount(p.alerts) > 0 ? 0
   : projectNeedsAttention(p) ? 1 : p.displayState === "unknown" ? 2 : p.displayState === "ready" ? 3 : 4;
@@ -21,11 +22,10 @@ const stateRank = (p: HomeProject) => p.displayState === "down" || criticalCount
 export function buildHomeModel(report: LocalStatusReport, stale: boolean) {
   // Docker down means the server's status is a last-known health fallback, not
   // a confirmed container state. Do not turn it into a green count.
-  const uncertain = stale || report.alerts.some(a => a.code === "host_docker_down");
-  const alerts = [...report.alerts].sort((a, b) =>
-    Number(b.severity === "critical") - Number(a.severity === "critical") ||
-    a.since.localeCompare(b.since) || a.id.localeCompare(b.id));
-  const byProject = new Map<number, PeerAlert[]>();
+  const dockerUnavailable = report.alerts.some(a => a.code === "host_docker_down");
+  const uncertain = stale || dockerUnavailable;
+  const alerts: HomeIssue[] = [...report.alerts];
+  const byProject = new Map<number, HomeIssue[]>();
   for (const a of alerts) {
     if (a.projectId === null) continue;
     const list = byProject.get(a.projectId) ?? [];
@@ -35,8 +35,28 @@ export function buildHomeModel(report: LocalStatusReport, stale: boolean) {
   const groups = new Map<string | null, HomeGroup>();
   const counts = emptyCounts();
   for (const p of report.projects) {
-    const displayState = uncertain ? "unknown" : p.state;
-    const project: HomeProject = { ...p, displayState, alerts: byProject.get(p.id) ?? [] };
+    // Paused is an operator choice, even if Docker is unavailable. A stale
+    // snapshot cannot confirm even that choice.
+    const displayState = stale || (dockerUnavailable && p.state !== "paused") ? "unknown" : p.state;
+    const projectAlerts = byProject.get(p.id) ?? [];
+    // Pending health checks are not failures in the shared alert engine.
+    // Explain a non-ready project on Home without inventing a failure time.
+    if ((displayState === "problem" || displayState === "down") &&
+        !projectAlerts.some(a => a.code === "project_down" || a.code === "project_unhealthy")) {
+      const issue: HomeIssue = {
+        id: `home_project_state:${p.id}`,
+        severity: displayState === "down" ? "critical" : "warning",
+        code: "home_project_state", scope: "project", projectId: p.id,
+        subject: p.name,
+        message: p.health === "unknown" && displayState === "problem"
+          ? "Awaiting a successful health check; readiness has not been confirmed."
+          : "Project state requires attention; check the project details.",
+        since: null,
+      };
+      alerts.push(issue);
+      projectAlerts.push(issue);
+    }
+    const project: HomeProject = { ...p, displayState, alerts: projectAlerts };
     const group = groups.get(p.group) ?? { name: p.group, projects: [], counts: emptyCounts(), alerts: 0 };
     group.projects.push(project);
     group.counts[displayState]++;
@@ -44,20 +64,33 @@ export function buildHomeModel(report: LocalStatusReport, stale: boolean) {
     counts[displayState]++;
     groups.set(p.group, group);
   }
+  alerts.sort((a, b) => Number(b.severity === "critical") - Number(a.severity === "critical") ||
+    (a.since ?? "").localeCompare(b.since ?? "") || a.id.localeCompare(b.id));
   const sortedGroups = [...groups.values()].map(g => ({
     ...g,
     projects: g.projects.sort((a, b) => stateRank(a) - stateRank(b) || a.name.localeCompare(b.name) || a.id - b.id),
   })).sort((a, b) => {
     const aProblems = a.projects.filter(projectNeedsAttention).length;
     const bProblems = b.projects.filter(projectNeedsAttention).length;
-    return bProblems - aProblems || Number(a.name === null) - Number(b.name === null) ||
+    const aCritical = a.projects.filter(p => stateRank(p) === 0).length;
+    const bCritical = b.projects.filter(p => stateRank(p) === 0).length;
+    return bCritical - aCritical || bProblems - aProblems || Number(a.name === null) - Number(b.name === null) ||
       (a.name ?? "").localeCompare(b.name ?? "");
   });
-  return { counts, alerts, groups: sortedGroups, uncertain };
+  return { counts, alerts, groups: sortedGroups, uncertain, dockerUnavailable };
 }
 
 export function sampleIsStale(sampledAt: string | null | undefined, now: number, maxAgeMs = 60_000): boolean {
   if (!sampledAt) return true;
   const ts = Date.parse(sampledAt);
   return !Number.isFinite(ts) || ts > now + 5_000 || now - ts > maxAgeMs;
+}
+
+/** Compare source timestamps to server time, not the operator's clock. */
+export function homeFreshness(report: LocalStatusReport, receivedAt: number, now: number, failed: boolean) {
+  const elapsed = Math.max(0, now - receivedAt);
+  const age = report.ageSeconds === null ? null : report.ageSeconds + elapsed / 1000;
+  const stale = failed || report.stale || age === null || !Number.isFinite(age) || age > 30;
+  const hostStale = stale || sampleIsStale(report.host?.sampledAt, report.observedAt + elapsed);
+  return { age, stale, hostStale };
 }

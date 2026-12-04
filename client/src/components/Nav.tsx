@@ -161,6 +161,7 @@ export default function Nav() {
   const peersActive = location.pathname.startsWith("/peers") || location.pathname === "/fleet";
   const peerAlerts = peers.reduce((sum, peer) => sum + (peer.status.state === "online" ? peer.summary?.alerts.total ?? 0 : 0), 0);
   const [moreOpen, setMoreOpen] = useState(false);
+  const moreActive = peersActive || location.pathname === "/logs" || location.pathname.startsWith("/settings");
   const [expanded, setExpanded] = useState(() => {
     return localStorage.getItem("sidebar-expanded") === "true";
   });
@@ -341,7 +342,7 @@ export default function Nav() {
       <NavLink to="/insights" className={mobileLink}><BarChart2 size={18} /><span>Insights</span></NavLink>
       <Popover open={moreOpen} onOpenChange={setMoreOpen}>
         <PopoverTrigger asChild>
-          <button type="button" className={cn(styles.mobileLink, moreOpen && styles.mobileLinkActive)} aria-label="More pages">
+          <button type="button" className={cn(styles.mobileLink, (moreOpen || moreActive) && styles.mobileLinkActive)} aria-label="More pages">
             <span className={styles.mobileIconWrap}>
               {running.length > 0 ? <Loader size={18} className="spin" /> : <Menu size={18} />}
               {running.length > 0 && <span className={styles.mobileBadge}>{running.length}</span>}
@@ -360,7 +361,10 @@ export default function Nav() {
               <span className={styles.submenuItemLabel}>{peer.name}</span>
             </NavLink>
           ))}
-          {peers.length > 0 && <div className={styles.moreSeparator} />}
+          {peers.length > 0 && <>
+            <NavLink to="/fleet" className={({ isActive }) => cn(styles.submenuItem, isActive && styles.moreItemActive)} onClick={() => setMoreOpen(false)}><Server size={15} /><span className={styles.submenuItemLabel}>All instances</span></NavLink>
+            <div className={styles.moreSeparator} />
+          </>}
           {([
             ["/logs", "Logs", ScrollText],
             ["/settings", "Settings", SettingsIcon],
