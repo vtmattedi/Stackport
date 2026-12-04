@@ -112,7 +112,8 @@ export default function Home() {
         </button>
       </div>
     </div>
-    {!report && (query.isPending || query.isFetching) ? <div className="empty" role="status"><Loader size={18} className="spin" /> Collecting status…</div>
+    {!report && query.fetchStatus === "paused" ? <div className={styles.notice} role="status">Status refresh is waiting for a network connection.</div>
+      : !report && (query.isPending || query.isFetching) ? <div className="empty" role="status"><Loader size={18} className="spin" /> Collecting status…</div>
       : !report || !model ? <div className={styles.notice} role="alert">Local status is unavailable. Try refreshing or check <Link to="/host" className="ext-link">Host</Link>. No health verdict can be made.</div>
       : <div className={styles.dashboard}>
         {stale && <div className={styles.notice} role="status">Status is stale or refresh failed. {age !== null ? `Last successful snapshot was about ${Math.round(age)} seconds ago.` : ""} Counts and alerts below are not confirmed current.</div>}
@@ -160,7 +161,7 @@ export default function Home() {
                   <span className={styles.dim}>{a.since && <TimeAgo ts={a.since} />}</span><ChevronRight size={14} className={styles.dim} />
                 </Link>
               </li>)}</ul>}
-            {!stale && trafficMissing && <p className={styles.dim}>Some running projects have no HTTP traffic telemetry. Traffic alerts may be incomplete; non-HTTP services need not have access logs.</p>}
+            {!stale && trafficMissing && <p className={styles.dim}>Some running projects have no recent attributable HTTP requests or available traffic telemetry. Traffic alerts may be incomplete; non-HTTP services need not have access logs.</p>}
           </div>
         </section>
         <div className={styles.groupTitle}><h2>Project groups</h2><Link to="/projects" className="ext-link">View all projects</Link></div>

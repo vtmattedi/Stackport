@@ -81,7 +81,7 @@ export function buildHomeModel(report: LocalStatusReport, stale: boolean) {
 }
 
 export function sampleIsStale(sampledAt: string | null | undefined, now: number, maxAgeMs = 60_000): boolean {
-  if (!sampledAt) return true;
+  if (!sampledAt || !Number.isFinite(now)) return true;
   const ts = Date.parse(sampledAt);
   return !Number.isFinite(ts) || ts > now + 5_000 || now - ts > maxAgeMs;
 }
@@ -90,7 +90,7 @@ export function sampleIsStale(sampledAt: string | null | undefined, now: number,
 export function homeFreshness(report: LocalStatusReport, receivedAt: number, now: number, failed: boolean) {
   const elapsed = Math.max(0, now - receivedAt);
   const age = report.ageSeconds === null ? null : report.ageSeconds + elapsed / 1000;
-  const stale = failed || report.stale || age === null || !Number.isFinite(age) || age > 30;
+  const stale = failed || report.stale !== false || age === null || !Number.isFinite(age) || age < 0 || age > 30;
   const hostStale = stale || sampleIsStale(report.host?.sampledAt, report.observedAt + elapsed);
   return { age, stale, hostStale };
 }

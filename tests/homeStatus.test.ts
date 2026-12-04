@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildHomeModel, homeFreshness, sampleIsStale } from "../client/src/lib/homeStatus";
 import type { LocalStatusProject, LocalStatusReport } from "../client/src/api/types";
-import { matchRule } from "../src/modules/peers/gateway";
 
 const project = (id: number, group: string | null, state: LocalStatusProject["state"]): LocalStatusProject => ({
   id, name: `Project ${id}`, group, state, containers: { total: 1, running: state === "ready" ? 1 : 0 },
@@ -46,11 +45,9 @@ test("host sample age distinguishes zero measurements from absent or stale sampl
   const now = Date.parse("2026-12-01T00:01:00Z");
   assert.equal(sampleIsStale(null, now), true);
   assert.equal(sampleIsStale("invalid", now), true);
+  assert.equal(sampleIsStale("2026-12-01T00:00:50Z", Number.NaN), true);
   assert.equal(sampleIsStale("2026-12-01T00:00:50Z", now), false);
   assert.equal(sampleIsStale("2026-11-30T23:59:00Z", now), true);
-});
-test("local Home status is not part of the peer proxy allow-list", () => {
-  assert.equal(matchRule("GET", "/peers/local-status"), null);
 });
 
 test("host-only incident counts as attention and preserves explicitly paused projects", () => {

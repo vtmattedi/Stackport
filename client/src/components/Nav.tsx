@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { NavLink, Link, useNavigate, useLocation } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
+import { queryKeys } from "../lib/queryKeys";
 import { HoverCard } from "radix-ui";
 import {
   LayoutDashboard, ScrollText, FolderDot, LogOut, Settings as SettingsIcon, Cpu, ChevronLeft, ChevronRight, Loader, BarChart2, Star, Menu, Search, Server,
@@ -153,6 +155,7 @@ function ProjectsSubmenu({ projects }: { projects: Project[] | null }) {
 
 export default function Nav() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const location = useLocation();
   const { disconnect } = useSocket();
   const { system, projects } = useSystem();
@@ -178,6 +181,7 @@ export default function Nav() {
       .catch(() => {})
       .finally(() => {
         markSignedOut();
+        queryClient.removeQueries({ queryKey: queryKeys.localStatus, exact: true });
         disconnect();
         navigate("/");
       });
