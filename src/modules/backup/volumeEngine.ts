@@ -31,6 +31,8 @@ export interface VolumeEngine {
   importTar(source: VolumeSource, file: string, labels?: Record<string, string>): Promise<void>;
   /** A digest of what is in the volume: every file's content hash, mode, owner and size, directories, links. Not times. */
   treeDigest(source: VolumeSource): Promise<string>;
+  /** Extract and digest a tar on the backup filesystem for an online copy. */
+  stagedTreeDigest?(source: Extract<VolumeSource, { kind: "bind" }>, file: string, checkWrite: (bytes: number) => void): Promise<string>;
   /** Removes what an import created. Idempotent. */
   remove(source: VolumeSource): Promise<void>;
 }
@@ -51,7 +53,7 @@ const TREE_SCRIPT = [
   "find . -type f -print0 | sort -z | xargs -0 -r sha256sum -z",
 ].join("; ");
 
-function run(args: string[], options: { stdin?: string; stdoutFile?: string; collect?: boolean; timeoutMs?: number; checkWrite?: (bytes: number) => void } = {}): Promise<{ stdout: Buffer; size: number; sha256: string }> {
+function run(args: string[], options: { stdin?: string; stdoutFile?: string; collect?: boolean; timeoutMs?: number; checkWrite?: (bytes: number) => void; checkExtract?: (bytes: number) => void } = {}): Promise<{ stdout: Buffer; size: number; sha256: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn("docker", args, { stdio: [options.stdin ? "pipe" : "ignore", "pipe", "pipe"] });
     const hash = crypto.createHash("sha256");
@@ -59,11 +61,26 @@ function run(args: string[], options: { stdin?: string; stdoutFile?: string; col
     const chunks: Buffer[] = [];
     let size = 0;
     let stderr = "";
+    let inputError: Error | undefined;
     const timer = setTimeout(() => child.kill("SIGKILL"), options.timeoutMs ?? 6 * 60 * 60 * 1000);
     if (options.stdin) {
       // The helper may exit before it has read everything (a bad mount, a missing image): its exit code and stderr say why, so a closed pipe is not a crash.
       child.stdin!.on("error", () => { /* reported through the exit code */ });
-      fs.createReadStream(options.stdin).on("error", (error) => { child.kill("SIGKILL"); reject(error); }).pipe(child.stdin!);
+      const input = fs.createReadStream(options.stdin);
+      const failInput = (error: Error) => {
+        inputError = error;
+        input.destroy();
+        child.stdin?.end();
+      };
+      input.on("error", failInput);
+      if (options.checkExtract) {
+        const guard = new Transform({ transform(part: Buffer, _encoding, callback) {
+          try { options.checkExtract?.(part.length); callback(null, part); }
+          catch (error) { callback(error as Error); }
+        } });
+        guard.on("error", failInput);
+        input.pipe(guard).pipe(child.stdin!);
+      } else input.pipe(child.stdin!);
     }
     child.stdout!.on("data", (part: Buffer) => {
       hash.update(part);
@@ -82,6 +99,7 @@ function run(args: string[], options: { stdin?: string; stdoutFile?: string; col
     child.on("close", (code) => {
       clearTimeout(timer);
       void Promise.resolve(written).then((writeError) => {
+        if (inputError) { reject(inputError); return; }
         if (writeError) { reject(writeError); return; }
         if (code === 0) resolve({ stdout: Buffer.concat(chunks), size, sha256: hash.digest("hex") });
         else reject(new Error(`docker ${args.slice(0, 2).join(" ")} failed (${String(code)}): ${stderr.trim().slice(0, 500)}`));
@@ -111,10 +129,11 @@ export class DockerVolumeEngine implements FullBackupVolumeEngine {
     }
   }
 
-  private helper(source: VolumeSource, readOnly: boolean, command: string[], extra: string[] = []): string[] {
+  private helper(source: VolumeSource, readOnly: boolean, command: string[], extra: string[] = [], strictPipes = false): string[] {
     // --user 0: the point of the helper. No network, no capabilities beyond what tar needs to restore owners.
     return ["run", "--rm", "--user", "0", "--network", "none", "--cap-drop", "ALL", "--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER", "--cap-add", "DAC_READ_SEARCH",
-      ...extra, ...mountArgs(source, readOnly), "--entrypoint", "sh", this.image, "-c", command.join(" ")];
+      ...extra, ...mountArgs(source, readOnly), "--entrypoint", strictPipes ? "bash" : "sh", this.image,
+      ...(strictPipes ? ["-e", "-o", "pipefail"] : []), "-c", command.join(" ")];
   }
 
   async runningContainers(composeProject: string): Promise<string[]> {
@@ -175,7 +194,12 @@ export class DockerVolumeEngine implements FullBackupVolumeEngine {
   }
 
   async treeDigest(source: VolumeSource): Promise<string> {
-    const { stdout } = await run(this.helper(source, true, [TREE_SCRIPT]));
+    const { stdout } = await run(this.helper(source, true, [TREE_SCRIPT], [], true));
+    return crypto.createHash("sha256").update(stdout).digest("hex");
+  }
+
+  async stagedTreeDigest(source: Extract<VolumeSource, { kind: "bind" }>, file: string, checkWrite: (bytes: number) => void): Promise<string> {
+    const { stdout } = await run(this.helper(source, false, ["trap 'find /v -mindepth 1 -delete || :' EXIT;", "tar -C /v --numeric-owner --same-owner -p -xf -;", TREE_SCRIPT], ["-i"], true), { stdin: file, checkExtract: checkWrite });
     return crypto.createHash("sha256").update(stdout).digest("hex");
   }
 

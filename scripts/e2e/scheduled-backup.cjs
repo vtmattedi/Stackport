@@ -102,6 +102,7 @@ function query(name, sql) {
     const preview = await inspectFull(passphrase, destination);
     assert.equal(preview.projects.length, 1);
     assert.ok(preview.findings.some((finding) => finding.message.includes('_custom_database')));
+    assert.ok(preview.findings.some((finding) => finding.message.includes('copied online')));
 
     restoreDeps.engine = async () => helper;
     restoreDeps.publish = async () => undefined;

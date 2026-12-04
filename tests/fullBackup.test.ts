@@ -44,6 +44,7 @@ class FakeDocker implements FullBackupVolumeEngine {
   }
   async importTar(source: VolumeSource, file: string): Promise<void> { this.volumes.set(this.key(source), JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, string>); }
   async treeDigest(source: VolumeSource): Promise<string> { return crypto.createHash("sha256").update(JSON.stringify(this.volumes.get(this.key(source)) ?? {})).digest("hex"); }
+  stagedTreeDigest?: FullBackupVolumeEngine["stagedTreeDigest"];
   async remove(source: VolumeSource): Promise<void> { this.volumes.delete(this.key(source)); }
 }
 
@@ -96,7 +97,7 @@ async function until<T>(read: () => T | null | Promise<T | null>, what: string):
   }
 }
 
-test("a scheduled full backup rejects a changing volume without stopping the project or allocating a verification volume", async () => {
+test("a scheduled full backup rejects a staged volume mismatch even when the live volume returns to its original contents", async () => {
   const { getDatabase } = await import("../src/config/database");
   const db = getDatabase();
   const id = Number(db.prepare("INSERT INTO projects (name, source_type) VALUES ('Online copy', 'github')").run().lastInsertRowid);
@@ -108,12 +109,20 @@ test("a scheduled full backup rejects a changing volume without stopping the pro
   docker.running.add(composeName);
   docker.stopContainers = async () => assert.fail("Scheduled backups must keep production online");
   docker.importTar = async () => assert.fail("Verification must not create a second volume");
+  docker.stagedTreeDigest = async (target, file, checkWrite) => {
+    assert.equal(target.kind, "bind");
+    const staged = fs.readFileSync(file);
+    checkWrite(staged.length);
+    assert.equal(JSON.parse(staged.toString()).database, "changed during capture");
+    return crypto.createHash("sha256").update(staged).digest("hex");
+  };
   const exportTar = docker.exportTar.bind(docker);
   let strict: boolean | undefined;
   docker.exportTar = async (source, file, checkWrite, options) => {
     strict = options?.strict;
+    docker.volumes.set(bind, { "database": "changed during capture" });
     const archived = await exportTar(source, file, checkWrite, options);
-    docker.volumes.set(bind, { "database": "after" });
+    docker.volumes.set(bind, { "database": "before" });
     return archived;
   };
   saveBackupSettings(db, { passphrase: PASS, b2: { region: "us-west-004", bucket: "fixture-bucket", prefix: "backup", keyId: "test-id", applicationKey: "test-key" } }, Date.now());

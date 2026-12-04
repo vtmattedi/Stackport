@@ -6,9 +6,11 @@ import type Database from "better-sqlite3";
 import { getDatabase } from "../../config/database";
 import { FULL_BACKUP_MAX_UPLOAD_BYTES } from "../../shared/backupLimits";
 import { auditLog, logger } from "../../shared/logger";
+import { rebasePath } from "../../shared/hostPath";
 import { actionRegistry, projectRepoKey } from "../actions/registry";
 import { healthChecker } from "../deployments/health";
 import { composeProject, getProjectById } from "../deployments/operations";
+import { currentVolumeRoots } from "../deployments/compose/managedVolumes";
 import { expectedComposeProjectName } from "../projects/workspace";
 import { packageVersion } from "../maintenance/version";
 import { ArchiveWriter } from "./archive";
@@ -25,8 +27,7 @@ import { DockerVolumeEngine, type FullBackupVolumeEngine } from "./volumeEngine"
  * restore from its dashboard. Inside it, `full.json` comes first and says what the parts are; each part is itself a sealed archive made with the same passphrase,
  * so a part can be checked and used on its own.
  *
- * Projects are copied one at a time: each is stopped (automation paused), archived with its volumes verified, and started again, so the downtime of a project is
- * the time its own copy takes. The projects stopped are recorded as they are stopped, so a restart in the middle gives them back (`reconcileFullBackups`).
+ * Projects are copied one at a time. Scheduled runs verify staged archives online. Manual runs stop each project and record its original state so a restart can recover it.
  */
 
 export const FULL_FORMAT = 1;
@@ -245,7 +246,7 @@ async function run(id: string, passphrase: string, engine: FullBackupVolumeEngin
         name: `parts/project-${project.id}.spbackup`, size: fs.statSync(partPath).size, sha256: await sha256Backup(partPath),
         id: project.id, projectName: project.name, wasRunning: original.wasRunning, paused: original.paused, digest: manifest.digest, hostnames: manifest.hostnames, auth: authOf(project.id, db),
         storageNotes: [
-          ...(scheduled && original.wasRunning && manifest.content.volumes?.length ? ["Project volumes were copied online and the staged files were verified. Check application data consistency before starting the restored project."] : []),
+          ...(manifest.onlineCopy && manifest.content.volumes?.length ? ["Project volumes were copied online and the staged files were verified. Check application data consistency before starting the restored project."] : []),
           ...(manifest.content.volumes ?? []).flatMap((volume) => volume.nameSuffix === undefined ? [] :
             [`Volume "${volume.key}" is restored with the new project's Compose prefix and suffix "_${volume.nameSuffix}". If its Compose file uses a literal name, update it to the restored volume's name before starting the project.`]),
         ],
@@ -335,6 +336,19 @@ export async function reconcileFullBackups(db: Database.Database = getDatabase()
       const problems: string[] = [];
       const quiesced = JSON.parse(r.quiesced_json) as Record<string, Original>;
       const engine = await fullDeps.engine().catch(() => null);
+      const work = workDir(r.id);
+      if (r.scheduled && fs.existsSync(work)) {
+        const { containerDataRoot, hostDataRoot } = currentVolumeRoots();
+        // A host crash can leave files owned by the workload in the verification tree.
+        for (const dir of fs.readdirSync(work, { withFileTypes: true })) {
+          if (!dir.isDirectory() || !dir.name.startsWith(".project-export-")) continue;
+          const staging = path.join(work, dir.name);
+          for (const entry of fs.readdirSync(staging, { withFileTypes: true })) {
+            if (!entry.isDirectory() || !entry.name.startsWith("verify-")) continue;
+            await engine?.remove({ kind: "bind", hostPath: rebasePath(path.join(staging, entry.name), containerDataRoot, hostDataRoot) });
+          }
+        }
+      }
       for (const [projectId, original] of Object.entries(quiesced)) {
         const problem = await new Promise<string | null>((resolve) => {
           const slot = actionRegistry.tryStart(projectRepoKey(Number(projectId)), "backup-recovery", { projectId: Number(projectId), triggeredBy: "backup" }, async () => {
@@ -347,9 +361,9 @@ export async function reconcileFullBackups(db: Database.Database = getDatabase()
         if (problem) problems.push(problem);
         else { delete quiesced[String(projectId)]; setQuiesced(r.id, quiesced, db); }
       }
+      fs.rmSync(work, { recursive: true, force: true });
       db.prepare("UPDATE full_backups SET state = 'failed', error = ?, quiesced_json = ?, updated_at = ? WHERE id = ?")
         .run(r.state === "failed" && r.error ? r.error : `Interrupted by a restart.${problems.length ? ` ${problems.join(" ")}` : r.scheduled ? "" : " Every project was given back."}`, JSON.stringify(quiesced), now(), r.id);
-      fs.rmSync(workDir(r.id), { recursive: true, force: true });
       auditLog("system", "full-backup.interrupted", r.id, problems.length ? "fail" : "ok", { problems });
     } finally {
       inFlight.delete(r.id);
