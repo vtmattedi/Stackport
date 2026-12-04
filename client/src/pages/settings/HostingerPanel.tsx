@@ -50,7 +50,7 @@ export function HostingerPanel({ settings, reload }: { settings: HostingerSettin
         </Stack>
       </form>
       {settings.enabled && settings.vpsId && <Stack gap={2} className="mt-4">
-        <Hint>{usage?.coverage ? `${usage.hostname} · ${usage.period} UTC · ${((usage.incomingBytes + usage.outgoingBytes) * 100 / usage.allowanceBytes).toFixed(1)}% estimated usage · ${settings.usageError ? "last complete check" : "checked"} ${new Date(usage.observedAt).toLocaleString()}` : "Waiting for traffic samples covering the UTC month to date."}</Hint>
+        <Hint>{usage?.coverage ? `${usage.hostname} · ${usage.period} UTC · ${((usage.incomingBytes + usage.outgoingBytes) * 100 / usage.allowanceBytes).toFixed(1)}% estimated usage · ${settings.usageError ? "last complete check" : "checked"} ${new Date(usage.observedAt).toLocaleString()}` : `Traffic estimate unavailable for ${settings.currentPeriod} UTC. Waiting for samples covering the month to date.`}</Hint>
         {usage?.coverage && <Hint>{((usage.incomingBytes + usage.outgoingBytes) / 1e9).toLocaleString(undefined, { maximumFractionDigits: 1 })} GB transferred of {(usage.allowanceBytes / 1e9).toLocaleString()} GB · samples {new Date(usage.coverage.from).toLocaleString()} to {new Date(usage.coverage.through).toLocaleString()} · alerts at 50%, 75% and 90%</Hint>}
         {settings.usageError && <Hint>{settings.usageError}</Hint>}
       </Stack>}

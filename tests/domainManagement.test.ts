@@ -50,18 +50,73 @@ test("DNS approvals are single use and bound to the actor, zone, and provider st
   const requested = { ...change, values: [...change.values] };
   let records: DnsRecordSet[] = [{ name: "mail", type: "A", ttl: 3600, values: ["192.0.2.1"] }];
   let writes = 0;
-  const manager = new DnsManager(() => ({ name: "example.test", version: "1", provider: { list: async () => records, apply: async () => { writes++; } } }));
+  const manager = new DnsManager(() => ({ name: "example.test", version: "1", provider: { list: async () => records, apply: async () => {
+    writes++;
+    records = [{ name: "mail", type: "A", ttl: 3600, values: ["192.0.2.2"] }];
+  } } }));
   const preview = await manager.preview(1, "token:owner", requested, false);
   assert.equal(preview.previous, undefined);
   assert.match(preview.warning, /extreme care/i);
   await assert.rejects(manager.approve(1, "admin:other", preview.confirmationId), /invalid/);
   await assert.rejects(manager.approve(2, "token:owner", preview.confirmationId), /invalid/);
-  assert.deepEqual(await manager.approve(1, "token:owner", preview.confirmationId), { applied: true });
+  assert.deepEqual(await manager.approve(1, "token:owner", preview.confirmationId), { outcome: "applied" });
   await assert.rejects(manager.approve(1, "token:owner", preview.confirmationId), /invalid/);
   const stale = await manager.preview(1, "token:owner", requested);
   records = [{ name: "mail", type: "A", ttl: 3600, values: ["192.0.2.3"] }];
   await assert.rejects(manager.approve(1, "token:owner", stale.confirmationId), /changed/);
   assert.equal(writes, 1);
+});
+
+test("DNS approval reconciles a lost write response, a no-op and a conflict without replaying writes", async () => {
+  let writes = 0;
+  const mx = { name: "@", type: "MX", ttl: 3600, values: ["10 inbound.example.test."] };
+  const initial = { name: "mail", type: "A", ttl: 3600, values: ["192.0.2.1"] };
+  const request = { operation: "replace" as const, ...initial, type: "A" as const, values: ["192.0.2.2"] };
+  let actual = initial;
+  let mode: "lost-response" | "noop" | "conflict" = "lost-response";
+  const manager = new DnsManager(() => ({ name: "example.test", version: "1", provider: {
+    list: async () => [mx, actual],
+    apply: async (_zone, change) => {
+      writes++;
+      assert.deepEqual(change, request);
+      if (mode === "noop") return;
+      actual = { ...initial, values: mode === "lost-response" ? request.values : ["192.0.2.3"] };
+      if (mode === "lost-response") throw new Error("response timed out");
+    },
+  } }));
+  for (const [behavior, expected] of [["lost-response", "applied"], ["noop", "unknown"], ["conflict", "conflict"]] as const) {
+    mode = behavior;
+    actual = initial;
+    const { confirmationId } = await manager.preview(1, "admin:test", request);
+    assert.deepEqual(await manager.approve(1, "admin:test", confirmationId), { outcome: expected });
+    assert.deepEqual((await manager.list(1))[0], mx);
+  }
+  assert.equal(writes, 3);
+});
+
+test("DNS preview limits precede provider reads and preserve local administrator capacity", async () => {
+  const token = createApiToken({ name: "busy-token", dnsWriteConfirmed: true }).record.id;
+  const other = createApiToken({ name: "another-token", dnsWriteConfirmed: true }).record.id;
+  let reads = 0;
+  const manager = new DnsManager(() => ({ name: "example.test", version: "1", provider: {
+    list: async () => { reads++; return []; }, apply: async () => assert.fail("Request queue must never write"),
+  } }));
+  const change = { operation: "replace" as const, type: "A" as const, name: "www", ttl: 60, values: ["192.0.2.1"] };
+  const previews = await Promise.all(Array.from({ length: 10 }, () => manager.preview(1, "token:busy", change, false, token)));
+  await assert.rejects(manager.preview(1, "token:busy", change, false, token), /too many/i);
+  assert.equal(reads, 10);
+  await manager.preview(1, "admin:test", change);
+  await manager.preview(1, "token:other", change, false, other);
+  for (const preview of previews) manager.reject(1, "admin:test", preview.confirmationId);
+  await assert.rejects(manager.approve(1, "admin:test", previews[0]!.confirmationId), /invalid/);
+  for (let i = 0; i < 10; i++) {
+    const preview = await manager.preview(1, "token:busy", change, false, token);
+    manager.reject(1, "admin:test", preview.confirmationId);
+  }
+  await assert.rejects(manager.preview(1, "token:busy", change, false, token), /creation limit/i);
+  assert.equal(reads, 22);
+  revokeApiToken(other);
+  assert.deepEqual(manager.pendingApprovals(), []);
 });
 
 test("a DNS write token can request a change but only the local admin can approve it", async (t) => {
@@ -72,10 +127,11 @@ test("a DNS write token can request a change but only the local admin can approv
   const writer = createApiToken({ name: "approval writer", dnsWriteConfirmed: true });
   const originalFetch = globalThis.fetch;
   let writes = 0;
+  let address = "192.0.2.1";
   t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
     if (!url.startsWith("https://developers.hostinger.com/")) return originalFetch(url, init);
-    if (init?.method === "PUT") { writes++; return new Response(null, { status: 204 }); }
-    return Response.json([{ name: "mail", type: "A", ttl: 3600, records: [{ content: "192.0.2.1" }] }]);
+    if (init?.method === "PUT") { writes++; address = "192.0.2.2"; return new Response(null, { status: 204 }); }
+    return Response.json([{ name: "mail", type: "A", ttl: 3600, records: [{ content: address }] }]);
   });
   const call = (route: string, token: string, data?: unknown) => fetch(`${base}${route}`, {
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, method: data ? "POST" : "GET", body: data ? JSON.stringify(data) : undefined,
@@ -86,11 +142,12 @@ test("a DNS write token can request a change but only the local admin can approv
   assert.equal(preview.previous, undefined);
   const approval = { confirmationId: preview.confirmationId };
   assert.equal((await call(`${prefix}/confirm`, writer.token, approval)).status, 401);
+  assert.equal((await call(`${prefix}/reject`, writer.token, approval)).status, 401);
   assert.equal((await call("/approvals", writer.token)).status, 401);
   assert.equal(writes, 0);
   const queue = await (await call("/approvals", admin)).json() as { approvals: { confirmationId: string; change: unknown; previous: { values: string[] } }[] };
   assert.deepEqual(queue.approvals.map(({ confirmationId, change, previous }) => [confirmationId, change, previous.values]), [[preview.confirmationId, change, ["192.0.2.1"]]]);
-  assert.equal((await call(`${prefix}/confirm`, admin, approval)).status, 200);
+  assert.deepEqual(await (await call(`${prefix}/confirm`, admin, approval)).json(), { outcome: "applied" });
   assert.equal((await call(`${prefix}/confirm`, admin, approval)).status, 409);
   const revokedRequest = await (await call(`${prefix}/preview`, writer.token, change)).json() as { confirmationId: string };
   revokeApiToken(writer.record.id);
@@ -152,4 +209,10 @@ test("quota thresholds are persisted once per VPS and month, and failed samples 
   await monitor.refresh();
   assert.deepEqual(getHostingerSettings().usage, lastGood);
   assert.match(getHostingerSettings().usageError ?? "", /503/);
+  t.mock.timers.setTime(Date.parse("2027-01-01T00:00:00Z"));
+  assert.equal(getHostingerSettings().currentPeriod, "2027-01");
+  assert.equal(getHostingerSettings().usage, null);
+  await monitor.refresh();
+  assert.equal(getHostingerSettings().usage, null);
+  assert.equal(getDatabase().prepare("SELECT COUNT(*) FROM hostinger_quota_alerts").pluck().get(), 3);
 });

@@ -17,7 +17,7 @@ interface HostingerSettingsRow {
   token_enc: string | null; enabled: number; vps_id: number | null; revision: number; usage_json: string | null; usage_error: string | null;
 }
 
-interface HostingerSettings { enabled: boolean; hasToken: boolean; vpsId: number | null; usage: TrafficUsage | null; usageError: string | null }
+interface HostingerSettings { enabled: boolean; hasToken: boolean; vpsId: number | null; currentPeriod: string; usage: TrafficUsage | null; usageError: string | null }
 
 export function hostingerSettingsRow(): HostingerSettingsRow {
   return getDatabase().prepare("SELECT * FROM hostinger_settings WHERE id = 1").get() as HostingerSettingsRow;
@@ -26,7 +26,9 @@ export function hostingerSettingsRow(): HostingerSettingsRow {
 export function getHostingerSettings(): HostingerSettings {
   const row = hostingerSettingsRow();
   const usage = row.usage_json ? JSON.parse(row.usage_json) as TrafficUsage : null;
-  return { enabled: Boolean(row.enabled), hasToken: !!row.token_enc, vpsId: row.vps_id, usage: usage?.coverage ? usage : null, usageError: row.usage_error };
+  const currentPeriod = new Date().toISOString().slice(0, 7);
+  return { enabled: Boolean(row.enabled), hasToken: !!row.token_enc, vpsId: row.vps_id, currentPeriod,
+    usage: usage?.coverage && usage.period === currentPeriod ? usage : null, usageError: row.usage_error };
 }
 
 export function setHostingerSettings(input: z.infer<typeof hostingerSettingsSchema>): HostingerSettings {

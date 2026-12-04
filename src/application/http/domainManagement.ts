@@ -73,6 +73,10 @@ router.get("/approvals", requireAdminSession, (_req, res) => {
 router.post("/zones/:id/records/confirm", requireAdminSession, async (req, res) => {
   res.json(await dnsManager.approve(idSchema.parse(req.params.id), actor(req), z.object({ confirmationId: z.string().uuid() }).parse(req.body).confirmationId));
 });
+router.post("/zones/:id/records/reject", requireAdminSession, (req, res) => {
+  dnsManager.reject(idSchema.parse(req.params.id), actor(req), z.object({ confirmationId: z.string().uuid() }).parse(req.body).confirmationId);
+  res.status(204).end();
+});
 router.use((error: unknown, _req: Request, res: Response, next: NextFunction) => {
   if (error instanceof DomainManagementError) { res.status(error.status).json({ error: error.message }); return; }
   if (error instanceof z.ZodError) { res.status(400).json({ error: error.issues.map(({ path, message }) => `${path.join(".")}: ${message}`).join(". ") }); return; }

@@ -20,9 +20,12 @@ export function useApproveDnsChange() {
         <span className="break-all">{change.operation === "replace" ? `New values ${change.values.join(", ")} (TTL ${change.ttl}s)` : "The entire record set will be removed."}</span>
       </Stack>, confirmLabel: "Apply DNS change", destructive: true }))) return;
     try {
-      await api.confirmDnsChange(zoneId, preview.confirmationId);
+      const { outcome } = await api.confirmDnsChange(zoneId, preview.confirmationId);
       await queries.invalidateQueries({ queryKey: ["dns-records", zoneId] });
-      notify.success("DNS change applied.");
+      if (outcome === "applied") notify.success("DNS change verified.");
+      else throw new Error(outcome === "conflict"
+        ? "The provider returned a different record set. Review the current records before making another change."
+        : "The provider did not confirm the requested state. Check the current records before trying again.");
     } finally { await queries.invalidateQueries({ queryKey: ["dns-approvals"] }); }
   };
 }
@@ -40,10 +43,17 @@ export function DnsApprovals() {
           <strong>{request.domain} · {request.change.name} {request.change.type}</strong>
           <Hint>Requested by {request.requestedBy}. Expires {new Date(request.expiresAt).toLocaleTimeString()}.</Hint>
         </div>
-        <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => {
+        <div className="flex gap-2">
+          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => {
           setBusy(true);
           void approve(request.zoneId, request).catch((error) => notify.error(error, "DNS change")).finally(() => setBusy(false));
-        }}>Review change</Button>
+          }}>Review change</Button>
+          <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => {
+            setBusy(true);
+            void api.rejectDnsChange(request.zoneId, request.confirmationId).then(() => notify.success("DNS request rejected."))
+              .catch((error) => notify.error(error, "DNS request")).finally(async () => { await query.refetch(); setBusy(false); });
+          }}>Reject</Button>
+        </div>
       </div>)}
     </Stack>
   </section>;

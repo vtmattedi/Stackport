@@ -328,7 +328,8 @@ export const api = {
   listDnsRecords: (id: number) => request<{ records: DnsRecord[] }>(`/domain-management/zones/${id}/records`),
   previewDnsChange: (id: number, change: DnsChange) => request<DnsPreview>(`/domain-management/zones/${id}/records/preview`, { method: "POST", body: JSON.stringify(change) }),
   listDnsApprovals: () => request<{ approvals: DnsApproval[] }>("/domain-management/approvals"),
-  confirmDnsChange: (id: number, confirmationId: string) => request<{ applied: boolean }>(`/domain-management/zones/${id}/records/confirm`, { method: "POST", body: JSON.stringify({ confirmationId }) }),
+  confirmDnsChange: (id: number, confirmationId: string) => request<{ outcome: "applied" | "unknown" | "conflict" }>(`/domain-management/zones/${id}/records/confirm`, { method: "POST", body: JSON.stringify({ confirmationId }) }),
+  rejectDnsChange: (id: number, confirmationId: string) => request<void>(`/domain-management/zones/${id}/records/reject`, { method: "POST", body: JSON.stringify({ confirmationId }) }),
   login: (username: string, password: string) =>
     request<{ expiresInHours: number; maxHours: number }>(
       "/auth/login",
