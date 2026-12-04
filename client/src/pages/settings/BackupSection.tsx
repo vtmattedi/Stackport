@@ -254,7 +254,7 @@ function RestoreCard({ showProviders }: { showProviders: () => void }) {
 /** Settings > Backup: scheduled archives, manual full backups, and full restores. */
 export default function BackupSection() {
   const [params, setParams] = useSearchParams();
-  const tab = params.get("backupTab") ?? "manual";
+  const tab = params.get("backupTab") ?? "automatic";
   const setTab = (value: string) => setParams((previous) => {
     const next = new URLSearchParams(previous);
     next.set("backupTab", value);
@@ -262,11 +262,11 @@ export default function BackupSection() {
   }, { replace: true });
   const showProviders = () => setTab("external");
   return (
-    <Tabs value={["manual", "automatic", "external", "restore"].includes(tab) ? tab : "manual"} onValueChange={setTab}>
+    <Tabs value={["manual", "automatic", "external", "restore"].includes(tab) ? tab : "automatic"} onValueChange={setTab}>
       <TabsList aria-label="Backup settings" className="grid! h-auto! w-full! grid-cols-2 gap-1 sm:w-fit! sm:grid-cols-4">
-        <TabsTrigger className="min-h-8" value="manual">Manual backup</TabsTrigger>
         <TabsTrigger className="min-h-8" value="automatic">Automatic backup</TabsTrigger>
         <TabsTrigger className="min-h-8" value="external">External providers</TabsTrigger>
+        <TabsTrigger className="min-h-8" value="manual">Manual backup</TabsTrigger>
         <TabsTrigger className="min-h-8" value="restore">Restore</TabsTrigger>
       </TabsList>
       <TabsContent value="manual"><FullBackupCard /></TabsContent>

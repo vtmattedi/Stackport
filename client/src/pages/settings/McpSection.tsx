@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { Copy, KeyRound, Loader, Plus, Search, Unplug, Wrench } from "lucide-react";
 import { AppSelect } from "../../components/AppSelect";
 import { useConfirm } from "../../components/ConfirmDialog";
@@ -322,11 +323,17 @@ export default function McpSection() {
                 title="Allow reading deployment action logs"
                 hint="Build, deploy, pull, and certificate output can contain sensitive data."
               />
-              {!scoped && <>
-                <CheckRow control={<Switch checked={dnsRead} onCheckedChange={setDnsRead} />} title="Allow DNS reads" />
-                <CheckRow control={<Switch checked={dnsWrite} onCheckedChange={setDnsWrite} />} title="Allow DNS writes" hint="Possible danger. Use with extreme care." />
-              </>}
             </div>
+            <fieldset className="min-w-0 basis-full rounded-md border border-border px-3 pb-3">
+              <legend className="px-1 text-sm font-semibold">DNS permissions</legend>
+              {scoped ? <Hint>DNS permissions require an all-projects token because zones are shared.</Hint> : <>
+                <CheckRow control={<Switch checked={dnsRead} onCheckedChange={setDnsRead} />} title="Allow DNS reads"
+                  hint="List records in DNS-enabled domains through the API or MCP." />
+                <CheckRow control={<Switch checked={dnsWrite} onCheckedChange={setDnsWrite} />} title="Allow DNS writes"
+                  hint="Possible danger. Use with extreme care. This token can request record changes." />
+                <Hint>Review each request in <Link className="ext-link" to="/settings/domains?domainTab=dns">DNS approvals</Link>.</Hint>
+              </>}
+            </fieldset>
             <Button type="submit" disabled={creating || !name.trim()}>
               {creating ? <Loader size={13} className="spin" /> : <Plus size={13} />}
               Create token
