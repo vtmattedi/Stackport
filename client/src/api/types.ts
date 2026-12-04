@@ -519,7 +519,7 @@ export interface McpToolInfo {
   name: string;
   title: string;
   description: string;
-  scope: "read" | "write" | "logs" | "action_logs";
+  scope: "read" | "write" | "logs" | "action_logs" | "dns_read" | "dns_write";
   destructive: boolean;
   twoStep: boolean;
   parameters: { name: string; type: string; required: boolean; description: string }[];
@@ -892,7 +892,7 @@ export interface NotificationConfig {
   updatedAt: string | null;
 }
 
-export type PushEventType = "health_check" | "deploy_blocked" | "deploy_unhealthy" | "rollback_failed" | "rollback_recovered" | "system_update_failed" | "certificate_expiring" | "certificate_renewal_failed" | "backup_failed";
+export type PushEventType = "health_check" | "deploy_blocked" | "deploy_unhealthy" | "rollback_failed" | "rollback_recovered" | "system_update_failed" | "certificate_expiring" | "certificate_renewal_failed" | "backup_failed" | "hostinger_traffic_quota";
 export interface PushConfig {
   identityError?: string | null;
   supported: boolean;

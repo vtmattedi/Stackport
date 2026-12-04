@@ -18,6 +18,7 @@ const EVENTS: { type: PushEventType; label: string }[] = [
   { type: "rollback_recovered", label: "Automatic rollback restored service" },
   { type: "system_update_failed", label: "Stackport update failed" },
   { type: "backup_failed", label: "Backup or offsite upload failed" },
+  { type: "hostinger_traffic_quota", label: "Hostinger VPS traffic quota" },
   { type: "certificate_expiring", label: "A certificate is about to expire" },
   { type: "certificate_renewal_failed", label: "Certificate renewal failed" },
 ];

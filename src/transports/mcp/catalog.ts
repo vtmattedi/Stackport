@@ -21,7 +21,7 @@ export interface McpToolInfo {
   title: string;
   description: string;
   /** The least a token needs to see the tool. */
-  scope: "read" | "write" | "logs" | "action_logs";
+  scope: "read" | "write" | "logs" | "action_logs" | "dns_read" | "dns_write";
   /** Marked destructive: it changes or interrupts something. Every write tool is. */
   destructive: boolean;
   /** Takes two calls: the first only says what would happen, the second (with the id it returned) does it. */
@@ -50,13 +50,15 @@ async function listFor(scopes: ApiToken["scopes"]) {
   finally { await client.close(); await server.close(); }
 }
 
-const order = { read: 0, logs: 1, action_logs: 2, write: 3 } as const;
+const order = { read: 0, logs: 1, action_logs: 2, write: 3, dns_read: 4, dns_write: 5 } as const;
 
 export async function listMcpTools(): Promise<McpToolInfo[]> {
   const readNames = new Set((await listFor(["read"])).map((tool) => tool.name));
   const logNames = new Set((await listFor(["read", "logs"])).map((tool) => tool.name).filter((name) => !readNames.has(name)));
   const actionLogNames = new Set((await listFor(["read", "action_logs"])).map((tool) => tool.name));
-  const all = await listFor(["read", "write", "logs", "action_logs"]);
+  const dnsReadNames = new Set((await listFor(["read", "dns_read"])).map((tool) => tool.name));
+  const dnsWriteNames = new Set((await listFor(["read", "dns_write"])).map((tool) => tool.name));
+  const all = await listFor(["read", "write", "logs", "action_logs", "dns_read", "dns_write"]);
   return all.map((tool) => {
     const schema = tool.inputSchema as { properties?: Record<string, JsonSchemaProperty>; required?: string[] };
     const properties = schema.properties ?? {};
@@ -66,7 +68,7 @@ export async function listMcpTools(): Promise<McpToolInfo[]> {
       name: tool.name,
       title: tool.title ?? tool.annotations?.title ?? tool.name,
       description: tool.description ?? "",
-      scope: readNames.has(tool.name) ? "read" as const : logNames.has(tool.name) ? "logs" as const : actionLogNames.has(tool.name) ? "action_logs" as const : "write" as const,
+      scope: readNames.has(tool.name) ? "read" as const : logNames.has(tool.name) ? "logs" as const : actionLogNames.has(tool.name) ? "action_logs" as const : dnsReadNames.has(tool.name) ? "dns_read" as const : dnsWriteNames.has(tool.name) ? "dns_write" as const : "write" as const,
       destructive: tool.annotations?.destructiveHint === true,
       twoStep,
       // The confirmation id is the same on every two-step tool and is explained by `twoStep`, so it is not listed as a parameter.

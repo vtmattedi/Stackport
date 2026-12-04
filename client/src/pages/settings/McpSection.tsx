@@ -41,6 +41,8 @@ function accessLabel(token: Pick<ApiToken, "scopes" | "projectGroup">): string {
   const capabilities = [token.scopes.includes("write") ? "Read and write" : "Read only"];
   if (token.scopes.includes("logs")) capabilities.push("container logs");
   if (token.scopes.includes("action_logs")) capabilities.push("deployment logs");
+  if (token.scopes.includes("dns_read")) capabilities.push("DNS read");
+  if (token.scopes.includes("dns_write")) capabilities.push("DNS write");
   const where = token.projectGroup ? `group "${token.projectGroup}"` : token.scopes.includes("write") ? "all projects" : null;
   return capabilities.join(" · ") + (where ? ` · ${where}` : "");
 }
@@ -87,7 +89,7 @@ function ConnectedApps() {
 }
 
 type ToolFilter = "all" | McpToolInfo["scope"];
-const TOOL_SCOPES = { read: "Read", write: "Write", logs: "Container logs", action_logs: "Deployment logs" } as const;
+const TOOL_SCOPES = { read: "Read", write: "Write", logs: "Container logs", action_logs: "Deployment logs", dns_read: "DNS read", dns_write: "DNS write" } as const;
 
 /** The tools the endpoint offers, read back from the server so the list is what a client really gets. Closed by default: it is reference material. */
 function ToolExplorer() {
@@ -192,9 +194,12 @@ export default function McpSection() {
   const [scope, setScope] = useState("read");
   const [logs, setLogs] = useState(false);
   const [actionLogs, setActionLogs] = useState(false);
+  const [dnsRead, setDnsRead] = useState(false);
+  const [dnsWrite, setDnsWrite] = useState(false);
   const [group, setGroup] = useState(ALL_PROJECTS);
   const groupNames = useSystemSelector((snap) => (snap.projects ?? []).map((project) => project.groupName), sameGroups);
   const groups = [...new Set(groupNames.filter((name): name is string => !!name))].sort((a, b) => a.localeCompare(b));
+  const scoped = (scope === "write" || logs || actionLogs) && group !== ALL_PROJECTS;
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<{ token: string; name: string } | null>(null);
 
@@ -217,16 +222,21 @@ export default function McpSection() {
     e.preventDefault();
     setCreating(true);
     try {
+      if (!scoped && dnsRead && !(await confirm({ title: "Grant DNS read access?", description: "This token can read DNS records across enabled domains.", confirmLabel: "Grant DNS read" }))) return;
+      if (!scoped && dnsWrite && !(await confirm({ title: "Grant DNS write access?", description: "Possible danger. Use with extreme care. This token can replace or delete DNS record sets on enabled domains.", confirmLabel: "Grant DNS write", destructive: true }))) return;
       const result = await api.createApiToken(
         name.trim(),
         expiry === "never" ? null : Number(expiry),
         scope === "write" ? "write" : "read",
-        (scope === "write" || logs || actionLogs) && group !== ALL_PROJECTS ? group : null,
+        scoped ? group : null,
         logs,
         actionLogs,
+        { dnsReadConfirmed: !scoped && dnsRead, dnsWriteConfirmed: !scoped && dnsWrite },
       );
       setCreated({ token: result.token, name: result.record.name });
       setName("");
+      setDnsRead(false);
+      setDnsWrite(false);
       void load();
     } catch (err) {
       notify.error(err, "Couldn't create the token");
@@ -312,6 +322,10 @@ export default function McpSection() {
                 title="Allow reading deployment action logs"
                 hint="Build, deploy, pull, and certificate output can contain sensitive data."
               />
+              {!scoped && <>
+                <CheckRow control={<Switch checked={dnsRead} onCheckedChange={setDnsRead} />} title="Allow DNS reads" />
+                <CheckRow control={<Switch checked={dnsWrite} onCheckedChange={setDnsWrite} />} title="Allow DNS writes" hint="Possible danger. Use with extreme care." />
+              </>}
             </div>
             <Button type="submit" disabled={creating || !name.trim()}>
               {creating ? <Loader size={13} className="spin" /> : <Plus size={13} />}

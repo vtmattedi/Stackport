@@ -1,3 +1,4 @@
+import type { DnsApproval, DnsChange, DnsPreview, DnsRecord, DnsZone, DomainSearchResult, HostingerSettings, VerificationResult } from "./domainManagement";
 import type {
   AuditLogQuery,
   RevisionPreview,
@@ -316,6 +317,18 @@ function buildQuery(params: object): string {
 }
 
 export const api = {
+  getHostinger: () => request<HostingerSettings>("/domain-management/hostinger"),
+  saveHostinger: (settings: { enabled: boolean; token?: string | null; vpsId: number | null }) =>
+    request<HostingerSettings>("/domain-management/hostinger", { method: "PUT", body: JSON.stringify(settings) }),
+  refreshHostinger: () => request<HostingerSettings>("/domain-management/hostinger/refresh", { method: "POST" }),
+  listDnsZones: () => request<{ zones: DnsZone[] }>("/domain-management/zones"),
+  setDnsZone: (id: number, enabled: boolean) => request<{ zones: DnsZone[] }>(`/domain-management/zones/${id}`, { method: "PUT", body: JSON.stringify({ enabled }) }),
+  verifyHostingerDomain: (id: number) => request<VerificationResult>(`/domain-management/zones/${id}/verify`, { method: "POST" }),
+  searchHostingerDomains: (domain: string, tlds: string[]) => request<{ results: DomainSearchResult[] }>("/domain-management/search", { method: "POST", body: JSON.stringify({ domain, tlds }) }),
+  listDnsRecords: (id: number) => request<{ records: DnsRecord[] }>(`/domain-management/zones/${id}/records`),
+  previewDnsChange: (id: number, change: DnsChange) => request<DnsPreview>(`/domain-management/zones/${id}/records/preview`, { method: "POST", body: JSON.stringify(change) }),
+  listDnsApprovals: () => request<{ approvals: DnsApproval[] }>("/domain-management/approvals"),
+  confirmDnsChange: (id: number, confirmationId: string) => request<{ applied: boolean }>(`/domain-management/zones/${id}/records/confirm`, { method: "POST", body: JSON.stringify({ confirmationId }) }),
   login: (username: string, password: string) =>
     request<{ expiresInHours: number; maxHours: number }>(
       "/auth/login",
@@ -487,8 +500,8 @@ export const api = {
     request<ProjectDeploy[]>(`/projects/${projectId}/deploys`),
   listApiTokens: () => request<ApiToken[]>("/api-tokens"),
   listMcpTools: () => request<{ tools: McpToolInfo[] }>("/api-tokens/tools"),
-  createApiToken: (name: string, expiresInDays: number | null, scope: "read" | "write" | "status" = "read", projectGroup: string | null = null, logs = false, actionLogs = false) =>
-    request<{ token: string; record: ApiToken }>("/api-tokens", { method: "POST", body: JSON.stringify({ name, expiresInDays, scope, projectGroup, logs, actionLogs }) }),
+  createApiToken: (name: string, expiresInDays: number | null, scope: "read" | "write" | "status" = "read", projectGroup: string | null = null, logs = false, actionLogs = false, dns?: { dnsReadConfirmed: boolean; dnsWriteConfirmed: boolean }) =>
+    request<{ token: string; record: ApiToken }>("/api-tokens", { method: "POST", body: JSON.stringify({ name, expiresInDays, scope, projectGroup, logs, actionLogs, ...dns }) }),
   revokeApiToken: (id: number) => request<void>(`/api-tokens/${id}`, { method: "DELETE" }),
   getOAuthRequest: (id: string) => request<OAuthRequestInfo>(`/oauth/requests/${encodeURIComponent(id)}`),
   approveOAuthRequest: (id: string, grant: { scope: "read" | "write"; logs: boolean; actionLogs: boolean; projectGroup: string | null; confirmHost?: string }) =>

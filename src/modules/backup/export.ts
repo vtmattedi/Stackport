@@ -49,6 +49,8 @@ export function scrubDatabase(db: Database.Database, level: BackupLevel): ScrubR
       } else if (table === "api_tokens") {
         // Tokens an OAuth client holds are credentials that expire within the hour; only the tokens an admin created are kept.
         db.exec("DELETE FROM api_tokens WHERE oauth_client_id IS NOT NULL");
+      } else if (table === "hostinger_settings") {
+        db.exec("UPDATE hostinger_settings SET usage_json = NULL, usage_error = NULL");
       } else if (table === "tcp_exposures" && tables.includes("project_certificates")) {
         db.exec("DELETE FROM tcp_exposures WHERE proxy_protocol <> 'off' OR pending_spec IS NOT NULL");
       }

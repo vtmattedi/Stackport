@@ -12,6 +12,7 @@ import { registerActionLogTool, registerLogTools } from "./logTools";
 import { registerWriteTools } from "./writeTools";
 import { registerSetupReadTools, registerSetupWriteTools } from "./setupTools";
 import { registerActionStatusTools } from "./actionTools";
+import { registerDnsTools } from "./dnsTools";
 import { packageVersion } from "../../modules/maintenance/version";
 
 /**
@@ -37,7 +38,7 @@ function notFound(message: string): CallToolResult {
 
 export function buildMcpServer(token: ApiToken): McpServer {
   const server = new McpServer({ name: "stackport", version: packageVersion() }, {
-    instructions: "Tools whose description starts with DESTRUCTIVE: change, interrupt or remove something that is running or overwrite stored data. Do not call one unless the user has asked for that change. Each takes two calls: the first only describes what would happen; show that to the user and call again with the confirmationId only after they agree.",
+    instructions: "Tools whose description starts with DESTRUCTIVE: can change or interrupt running services or overwrite data. Only use them when the user asks for the change. For project changes, show the preview and use its confirmationId only after the user agrees. DNS requests are applied by a signed-in administrator under Settings → Domains.",
   });
   const actor = `token:${token.name}#${token.id}`;
   const audit = (tool: string, meta: Record<string, unknown> = {}): void =>
@@ -169,6 +170,7 @@ export function buildMcpServer(token: ApiToken): McpServer {
 
   registerSetupReadTools(server, token);
   registerActionStatusTools(server, token);
+  registerDnsTools(server, token);
   if (token.scopes.includes("write")) {
     registerWriteTools(server, token);
     registerSetupWriteTools(server, token);

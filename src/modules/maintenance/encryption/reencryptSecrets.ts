@@ -10,6 +10,7 @@ export interface SecretColumn { table: string; column: string; idColumn: string;
 /** Every column that holds a ciphertext. A column added elsewhere must be listed here, or
  *  it keeps its old key after a rotation. */
 export const SECRET_COLUMNS: SecretColumn[] = [
+  { table: "hostinger_settings", column: "token_enc", idColumn: "id", label: "Hostinger API token" },
   { table: "credentials", column: "secret_enc", idColumn: "id", label: "Credentials (GitHub tokens, API keys, webhook secrets)" },
   { table: "projects", column: "hook_secret_enc", idColumn: "id", label: "GitHub webhook secrets" },
   { table: "project_env_files", column: "variables_enc", idColumn: "id", label: "Managed env values" },
