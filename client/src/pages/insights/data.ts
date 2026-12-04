@@ -17,13 +17,13 @@ const NO_DEPLOY_METRICS: MetricsData = {
 };
 
 export function useDeployMetrics() {
-  const { days } = useInsights();
+  const { hours } = useInsights();
   const { isScoped, projectIds } = useScope();
   // Scoped to StackPort alone: it has no deploys or health checks of its own.
   const none = isScoped && projectIds.length === 0;
   const query = useInsightsQuery(
-    none ? null : `metrics:${days}:${projectIds.join(",")}`,
-    () => api.getMetrics(days, projectIds),
+    none ? null : `metrics:${hours}:${projectIds.join(",")}`,
+    () => api.getMetrics(undefined, projectIds, hours),
   );
   return none ? { data: NO_DEPLOY_METRICS, loading: false, error: false } : query;
 }

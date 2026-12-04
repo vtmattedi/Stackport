@@ -668,7 +668,7 @@ export const api = {
   }),
 
   // Metrics
-  getMetrics: (days?: number, projectIds?: number[]) => request<MetricsData>(`/metrics${buildQuery({ days: days ?? "", projects: projectIds?.join(",") ?? "" })}`),
+  getMetrics: (days?: number, projectIds?: number[], hours?: number) => request<MetricsData>(`/metrics${buildQuery({ days: days ?? "", hours: hours ?? "", projects: projectIds?.join(",") ?? "" })}`),
   getNginxMetrics: (params?: { period?: string; excludeServerIp?: boolean; excludeHealthChecks?: boolean }) =>
     request<NginxMetrics>(`/metrics/nginx${buildQuery(params ?? {})}`),
   getNginxLogEntries: (params?: { period?: string; excludeServerIp?: boolean; excludeHealthChecks?: boolean; host?: string; limit?: number }) =>

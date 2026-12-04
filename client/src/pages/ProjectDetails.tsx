@@ -34,7 +34,9 @@ import { jsonEqual, useSystemActions, useSystemSelector } from "../context/Syste
 import { waitForActionResult } from "../context/ActionTracker";
 import { formatShortDateTime, formatTimeAgo } from "../lib/format";
 import { parseAnsi } from "../lib/ansi";
-import { deriveProjectStatus, expectedComposeProjectName, explainProjectStatus, findProjectStack, healthMonitoredContainers, projectStatusLabel, type ProjectStatusKind } from "../lib/projectStatus";
+import { expectedComposeProjectName, explainProjectStatus, findProjectStack, healthMonitoredContainers, projectStatusLabel, type ProjectStatusKind } from "../lib/projectStatus";
+import { useLocalTelemetry } from "../hooks/useLocalTelemetry";
+import { sampleIsStale } from "../lib/homeStatus";
 import { cn } from "../lib/utils";
 import { notify } from "../lib/notify";
 import styles from "./ProjectDetails.module.scss";
@@ -68,6 +70,9 @@ function ResourceUsageCard({ projectId }: { projectId: number }) {
   const { on, off } = useSocket();
   const [history, setHistory] = useState<ProjectResourceData | null>(null);
   const [latest, setLatest] = useState<ProjectResourceData["latest"]>(null);
+  const [loadState, setLoadState] = useState<"collecting" | "ready" | "failed">("collecting");
+  const [now, setNow] = useState(Date.now);
+  const stale = latest ? sampleIsStale(latest.sampledAt, now) : false;
 
   // Latest cpu/mem/net numbers arrive live over WS the instant the sampler writes
   // them (see project:resource-sample) — no more independent client poll timer
@@ -76,25 +81,36 @@ function ResourceUsageCard({ projectId }: { projectId: number }) {
   // bucket (i.e. the previous bucket just became final), not on a fixed clock.
   useEffect(() => {
     if (!Number.isInteger(projectId) || projectId <= 0) return;
+    setLoadState("collecting");
+    setHistory(null);
+    setLatest(null);
     let cancelled = false;
     let lastBucket: number | null = null;
     const refetch = () => {
       void api.getProjectResources(projectId, 24).then((data) => {
-        if (!cancelled) { setHistory(data); setLatest(data.latest); }
-      }).catch(() => { /* non-critical */ });
+        if (!cancelled) {
+          setHistory(data);
+          setLatest((previous) => previous && (!data.latest || Date.parse(previous.sampledAt) > Date.parse(data.latest.sampledAt)) ? previous : data.latest);
+          setLoadState("ready");
+        }
+      }).catch(() => { if (!cancelled) setLoadState("failed"); });
     };
     refetch();
 
     const handler = (event: ProjectResourceSampleEvent) => {
       if (event.projectId !== projectId) return;
       setLatest(event.sample);
+      setNow(Date.now());
+      if (lastBucket === null) refetch();
       const bucket = Math.floor(new Date(event.sample.sampledAt).getTime() / (5 * 60_000));
       if (lastBucket !== null && bucket !== lastBucket) refetch();
       lastBucket = bucket;
     };
     on<ProjectResourceSampleEvent>("project:resource-sample", handler);
+    const clock = window.setInterval(() => setNow(Date.now()), 5_000);
     return () => {
       cancelled = true;
+      window.clearInterval(clock);
       off<ProjectResourceSampleEvent>("project:resource-sample", handler);
     };
   }, [projectId, on, off]);
@@ -108,12 +124,14 @@ function ResourceUsageCard({ projectId }: { projectId: number }) {
       summary={(
         <span className="mono" style={{ fontSize: 12 }}>
           {latest
-            ? `CPU ${latest.cpuPercent.toFixed(1)}% · Mem ${latest.memPercent.toFixed(1)}%`
-            : "5-min avg, last 24h"}
+            ? `${stale ? "Last sample · " : ""}CPU ${latest.cpuPercent.toFixed(1)}% · Mem ${latest.memPercent.toFixed(1)}%`
+            : loadState === "collecting" ? "Collecting samples" : loadState === "failed" ? "Samples unavailable" : "No samples yet"}
         </span>
       )}
     >
       <div className={styles.detailGrid} style={{ marginBottom: 12 }}>
+        {latest && <DetailRow label={stale ? "Last sample (stale)" : "Sampled"} value={<TimeAgo ts={latest.sampledAt} />} />}
+        {loadState === "failed" && <DetailRow label="History" value="Could not load project history" />}
         <DetailRow label="CPU" value={latest ? `${latest.cpuPercent.toFixed(1)}%` : "—"} />
         <DetailRow
           label="Memory"
@@ -248,6 +266,7 @@ const PROJECT_TABS = [
 type ProjectTab = (typeof PROJECT_TABS)[number]["id"];
 
 export default function ProjectDetails() {
+  const telemetry = useLocalTelemetry();
   const { id, tab: tabParam } = useParams();
   const tab = PROJECT_TABS.some((t) => t.id === tabParam) ? (tabParam as ProjectTab) : "overview";
   const navigate = useNavigate();
@@ -554,12 +573,9 @@ export default function ProjectDetails() {
       : dockerAllRunning ? "Running" : dockerAnyRunning ? "Partial" : "Stopped"
     : "Not found";
   const dockerPorts = dockerStack?.containers.flatMap((c) => c.ports ? [c.ports] : []) ?? [];
-  const displayStatus: ProjectStatusKind = project
-    ? deriveProjectStatus(project, dockerStack, docker?.available ?? false)
-    : "not-deployed";
-  const displayStatusReason = project
-    ? explainProjectStatus(project, dockerStack, docker?.available ?? false, displayStatus)
-    : "";
+  const observed = project ? telemetry.projects.get(project.id) : undefined;
+  const displayStatus: ProjectStatusKind = observed?.displayState ?? "unknown";
+  const displayStatusReason = explainProjectStatus(observed);
 
   const supportsBranches = project?.sourceType === "github" && !project.branchParentId;
   if (tabParam !== undefined && (tabParam !== tab || (project && tab === "branches" && !supportsBranches))) return <Navigate to={`/projects/${projectId}/overview`} replace />;

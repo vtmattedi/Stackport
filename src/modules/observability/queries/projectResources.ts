@@ -42,8 +42,8 @@ function rowToSample(r: SampleRow) {
     memUsedMb: r.mem_used_mb,
     memLimitMb: r.mem_limit_mb,
     memPercent: r.mem_percent,
-    netRxMb: r.net_rx_mb ?? 0,
-    netTxMb: r.net_tx_mb ?? 0,
+    netRxMb: r.net_rx_mb,
+    netTxMb: r.net_tx_mb,
     sampledAt: r.sampled_at,
   };
 }
@@ -69,7 +69,7 @@ function buildProjectResourceSnapshot(projectId: number, hours = 24) {
       SUM(net_rx_mb) AS net_rx_sum,
       SUM(net_tx_mb) AS net_tx_sum
     FROM project_resource_samples
-    WHERE project_id = ? AND sampled_at >= datetime('now', ?)
+    WHERE project_id = ? AND datetime(sampled_at) >= datetime('now', ?)
     GROUP BY bucket
     ORDER BY bucket ASC
   `).all(projectId, `-${clamped} hours`) as BucketRow[];
@@ -80,7 +80,7 @@ function buildProjectResourceSnapshot(projectId: number, hours = 24) {
 
   const folderSizeHistory = db.prepare(`
     SELECT size_bytes, sampled_at FROM project_folder_size_samples
-    WHERE project_id = ? AND sampled_at >= datetime('now', ?)
+    WHERE project_id = ? AND datetime(sampled_at) >= datetime('now', ?)
     ORDER BY sampled_at ASC
   `).all(projectId, `-${clamped} hours`) as FolderSizeRow[];
 
@@ -93,8 +93,8 @@ function buildProjectResourceSnapshot(projectId: number, hours = 24) {
       memAvg: h.mem_avg,
       memMax: h.mem_max,
       memUsedMb: h.mem_used_avg,
-      netRxMb: h.net_rx_sum ?? 0,
-      netTxMb: h.net_tx_sum ?? 0,
+      netRxMb: h.net_rx_sum,
+      netTxMb: h.net_tx_sum,
     })),
     diskSize: {
       latest: latestFolderSize ? { sizeBytes: latestFolderSize.size_bytes, sampledAt: latestFolderSize.sampled_at } : null,
@@ -112,11 +112,11 @@ export function getProjectResourceSnapshot(projectId: number, hours = 24): Proje
 export interface ProjectResourceSummaryItem {
   projectId: number;
   name: string;
-  cpuPercent: number;
-  memUsedMb: number;
-  memPercent: number;
-  netRxMb: number;
-  netTxMb: number;
+  cpuPercent: number | null;
+  memUsedMb: number | null;
+  memPercent: number | null;
+  netRxMb: number | null;
+  netTxMb: number | null;
   diskSizeMb: number | null;
   sampledAt: string | null;
 }
@@ -132,7 +132,7 @@ export function getProjectResourcesSummary(hours = 24): ProjectResourceSummaryIt
     "SELECT cpu_percent, mem_used_mb, mem_percent, sampled_at FROM project_resource_samples WHERE project_id = ? ORDER BY sampled_at DESC LIMIT 1"
   );
   const netSumStmt = db.prepare(
-    "SELECT COALESCE(SUM(net_rx_mb), 0) AS net_rx_sum, COALESCE(SUM(net_tx_mb), 0) AS net_tx_sum FROM project_resource_samples WHERE project_id = ? AND sampled_at >= datetime('now', ?)"
+    "SELECT SUM(net_rx_mb) AS net_rx_sum, SUM(net_tx_mb) AS net_tx_sum FROM project_resource_samples WHERE project_id = ? AND datetime(sampled_at) >= datetime('now', ?)"
   );
   const diskStmt = db.prepare(
     "SELECT size_bytes FROM project_folder_size_samples WHERE project_id = ? ORDER BY sampled_at DESC LIMIT 1"
@@ -140,15 +140,15 @@ export function getProjectResourcesSummary(hours = 24): ProjectResourceSummaryIt
 
   return projects.map((project) => {
     const latest = latestStmt.get(project.id) as Pick<SampleRow, "cpu_percent" | "mem_used_mb" | "mem_percent" | "sampled_at"> | undefined;
-    const netSum = netSumStmt.get(project.id, `-${clamped} hours`) as { net_rx_sum: number; net_tx_sum: number };
+    const netSum = netSumStmt.get(project.id, `-${clamped} hours`) as { net_rx_sum: number | null; net_tx_sum: number | null };
     const disk = diskStmt.get(project.id) as { size_bytes: number } | undefined;
 
     return {
       projectId: project.id,
       name: project.name,
-      cpuPercent: latest?.cpu_percent ?? 0,
-      memUsedMb: latest?.mem_used_mb ?? 0,
-      memPercent: latest?.mem_percent ?? 0,
+      cpuPercent: latest?.cpu_percent ?? null,
+      memUsedMb: latest?.mem_used_mb ?? null,
+      memPercent: latest?.mem_percent ?? null,
       netRxMb: netSum.net_rx_sum,
       netTxMb: netSum.net_tx_sum,
       diskSizeMb: disk ? disk.size_bytes / (1024 * 1024) : null,
@@ -233,10 +233,10 @@ export function getProjectResourcesTimeseries(
 
   if (metric === "disk") {
     const historyStmt = db.prepare(
-      "SELECT size_bytes, sampled_at FROM project_folder_size_samples WHERE project_id = ? AND sampled_at >= datetime('now', ?) ORDER BY sampled_at ASC"
+      "SELECT size_bytes, sampled_at FROM project_folder_size_samples WHERE project_id = ? AND datetime(sampled_at) >= datetime('now', ?) ORDER BY sampled_at ASC"
     );
     const seedStmt = db.prepare(
-      "SELECT size_bytes FROM project_folder_size_samples WHERE project_id = ? AND sampled_at < datetime('now', ?) ORDER BY sampled_at DESC LIMIT 1"
+      "SELECT size_bytes FROM project_folder_size_samples WHERE project_id = ? AND datetime(sampled_at) < datetime('now', ?) ORDER BY sampled_at DESC LIMIT 1"
     );
 
     const series = projects.map((project) => {
@@ -252,7 +252,7 @@ export function getProjectResourcesTimeseries(
         const bucketEnd = buckets[i] + step;
         while (
           rowIndex < rows.length &&
-          Date.parse(`${rows[rowIndex].sampled_at.replace(" ", "T")}Z`) / 1000 < bucketEnd
+          Date.parse(rows[rowIndex].sampled_at.includes("T") ? rows[rowIndex].sampled_at : `${rows[rowIndex].sampled_at.replace(" ", "T")}Z`) / 1000 < bucketEnd
         ) {
           carry = rows[rowIndex].size_bytes / (1024 * 1024);
           rowIndex++;
@@ -269,7 +269,7 @@ export function getProjectResourcesTimeseries(
     ? "AVG(cpu_percent)"
     : metric === "mem"
       ? "AVG(mem_used_mb)"
-      : "SUM(COALESCE(net_rx_mb, 0) + COALESCE(net_tx_mb, 0))";
+      : "SUM(net_rx_mb + net_tx_mb)";
 
   const bucketExpr = granularity === "day"
     ? "date(sampled_at)"
@@ -280,7 +280,7 @@ export function getProjectResourcesTimeseries(
       ${bucketExpr} AS bucket,
       ${columnExpr} AS value
     FROM project_resource_samples
-    WHERE project_id = ? AND sampled_at >= datetime('now', ?)
+    WHERE project_id = ? AND datetime(sampled_at) >= datetime('now', ?)
     GROUP BY bucket
     ORDER BY bucket ASC
   `);
@@ -288,7 +288,7 @@ export function getProjectResourcesTimeseries(
   const bucketIndex = new Map(bucketKeys.map((key, i) => [key, i]));
   const series = projects.map((project) => {
     const values = new Array<number | null>(buckets.length).fill(null);
-    const rows = historyStmt.all(project.id, windowArg) as { bucket: string; value: number }[];
+    const rows = historyStmt.all(project.id, windowArg) as { bucket: string; value: number | null }[];
     for (const row of rows) {
       const idx = bucketIndex.get(row.bucket);
       if (idx !== undefined) values[idx] = row.value;

@@ -56,8 +56,8 @@ export default function TrafficSection() {
     else if (appDomain && host === appDomain) setScope([STACKPORT_SCOPE]);
   }
 
-  if (traffic.data && !traffic.data.available) {
-    return <Notice tone="bad">Nginx access log not available{traffic.data.error ? `: ${traffic.data.error}` : "."}</Notice>;
+  if (traffic.error || (traffic.data && !traffic.data.available)) {
+    return <Notice tone="bad">Nginx access log not available{traffic.data?.error ? `: ${traffic.data.error}` : "."}</Notice>;
   }
 
   return (

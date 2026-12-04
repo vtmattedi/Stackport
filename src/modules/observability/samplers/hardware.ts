@@ -2,6 +2,7 @@ import * as os from "os";
 import { getDatabase } from "../../../config/database";
 import { getDockerRootFreeSpaceCached } from "../../../integrations/docker/statusCache";
 import { readNetworkTotals, type NetworkTotals } from "../hostInfo";
+import { recordTelemetry } from "../telemetryHealth";
 
 const SAMPLE_INTERVAL_MS = 15_000;
 const RETENTION_DAYS = 7;
@@ -41,12 +42,18 @@ class HardwareSampler {
   private timer: NodeJS.Timeout | null = null;
   private prev: CpuSnapshot | null = null;
   private prevNet: NetSnapshot | null = null;
+  private sampling = false;
 
   start(): void {
     if (this.timer) return;
     this.prev = readCpuSnapshot();
-    void this.readNet();
-    this.timer = setInterval(() => void this.sample(), SAMPLE_INTERVAL_MS);
+    void this.readNet().catch(() => { this.prevNet = null; });
+    this.timer = setInterval(() => {
+      if (this.sampling) return;
+      this.sampling = true;
+      void this.sample().catch(() => recordTelemetry("host", "Host metrics could not be recorded.")).finally(() => { this.sampling = false; });
+    }, SAMPLE_INTERVAL_MS);
+    this.timer.unref();
   }
 
   /** Reads the counters, returns the rate since the previous reading and keeps this one. */
@@ -67,12 +74,15 @@ class HardwareSampler {
 
     const idleDelta = snapshot.idle - prev.idle;
     const totalDelta = snapshot.total - prev.total;
-    const cpuPercent = totalDelta > 0 ? Math.max(0, Math.min(100, 100 * (1 - idleDelta / totalDelta))) : 0;
+    if (totalDelta <= 0 || idleDelta < 0) { recordTelemetry("host", "Host CPU counters are unavailable or reset."); return; }
+    const cpuPercent = Math.max(0, Math.min(100, 100 * (1 - idleDelta / totalDelta)));
 
     const memTotal = os.totalmem();
+    if (memTotal <= 0) { recordTelemetry("host", "Host memory counters are unavailable."); return; }
     const memUsed = memTotal - os.freemem();
     const net = await this.readNet().catch(() => null);
     const disk = await getDockerRootFreeSpaceCached().catch(() => null);
+    if (!this.timer) return;
     const diskUsedPct = disk?.ok && disk.totalBytes && disk.freeBytes !== null
       ? 100 * (1 - disk.freeBytes / disk.totalBytes)
       : null;
@@ -93,7 +103,8 @@ class HardwareSampler {
       new Date().toISOString()
     );
 
-    db.prepare("DELETE FROM hardware_samples WHERE sampled_at < datetime('now', ?)").run(`-${RETENTION_DAYS} days`);
+    db.prepare("DELETE FROM hardware_samples WHERE datetime(sampled_at) < datetime('now', ?)").run(`-${RETENTION_DAYS} days`);
+    recordTelemetry("host", null);
   }
 
   stop(): void {

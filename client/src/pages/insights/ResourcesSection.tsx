@@ -6,6 +6,8 @@ import { CHART_GRID_COLOR, CHART_TICK, formatChartTick, formatMb } from "../../l
 import { cn } from "../../lib/utils";
 import { AppSelect } from "../../components/AppSelect";
 import { ProjectResourceCharts } from "../../components/ProjectResourceCharts";
+import { sampleIsStale } from "../../lib/homeStatus";
+import { TimeAgo } from "../../components/TimeAgo";
 import { useInsights, useScope } from "./InsightsContext";
 import { useHardware, useProjectResources, useResourceHours, useResourceSummary, useResourceTimeseries } from "./data";
 import {
@@ -24,9 +26,9 @@ type SortColumn = "cpu" | "memory" | "net" | "disk";
 
 function sortValue(p: ProjectResourceSummaryItem, column: SortColumn): number {
   switch (column) {
-    case "cpu": return p.cpuPercent;
-    case "memory": return p.memUsedMb;
-    case "net": return p.netRxMb + p.netTxMb;
+    case "cpu": return p.cpuPercent ?? -1;
+    case "memory": return p.memUsedMb ?? -1;
+    case "net": return p.netRxMb === null || p.netTxMb === null ? -1 : p.netRxMb + p.netTxMb;
     case "disk": return p.diskSizeMb ?? -1;
   }
 }
@@ -74,8 +76,8 @@ export default function ResourcesSection() {
     const ts = timeseries.data;
     if (!ts) return [];
     return ts.buckets.map((bucket, i) => {
-      const row: Record<string, number | string> = { ts: bucket };
-      for (const s of ts.series) row[`p${s.projectId}`] = s.values[i] ?? 0;
+      const row: Record<string, number | string | null> = { ts: bucket };
+      for (const s of ts.series) row[`p${s.projectId}`] = s.values[i] ?? null;
       return row;
     });
   }, [timeseries.data]);
@@ -91,6 +93,8 @@ export default function ResourcesSection() {
       {hours > RESOURCE_RETENTION_HOURS && (
         <Notice>Container and host samples are kept for 7 days, so this section shows the last 7 days.</Notice>
       )}
+      {(hardware.error || summary.error || timeseries.error) && <Notice tone="bad">Some resource history could not be loaded.</Notice>}
+      {chartRows.some((row) => series.some((item) => row[`p${item.projectId}`] === null)) && <Notice>Gaps indicate periods with missing project samples.</Notice>}
 
       <Panel
         title="Server"
@@ -116,10 +120,10 @@ export default function ResourcesSection() {
       <Panel
         title="Usage by project"
         icon={Layers}
-        meta={`stacked, last ${windowLabel}${timeseries.data?.granularity === "day" ? " · daily" : ""}`}
+        meta={`last ${windowLabel}${timeseries.data?.granularity === "day" ? " · daily" : ""}`}
         actions={<AppSelect value={metric} onValueChange={(v) => setMetric(v as ResourceMetric)} options={METRIC_OPTIONS} triggerClassName={styles.metricSelect} size="sm" />}
       >
-        <ChartState loading={timeseries.loading} empty={series.length === 0} emptyText="No container samples for these projects yet." height={260}>
+        <ChartState loading={timeseries.loading} empty={!series.some((item) => item.values.some((value) => value !== null))} emptyText="No samples for this metric in the selected projects and period." height={260}>
           <ResponsiveContainer width="100%" height={260}>
             <AreaChart data={chartRows} margin={{ top: 4, right: 4, left: -8, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke={CHART_GRID_COLOR} vertical={false} />
@@ -132,10 +136,9 @@ export default function ResourcesSection() {
                   dataKey={`p${s.projectId}`}
                   name={s.name}
                   type="monotone"
-                  stackId="usage"
                   stroke={SERIES_COLORS[i % SERIES_COLORS.length]}
                   fill={SERIES_COLORS[i % SERIES_COLORS.length]}
-                  fillOpacity={0.3}
+                  fillOpacity={0.12}
                 />
               ))}
               <Legend content={<SeriesLegend />} />
@@ -164,21 +167,23 @@ export default function ResourcesSection() {
               <tbody>
                 {rows.map((p) => {
                   const open = selected === p.projectId;
+                  const stale = p.sampledAt && sampleIsStale(p.sampledAt, Date.now());
+                  const network = p.netRxMb === null || p.netTxMb === null ? null : p.netRxMb + p.netTxMb;
                   return (
                     <tr key={p.projectId} className={cn(styles.clickRow, open && styles.clickRowActive)} onClick={() => setSelected(open ? null : p.projectId)}>
                       <td>
                         <ChevronRight size={13} className={cn(styles.chevron, open && styles.chevronOpen)} />
                         {p.name}
+                        {p.sampledAt ? <div className={styles.dim}>{stale ? "Last sample " : "Sampled "}<TimeAgo ts={p.sampledAt} /></div> : <div className={styles.dim}>No container samples</div>}
                       </td>
                       <td className={cn("mono", styles.num)}>
-                        <span className={styles.meter}><span style={{ width: `${Math.min(100, p.cpuPercent)}%` }} /></span>
-                        {formatPct(p.cpuPercent)}
+                        {p.cpuPercent === null ? "—" : <><span className={styles.meter}><span style={{ width: `${Math.min(100, p.cpuPercent)}%` }} /></span>{formatPct(p.cpuPercent)}</>}
                       </td>
                       <td className={cn("mono", styles.num)}>
-                        {formatMb(p.memUsedMb)}
-                        {p.memPercent > 0 && <span className={styles.dim}> · {formatPct(p.memPercent, 0)}</span>}
+                        {p.memUsedMb === null ? "—" : formatMb(p.memUsedMb)}
+                        {p.memPercent !== null && <span className={styles.dim}> · {formatPct(p.memPercent, 0)}</span>}
                       </td>
-                      <td className={cn("mono", styles.num, styles.dim, styles.hideNarrow)}>{formatMb(p.netRxMb + p.netTxMb)}</td>
+                      <td className={cn("mono", styles.num, styles.dim, styles.hideNarrow)}>{network === null ? "—" : formatMb(network)}</td>
                       <td className={cn("mono", styles.num, styles.dim, styles.hideNarrow)}>{p.diskSizeMb != null ? formatMb(p.diskSizeMb) : "—"}</td>
                     </tr>
                   );

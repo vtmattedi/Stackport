@@ -33,7 +33,7 @@ slow to keep up is disconnected instead): reconnect and use the new snapshot. An
 
 **A heartbeat proves the connection, not the data.** `dataAgeS` is how old the data behind the stream is: a few seconds normally. If it keeps rising, Stackport cannot collect (Docker or the database is failing) and what you hold is stale:
 raise your own alarm on it. If Stackport cannot collect at all when you connect, the connection is closed with 1011 instead of sending an empty snapshot, which would read as "no projects, nothing wrong".
-The server looks every 10 s while anyone is connected, so a change shows up within about that time.
+Stackport collects status about every 10 seconds for the signed-in dashboard and shares those samples with the stream when enabled.
 
 ### Data
 
@@ -45,13 +45,13 @@ actions:  [{ id, kind, projectId, projectName, startedAt, phase, percent, etaSec
 alerts:   [{ id, severity, code, scope, projectId, subject, message, since, value, unit }]
 ```
 
-- `state`: `ready`, `problem` (running, health check failing), `down`, `not-deployed`, `paused`. The same decision the Projects page makes; a test holds the two together.
+- `state`: `ready`, `problem` (running, health check failing), `down`, `not-deployed`, `paused`. The Projects page reads the same collector.
 - `traffic` covers the last 5 minutes of Nginx's access log, per project, without Stackport's own health checks. `p95Ms` and `errorRatePct` can be `null`; with fewer than 20 requests they are real numbers but the alert rules ignore them, and so should you.
 - `actions[].percent` is an **estimate** of how far along a running action is, 0 to 95 while it runs (an action that has finished is simply no longer in the list), with `etaSeconds` left and what it rests on in `basis`:
   `steps` (a Docker build is in its build phase and reports "step 3 of 9"), `phase` (a Docker build, by where it is: preparing, pulling, building, deploying, starting) or `time` (how long the last
   successful runs of this kind of action for this project took, from at least 3 of them). With neither a build phase nor enough history, `percent`, `etaSeconds` and `basis` are `null`: no number is
   better than an invented one. It never goes down for an action. The web UI shows the same numbers, from the same estimator.
-- `alerts` are **conditions that hold now**, not events: "something is wrong with X", like Insights' Needs attention. The list is whatever is true at this moment. `id` is stable while the condition lasts
+- `alerts` are current conditions, also shown on Home. `id` is stable while the condition lasts
   (`project_down:3`), so an adapter makes events by comparing two lists: a new `id` appeared, an `id` went away. `since` is when Stackport first saw it (it restarts with Stackport).
   The browser push alerts (something expected did not happen) are a different system and are not repeated here.
 
@@ -82,7 +82,15 @@ What the stream guarantees, and the test that holds each one (`tests/statusStrea
 | Plain text | The connection must be **encrypted, or come from the proxy Stackport trusts saying the client used HTTPS, or come from this machine with no proxy in between**. A proxy that says "http", or forwarding headers from a peer that is not trusted, are refused. The client address behind the proxy is taken the same way Express takes it (the first address from the right that is not a trusted proxy), so a client cannot name its own address to dodge the lockout. |
 | Cross-site WebSocket hijacking | A request with **any `Origin` header is refused**; an adapter is not a browser. |
 | A client that tries to talk back | The server expects nothing. Frames from the client are limited to 125 bytes and any data frame closes the connection. There is no command, subscribe or ping message to get wrong. |
-| Resource exhaustion | At most 20 connections overall and 3 per token; a connection whose unsent data passes 1 MiB is cut off instead of held in memory; a connection that stops answering pings is closed; the table of failed attempts is pruned. The data is computed once for all consumers and only while someone is connected. |
+| Resource exhaustion | At most 20 connections overall and 3 per token; a connection whose unsent data passes 1 MiB is cut off instead of held in memory; a connection that stops answering pings is closed; the table of failed attempts is pruned. Dashboard and adapter consumers share one collector. |
+
+### Private MQTT bridge
+
+From the bridge container, resolve the Stackport dashboard hostname to the private Nginx endpoint. Keep the same hostname in `SP_WS_URL` so the bridge can validate the certificate. Connect to `/status/ws` with a dedicated bearer token that grants only `status`. Attach the bridge to a network that can reach the proxy, and keep the Stackport API and other management services on the management network. The bridge requires no inbound port.
+
+Give the bridge a private route to `mqtts://<broker-hostname>:8883`. Install the broker's public CA in the bridge and use the certificate's hostname in both the URL and `MQTT_TLS_SERVERNAME`. Give its broker identity publish access only to `stackport/<instance>/#`. Use a separate read-only identity to verify retained state. Clients should check the retained `status` topic before interpreting section data. When upgrading the bridge to the unified topic, migrate subscribers before replacing the existing bridge and run one writer per instance.
+
+Run `pwsh -File scripts/test-clean-install.ps1 -BridgeCheckout <path>` to exercise Nginx, TLS name verification, cleartext rejection, the bridge, and a private Mosquitto broker using disposable fixtures.
 | Leaking fields | The payload is built **field by field** into fixed types (`modules/status/types.ts`); a column added to a table does not reach the stream by itself. Env values, logs, paths, hostnames, repository names, commit messages, Nginx extras and credentials are not in it, and a test creates a project with such values and checks none of them appear. Text a person typed (a project's name and group) is stripped of control characters and cut to 80 characters. Alert messages are fixed sentences; they never carry command output. |
 | Being the way in | The stream only reads. Nothing on it can start, stop, deploy or change anything. |
 

@@ -3,8 +3,8 @@ import { collectStatus, type CollectedState } from "./collect";
 import { STATUS_SECTIONS, type Alert, type StatusSection, type StatusSnapshot } from "./types";
 
 /**
- * The one place the live status is computed. It runs only while somebody is subscribed, looks at the app every `INTERVAL_MS`, and tells each
- * subscriber which sections changed. Transports (the WebSocket today) scope what they are given to what their token may see; the hub itself
+ * The one place the live status is computed. It looks at the app every `INTERVAL_MS` and tells each
+ * subscriber which sections changed. Transports scope what they are given to what their token may see; the hub itself
  * knows nothing about tokens.
  *
  * It never invents data. If nothing has been collected yet, `current()` fails rather than returning an empty snapshot that a reader would
@@ -28,26 +28,39 @@ export class StatusHub {
   private groups = new Map<number, string | null>();
   private collectedAt = 0;
   private collectionFailed = false;
+  private lastAttemptAt = 0;
+  private generation = 0;
   private sent = new Map<StatusSection, string>();
   private firstSeen = new Map<string, string>();
   private inFlight: Promise<void> | null = null;
+  private alwaysOn = false;
 
   constructor(
     private readonly collector: () => Promise<CollectedState> = collectStatus,
     private readonly timeoutMs: number = COLLECT_TIMEOUT_MS,
   ) {}
 
-  /** Starts watching on the first subscriber and stops on the last, so an unused stream costs nothing. */
+  /** Listeners can also start an isolated hub when the background collector is not running. */
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
+    this.schedule();
+    return () => {
+      this.listeners.delete(listener);
+      if (!this.alwaysOn && this.listeners.size === 0) this.stop();
+    };
+  }
+
+  start(): void {
+    this.alwaysOn = true;
+    this.schedule();
+    void this.refresh();
+  }
+
+  private schedule(): void {
     if (!this.timer) {
       this.timer = setInterval(() => { void this.refresh(); }, INTERVAL_MS);
       this.timer.unref();
     }
-    return () => {
-      this.listeners.delete(listener);
-      if (this.listeners.size === 0) this.stop();
-    };
   }
 
   /** What was last collected, without collecting; null when nothing is subscribed or nothing has been collected. Transports use it to scope an update. */
@@ -72,15 +85,18 @@ export class StatusHub {
 
   /** The current state, collected now when what is held is stale. Fails when there is nothing to report: an empty answer would read as "all clear". */
   async current(): Promise<StatusSnapshot> {
-    if (!this.hasFreshSnapshot()) await this.refresh();
+    if (!this.hasFreshSnapshot() && (!this.alwaysOn || !this.collectionFailed || Date.now() - this.lastAttemptAt >= INTERVAL_MS)) await this.refresh();
     if (!this.latest) throw new Error("status could not be collected");
     return this.latest;
   }
 
   stop(): void {
+    this.alwaysOn = false;
+    this.generation++;
     if (this.timer) { clearInterval(this.timer); this.timer = null; }
     this.latest = null;
     this.collectionFailed = false;
+    this.lastAttemptAt = 0;
     this.groups = new Map();
     this.sent.clear();
     this.firstSeen.clear();
@@ -103,8 +119,11 @@ export class StatusHub {
   }
 
   private async collect(): Promise<void> {
+    const generation = this.generation;
+    this.lastAttemptAt = Date.now();
     try {
       const { snapshot, conditions, groups } = await this.withTimeout();
+      if (generation !== this.generation) return;
       const now = new Date().toISOString();
       const alerts: Alert[] = conditions.map((condition) => ({ ...condition, since: this.firstSeen.get(condition.id) ?? now }));
       // Forget the conditions that no longer hold, so one that comes back later has a new `since`.
@@ -119,7 +138,7 @@ export class StatusHub {
       for (const section of STATUS_SECTIONS) {
         // eslint-disable-next-line security/detect-object-injection -- the key is one of the fixed section names.
         const data = this.latest[section];
-        const serialized = JSON.stringify(data);
+        const serialized = JSON.stringify(section === "projects" ? [data, [...groups]] : data);
         if (this.sent.get(section) === serialized) continue;
         this.sent.set(section, serialized);
         // One listener failing must not stop the others, or the sections after this one, from hearing about the change.
@@ -129,6 +148,7 @@ export class StatusHub {
         }
       }
     } catch (err) {
+      if (generation !== this.generation) return;
       this.collectionFailed = true;
       // Keep the last good state (its age grows); the next tick tries again.
       logger.warn({ err: err instanceof Error ? err.message : String(err) }, "status.collect-failed");

@@ -3,6 +3,7 @@ import { getDatabase } from "../../../config/database";
 import { expectedComposeProjectName, projectRepoDir } from "../../projects/workspace";
 import { getContainerListCached, getContainerStatsCached } from "../../../integrations/docker/statusCache";
 import { emitProjectResourceSample } from "../../../application/realtime";
+import { recordTelemetry } from "../telemetryHealth";
 
 const SAMPLE_INTERVAL_MS = 15_000;
 const RETENTION_DAYS = 7;
@@ -33,11 +34,11 @@ function parseLabels(s: string): Record<string, string> {
 }
 
 // "12.34MiB" / "1.95GiB" / "512kB" -> megabytes
-function parseSizeToMb(raw: string): number {
+function parseSizeToMb(raw: string): number | null {
   const match = raw.trim().match(/^([\d.]+)\s*([a-zA-Z]+)$/);
-  if (!match) return 0;
+  if (!match) return null;
   const value = Number(match[1]);
-  if (!Number.isFinite(value)) return 0;
+  if (!Number.isFinite(value)) return null;
   const unit = match[2].toLowerCase();
   const multipliers: Record<string, number> = {
     b: 1 / (1024 * 1024),
@@ -51,10 +52,11 @@ function parseSizeToMb(raw: string): number {
     tib: 1024 * 1024,
   };
   // eslint-disable-next-line security/detect-object-injection -- a read of a unit table with a default.
-  return value * (multipliers[unit] ?? 1);
+  return multipliers[unit] === undefined ? null : value * multipliers[unit];
 }
 
 interface StackUsage {
+  ids: string[];
   cpuPercent: number;
   memUsedMb: number;
   memLimitMb: number;
@@ -70,12 +72,12 @@ interface StackUsage {
 // stats` — this sampler runs on its own always-on 15s timer, independent of whether
 // anyone has the System page open, so without sharing the cache it would double
 // every docker CLI spawn the status endpoint already makes.
-async function readStackUsage(): Promise<Map<string, StackUsage>> {
+async function readStackUsage(): Promise<Map<string, StackUsage> | null> {
   const [psRes, statsRes] = await Promise.all([
     getContainerListCached(),
     getContainerStatsCached(),
   ]);
-  if (!psRes.ok || !statsRes.ok) return new Map();
+  if (!psRes.ok || !statsRes.ok) return null;
 
   const composeProjectById = new Map<string, string>();
   for (const c of parseNdjson(psRes.stdout)) {
@@ -86,21 +88,27 @@ async function readStackUsage(): Promise<Map<string, StackUsage>> {
   }
 
   const byStack = new Map<string, StackUsage>();
+  const incomplete = new Set<string>();
   for (const s of parseNdjson(statsRes.stdout)) {
     const id = String(s.ID ?? "").slice(0, 12);
     const composeProject = composeProjectById.get(id);
     if (!composeProject) continue;
 
-    const cpuPercent = Number(String(s.CPUPerc ?? "0").replace("%", "")) || 0;
-    const [usedRaw, limitRaw] = String(s.MemUsage ?? "0 / 0").split("/").map((part) => part.trim());
-    const memUsedMb = parseSizeToMb(usedRaw ?? "0");
-    const memLimitMb = parseSizeToMb(limitRaw ?? "0");
-    const [rxRaw, txRaw] = String(s.NetIO ?? "0 / 0").split("/").map((part) => part.trim());
-    const netRxMb = parseSizeToMb(rxRaw ?? "0");
-    const netTxMb = parseSizeToMb(txRaw ?? "0");
+    const cpuPercent = typeof s.CPUPerc === "string" && s.CPUPerc.endsWith("%") ? Number.parseFloat(s.CPUPerc) : NaN;
+    const [usedRaw = "", limitRaw = ""] = String(s.MemUsage ?? "").split("/");
+    const memUsedMb = parseSizeToMb(usedRaw);
+    const memLimitMb = parseSizeToMb(limitRaw);
+    const [rxRaw = "", txRaw = ""] = String(s.NetIO ?? "").split("/");
+    const netRxMb = parseSizeToMb(rxRaw);
+    const netTxMb = parseSizeToMb(txRaw);
+    if (!Number.isFinite(cpuPercent) || memUsedMb === null || memLimitMb === null || memLimitMb <= 0 || netRxMb === null || netTxMb === null) {
+      incomplete.add(composeProject);
+      continue;
+    }
 
-    const existing = byStack.get(composeProject) ?? { cpuPercent: 0, memUsedMb: 0, memLimitMb: 0, netRxMb: 0, netTxMb: 0 };
+    const existing = byStack.get(composeProject) ?? { ids: [], cpuPercent: 0, memUsedMb: 0, memLimitMb: 0, netRxMb: 0, netTxMb: 0 };
     byStack.set(composeProject, {
+      ids: [...existing.ids, id],
       cpuPercent: existing.cpuPercent + cpuPercent,
       memUsedMb: existing.memUsedMb + memUsedMb,
       memLimitMb: existing.memLimitMb + memLimitMb,
@@ -109,7 +117,8 @@ async function readStackUsage(): Promise<Map<string, StackUsage>> {
     });
   }
 
-  return byStack;
+  for (const name of incomplete) byStack.delete(name);
+  return byStack.size === 0 && incomplete.size > 0 ? null : byStack;
 }
 
 function measureFolderSizeBytes(dir: string): Promise<number | null> {
@@ -130,11 +139,13 @@ class ProjectResourceSampler {
   // stack, used to turn the cumulative counter into a per-tick delta. Reset
   // implicitly whenever a container restarts (the raw counter drops, the next
   // delta is clamped to 0 rather than going negative).
-  private prevNet = new Map<string, { rxMb: number; txMb: number }>();
+  private prevNet = new Map<string, { ids: string; rxMb: number; txMb: number }>();
 
   start(): void {
     if (this.timer) return;
     this.timer = setInterval(() => void this.sample(), SAMPLE_INTERVAL_MS);
+    this.timer.unref();
+    void this.sample();
   }
 
   private async sample(): Promise<void> {
@@ -154,7 +165,8 @@ class ProjectResourceSampler {
   private async sampleDockerUsage(): Promise<void> {
     try {
       const usageByStack = await readStackUsage();
-      if (usageByStack.size === 0) return;
+      if (!this.timer) return;
+      if (!usageByStack) { this.prevNet.clear(); recordTelemetry("projectResources", "Docker resource samples could not be collected."); return; }
 
       const projects = getDatabase().prepare("SELECT id, name FROM projects").all() as { id: number; name: string }[];
       const sampledAt = new Date().toISOString();
@@ -167,13 +179,14 @@ class ProjectResourceSampler {
       for (const project of projects) {
         const stackName = expectedComposeProjectName(project);
         const usage = usageByStack.get(stackName);
-        if (!usage) continue;
+        if (!usage) { this.prevNet.delete(stackName); continue; }
         const memPercent = usage.memLimitMb > 0 ? Math.min(100, (usage.memUsedMb / usage.memLimitMb) * 100) : 0;
 
         const prev = this.prevNet.get(stackName);
-        const netRxDeltaMb = prev ? Math.max(0, usage.netRxMb - prev.rxMb) : 0;
-        const netTxDeltaMb = prev ? Math.max(0, usage.netTxMb - prev.txMb) : 0;
-        this.prevNet.set(stackName, { rxMb: usage.netRxMb, txMb: usage.netTxMb });
+        const ids = usage.ids.sort().join(",");
+        const netRxDeltaMb = prev?.ids === ids && usage.netRxMb >= prev.rxMb ? usage.netRxMb - prev.rxMb : null;
+        const netTxDeltaMb = prev?.ids === ids && usage.netTxMb >= prev.txMb ? usage.netTxMb - prev.txMb : null;
+        this.prevNet.set(stackName, { ids, rxMb: usage.netRxMb, txMb: usage.netTxMb });
 
         insert.run(project.id, usage.cpuPercent, usage.memUsedMb, usage.memLimitMb, memPercent, netRxDeltaMb, netTxDeltaMb, sampledAt);
         emitProjectResourceSample({
@@ -190,9 +203,10 @@ class ProjectResourceSampler {
         });
       }
 
-      db.prepare("DELETE FROM project_resource_samples WHERE sampled_at < datetime('now', ?)").run(`-${RETENTION_DAYS} days`);
+      db.prepare("DELETE FROM project_resource_samples WHERE datetime(sampled_at) < datetime('now', ?)").run(`-${RETENTION_DAYS} days`);
+      recordTelemetry("projectResources", null);
     } catch {
-      // docker may be temporarily unavailable — skip this tick
+      recordTelemetry("projectResources", "Project resource samples could not be recorded.");
     }
   }
 
@@ -216,7 +230,7 @@ class ProjectResourceSampler {
         insert.run(result.value.projectId, result.value.size, sampledAt);
       }
 
-      db.prepare("DELETE FROM project_folder_size_samples WHERE sampled_at < datetime('now', ?)").run(`-${RETENTION_DAYS} days`);
+      db.prepare("DELETE FROM project_folder_size_samples WHERE datetime(sampled_at) < datetime('now', ?)").run(`-${RETENTION_DAYS} days`);
     } catch {
       // a project's deploy directory may be mid-swap (manual upload) or missing — skip this tick
     }

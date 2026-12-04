@@ -11,7 +11,8 @@ import { useSocket } from "../context/SocketContext";
 import { useSystem } from "../context/SystemContext";
 import { cn } from "../lib/utils";
 import { HOST_SECTIONS } from "../lib/hostSections";
-import { deriveProjectStatus, findProjectStack, projectStatusLabel, type ProjectStatusKind } from "../lib/projectStatus";
+import { projectStatusLabel, type ProjectStatusKind } from "../lib/projectStatus";
+import { useLocalTelemetry } from "../hooks/useLocalTelemetry";
 import { StackPortBrand } from "../logo/StackPortBrand";
 import styles from "./Nav.module.scss";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
@@ -99,14 +100,10 @@ function PeersSubmenu({ peers }: { peers: PeerTarget[] }) {
 }
 
 function ProjectsSubmenu({ projects }: { projects: Project[] | null }) {
-  const { system } = useSystem();
+  const telemetry = useLocalTelemetry();
   const groups = [...new Set((projects ?? []).map(project => project.groupName).filter((name): name is string => !!name))].sort((a, b) => a.localeCompare(b));
   const renderProject = (project: Project) => {
-    const status = deriveProjectStatus(
-      project,
-      system?.docker ? findProjectStack(project, system.docker.stacks) : null,
-      system?.docker?.available ?? false,
-    );
+    const status = telemetry.projects.get(project.id)?.displayState ?? "unknown";
     return (
       <Link key={project.id} to={`/projects/${project.id}`} className={styles.submenuItem}>
         <span

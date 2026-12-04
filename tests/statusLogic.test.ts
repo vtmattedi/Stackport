@@ -7,7 +7,6 @@ import { normalizeHost, percentile, summarizeRequests, type LoggedRequest } from
 import { scopeSnapshot } from "../src/modules/status/scope";
 import { clean, finite, type ProjectStatus, type StatusSnapshot } from "../src/modules/status/types";
 import { HEALTH_CHECK_USER_AGENT } from "../src/modules/deployments/health";
-import { deriveProjectStatus } from "../client/src/lib/projectStatus";
 import { StatusHub, type SectionUpdate } from "../src/modules/status/hub";
 import type { CollectedState } from "../src/modules/status/collect";
 
@@ -34,9 +33,6 @@ const CASES: { name: string; project: { paused: boolean; lastStatus: "up" | "dow
 for (const c of CASES) {
   test(`project state: ${c.name}`, () => {
     assert.equal(deriveProjectState(c.project, c.containers, c.docker), c.state);
-    // The web UI's own function, on the same facts, gives the same answer: the stream and the Projects page cannot disagree.
-    const stack = c.containers === null ? null : { name: "1-x", status: "", configFiles: [], containers: c.containers.map((container, i) => ({ id: String(i), name: `c${i}`, service: null, image: "", state: container.state, status: "", ports: "", healthCheckIgnored: container.healthCheckIgnored, stats: null })) };
-    assert.equal(deriveProjectStatus(c.project as never, stack as never, c.docker), c.state);
   });
 }
 
@@ -320,6 +316,19 @@ test("a collection that never finishes is given up on, and the next one is not b
   assert.ok(hub.peek(), "the next collection ran");
   assert.equal(calls, 2);
   unsubscribe();
+});
+
+test("the background collector keeps local status after the last stream listener leaves", async () => {
+  const state = { snapshot: emptySnapshot(), conditions: [], groups: new Map<number, string | null>() };
+  const hub = new StatusHub(async () => state);
+  try {
+    hub.start();
+    const unsubscribe = hub.subscribe(() => undefined);
+    await hub.refresh();
+    unsubscribe();
+    assert.ok(hub.hasFreshSnapshot());
+    assert.deepEqual(await hub.current(), state.snapshot);
+  } finally { hub.stop(); }
 });
 
 test("a failed first deployment is visible without treating all undeployed projects as failed", () => {

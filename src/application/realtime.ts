@@ -116,8 +116,8 @@ export interface ProjectResourceSampleEvent {
     memUsedMb: number;
     memLimitMb: number;
     memPercent: number;
-    netRxMb: number;
-    netTxMb: number;
+    netRxMb: number | null;
+    netTxMb: number | null;
     sampledAt: string;
   };
 }

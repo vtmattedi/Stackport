@@ -65,7 +65,7 @@
 .status-unknown { color: var(--dim); }
 .status-paused  { color: #e6a817; border-color: rgba(230, 168, 23, 0.35); }
 
-// Project 4-state status (used via deriveProjectStatus)
+// Project status indicators
 .status-ready        { color: var(--success); border-color: rgba(63, 185, 80, 0.35); }
 .status-not-deployed { color: var(--dim); opacity: 0.7; }
 .status-problem      { color: #e6a817; border-color: rgba(230, 168, 23, 0.35); }

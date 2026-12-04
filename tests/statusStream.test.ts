@@ -227,12 +227,25 @@ test("a token limited to a group sees that group and no host data", async () => 
   assert.equal(data.actions.length, 1);
   assert.equal(data.alerts.length, 1);
 
-  // An update to another group's project, and to the host, says nothing to this token.
+  // Membership changes must reconcile all scoped sections even when their raw data is unchanged.
   const before = client.messages.length;
   hub.push("host", { ...baseSnapshot().host!, cpuPercent: 99 });
-  hub.push("projects", [baseSnapshot().projects[0]!]);
+  const projects = baseSnapshot().projects;
+  hub.push("projects", projects.map((project) => ({ ...project, group: "production" })));
+  for (const section of ["projects", "actions", "alerts"]) {
+    const update = await client.next("update");
+    assert.equal(update["section"], section);
+    assert.deepEqual(update["data"], []);
+  }
+  hub.push("projects", projects);
+  for (const section of ["projects", "actions", "alerts"] as const) {
+    const update = await client.next("update");
+    assert.equal(update["section"], section);
+    assert.deepEqual(update["data"], data[section]);
+  }
+  hub.push("projects", projects);
   await sleep(50);
-  assert.equal(client.messages.length, before + 1, "the projects section changed for it (its own project went away); the host section did not");
+  assert.equal(client.messages.length, before + 6);
   client.ws.close();
   hub.snapshot = baseSnapshot();
 });

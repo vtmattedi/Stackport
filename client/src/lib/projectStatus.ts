@@ -1,7 +1,7 @@
 import type { ComposeStack, Project } from "../api/types";
-import { formatTimeAgo } from "./format";
+import type { HomeProject } from "./homeStatus";
 
-export type ProjectStatusKind = "not-deployed" | "down" | "problem" | "ready" | "paused";
+export type ProjectStatusKind = "not-deployed" | "down" | "problem" | "ready" | "paused" | "unknown";
 
 function slugify(value: string): string {
   const slug = value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -32,83 +32,14 @@ export function healthMonitoredContainers(dockerStack: ComposeStack | null) {
   return dockerStack?.containers.filter((container) => !container.healthCheckIgnored) ?? [];
 }
 
-/**
- * Derives a unified 4-state project status from docker state + health check.
- *
- * States (in priority order):
- *  paused       — project is explicitly paused by the user
- *  not-deployed — no docker stack found or no monitored containers
- *  down         — stack exists but not all monitored containers are running
- *  problem      — all monitored containers running but health check fails (only when HC configured)
- *  ready        — all monitored containers running + health check passes (or no HC configured)
- */
-export function deriveProjectStatus(
-  project: Pick<Project, "paused" | "lastStatus" | "healthCheckIntervalS">,
-  dockerStack: ComposeStack | null,
-  dockerAvailable: boolean,
-): ProjectStatusKind {
-  if (project.paused) return "paused";
-
-  if (!dockerAvailable) {
-    if (project.lastStatus === "up") return "ready";
-    if (project.lastStatus === "down") return "down";
-    return "not-deployed";
-  }
-
-  const monitored = healthMonitoredContainers(dockerStack);
-  if (!dockerStack || monitored.length === 0) return "not-deployed";
-
-  const allRunning = monitored.every((c) => c.state === "running");
-  if (!allRunning) return "down";
-
-  if (project.healthCheckIntervalS === 0) return "ready";
-  return project.lastStatus === "up" ? "ready" : "problem";
-}
-
-/**
- * Explains *why* a status was derived — the docker + health check facts
- * `deriveProjectStatus` based its verdict on (no leading status word; pair
- * with `projectStatusLabel` for that).
- */
-export function explainProjectStatus(
-  project: Pick<Project, "healthCheckIntervalS" | "lastStatus" | "lastResponseMs" | "lastCheckedAt">,
-  dockerStack: ComposeStack | null,
-  dockerAvailable: boolean,
-  status: ProjectStatusKind,
-): string {
-  if (status === "paused") return "Manually stopped — health checks and auto-deploy are off.";
-
-  if (status === "not-deployed") {
-    const ignored = dockerStack?.containers.filter((container) => container.healthCheckIgnored).length ?? 0;
-    if (dockerAvailable && ignored > 0 && dockerStack?.containers.length === ignored) {
-      return `No health-monitored containers found — ${ignored} helper container${ignored === 1 ? " is" : "s are"} excluded.`;
-    }
-    return dockerAvailable
-      ? "No docker containers found for this project — it hasn't been deployed yet."
-      : "Docker isn't available on this host, so deployment state can't be confirmed.";
-  }
-
-  const monitored = healthMonitoredContainers(dockerStack);
-  const total = monitored.length;
-  const running = monitored.filter((c) => c.state === "running").length;
-  const ignored = dockerStack?.containers.filter((container) => container.healthCheckIgnored).length ?? 0;
-  const ignoredFact = ignored > 0 ? `, ${ignored} helper${ignored === 1 ? "" : "s"} ignored` : "";
-  const dockerFact = dockerAvailable
-    ? `docker: ${running}/${total} monitored container${total === 1 ? "" : "s"} running${ignoredFact}`
-    : "docker: unavailable, showing last known status";
-
-  if (status === "down") {
-    const stopped = monitored.filter((c) => c.state !== "running").map((c) => c.service ?? c.name);
-    return `${dockerFact}${stopped.length > 0 ? ` (stopped: ${stopped.join(", ")})` : ""}.`;
-  }
-
-  const healthFact = project.healthCheckIntervalS === 0
-    ? "no health check configured"
-    : project.lastStatus === "up"
-      ? `health check ok${project.lastResponseMs != null ? ` (${project.lastResponseMs}ms)` : ""}`
-      : `health check failing — last checked ${formatTimeAgo(project.lastCheckedAt, "never")}`;
-
-  return `${dockerFact}, ${healthFact}.`;
+export function explainProjectStatus(project: HomeProject | undefined): string {
+  if (!project || project.displayState === "unknown") return "Current project status is unavailable.";
+  if (project.displayState === "paused") return "Paused by an operator. Health checks and automatic deploys are suspended.";
+  if (project.alerts.length > 0) return project.alerts.map((alert) => alert.message).join(" ");
+  if (project.displayState === "not-deployed") return "Docker reports no health-monitored containers for this project.";
+  const { running, total } = project.containers;
+  const health = project.health === "ok" ? "Health check passed." : "No health check configured.";
+  return running + " of " + total + " monitored containers running. " + health;
 }
 
 export function projectStatusLabel(status: ProjectStatusKind): string {
@@ -118,5 +49,6 @@ export function projectStatusLabel(status: ProjectStatusKind): string {
     case "problem": return "Problem";
     case "ready": return "Ready";
     case "paused": return "Paused";
+    case "unknown": return "Unconfirmed";
   }
 }

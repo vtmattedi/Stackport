@@ -12,6 +12,7 @@ import { containerCounts, deriveProjectState, healthOf, type ContainerFacts } fr
 import { projectTraffic } from "./requestStats";
 import type { ActionStatus, Alert, HostStatus, ProjectStatus, StatusSnapshot } from "./types";
 import { clean, finite } from "./types";
+import { recordTelemetry } from "../observability/telemetryHealth";
 
 /**
  * Builds the current StatusSnapshot from the app's own state. Every field is copied by name into the output types, so nothing a table gains
@@ -27,12 +28,18 @@ interface SampleRow {
 function readHost(): HostStatus | null {
   const row = getDatabase().prepare("SELECT * FROM hardware_samples ORDER BY sampled_at DESC LIMIT 1").get() as SampleRow | undefined;
   if (!row) return null;
+  const cpuPercent = finite(row.cpu_percent);
+  const memPercent = finite(row.mem_percent);
+  const memUsedMb = finite(row.mem_used_mb, 0);
+  const memTotalMb = finite(row.mem_total_mb, 0);
+  const load1 = finite(row.load1, 2);
+  if (cpuPercent === null || memPercent === null || memUsedMb === null || memTotalMb === null || load1 === null) return null;
   return {
-    cpuPercent: finite(row.cpu_percent) ?? 0,
-    memPercent: finite(row.mem_percent) ?? 0,
-    memUsedMb: Math.round(row.mem_used_mb),
-    memTotalMb: Math.round(row.mem_total_mb),
-    load1: finite(row.load1, 2) ?? 0,
+    cpuPercent,
+    memPercent,
+    memUsedMb,
+    memTotalMb,
+    load1,
     diskUsedPct: finite(row.disk_used_pct),
     netRxBps: finite(row.net_rx_bps, 0),
     netTxBps: finite(row.net_tx_bps, 0),
@@ -76,6 +83,7 @@ async function readContainers(): Promise<{ available: boolean; containers: Conta
   // results reveal daemon failure and recovery without restarting Stackport.
   const [list, nginx] = await Promise.all([getContainerListCached(), getNginxActiveStatusCached()]);
   const containers = containerRowsFrom(list);
+  recordTelemetry("docker", containers === null ? "Docker inventory could not be collected." : null);
   return containers === null
     ? { available: false, containers: [], nginxRunning: null }
     : { available: true, containers, nginxRunning: nginxRunningFrom(nginx) };

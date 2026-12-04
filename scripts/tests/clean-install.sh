@@ -83,6 +83,21 @@ test "$secrets_before" = "$(sha256sum /etc/stackport/secrets.env | cut -d' ' -f1
 curl -fsS --resolve sp.install.test:443:127.0.0.1 https://sp.install.test/health >/dev/null
 echo 'PASS: failed HTTPS blocks install; rerun retries setup without changing secrets'
 
+# A workload verifies the ingress TLS name with the test CA. A separate fixture
+# on the management network proves direct cross-container plaintext is rejected.
+SP_STATUS_TOKEN=$(docker exec --user node -w /app stackport node -e '
+  require("./dist/config/database").initializeDatabase();
+  require("./dist/modules/status/settings").setStatusStreamEnabled(true);
+  console.log(require("./dist/modules/identity/apiTokens").createApiToken({ name: "ingress-regression", scope: "status" }).token);')
+export SP_STATUS_TOKEN
+nginx_private_ip=$(docker inspect --format '{{(index .NetworkSettings.Networks "stackport-proxy").IPAddress}}' stackport-nginx)
+docker run --rm --network stackport-proxy --add-host "sp.install.test:$nginx_private_ip" -e SP_STATUS_TOKEN \
+  -v /fixture/status-ingress.cjs:/status-ingress.cjs:ro -v /fake-certbot/ca.crt:/test-ca.crt:ro \
+  --entrypoint node stackport-regression:local /status-ingress.cjs
+docker run --rm --network stackport_default -e SP_STATUS_TOKEN \
+  -v /fixture/status-ingress.cjs:/status-ingress.cjs:ro --entrypoint node stackport-regression:local /status-ingress.cjs --cleartext
+echo 'PASS: private Nginx WSS accepts verified TLS and cross-container plaintext is rejected'
+
 push_identity() {
   docker exec --user node -w /app stackport node -e 'require("./dist/config/database").initializeDatabase(); console.log(require("./dist/modules/notifications/push/transport").getPushConfig().vapidPublicKey)'
 }
@@ -154,6 +169,32 @@ docker exec 1-regression-web-1 cp /usr/share/nginx/html/index.html /usr/share/ng
 chown -R 1000:1000 /var/lib/stackport/data/repos
 docker exec --user node -w /app stackport node /app/scripts/tests/project-regressions.cjs
 tcp_token=$(docker exec --user node -w /app stackport node -e 'require("./dist/config/database").initializeDatabase(); console.log(require("./dist/modules/identity/sessions").issueAuthToken("tcp-regression"));')
+assert_telemetry() {
+  local status_url=http://localhost:3000/api/peers/local-status
+  local resources_url=http://localhost:3000/api/projects/1/resources
+  local request_sent=0
+  for _ in {1..24}; do
+    if [[ "$request_sent" == 0 ]] && curl -fsS --resolve site.install.test:443:127.0.0.1 https://site.install.test/traffic-regression >/dev/null 2>&1; then
+      request_sent=1
+    fi
+    if curl -fsS -H "Authorization: Bearer $tcp_token" "$status_url" | jq -e '
+      .stale == false and (.host.sampledAt != null) and (.telemetry.docker.error == null)
+      and any(.projects[]; .id == 1 and .state == "ready" and .traffic.requests > 0)' >/dev/null \
+      && curl -fsS -H "Authorization: Bearer $tcp_token" "$resources_url" | jq -e '.latest.sampledAt != null and (.history | length) > 0' >/dev/null; then
+      return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+assert_telemetry
+echo 'PASS: signed-in status collects host, Docker, project resources and request telemetry'
+if [[ -f /bridge.tar ]]; then
+  docker load -i /bridge.tar >/dev/null
+  nginx_private_ip=$(docker inspect --format '{{(index .NetworkSettings.Networks "stackport-proxy").IPAddress}}' stackport-nginx)
+  bash /fixture/status-bridge.sh "$nginx_private_ip"
+fi
+unset SP_STATUS_TOKEN
 tcp_payload='{"publicPort":18883,"service":"mqtt","containerPort":8883}'
 curl -fsS --resolve site.install.test:443:127.0.0.1 https://site.install.test/ >/dev/null
 curl -fsS -H "Authorization: Bearer $tcp_token" -H 'Content-Type: application/json' -d "$tcp_payload" http://localhost:3000/api/projects/1/tcp-exposures > /tcp-exposure.json
@@ -166,6 +207,7 @@ conflict_status=$(curl -sS -o /tcp-conflict.json -w '%{http_code}' -H "Authoriza
 tcp_proxy_before=$(docker inspect "stackport-tcp-$tcp_exposure_id" --format '{{.Id}}')
 docker restart stackport >/dev/null
 sleep 5
+assert_telemetry
 [[ "$(docker inspect "stackport-tcp-$tcp_exposure_id" --format '{{.Id}}')" == "$tcp_proxy_before" ]]
 [[ "$(printf 'mqtt-after-restart\n' | nc -w 3 127.0.0.1 18883)" == mqtt-after-restart ]]
 curl -fsS --resolve site.install.test:443:127.0.0.1 https://site.install.test/ >/dev/null

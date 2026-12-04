@@ -28,6 +28,7 @@ import { pushDeliveryWorker } from "./modules/notifications/push/worker";
 import { ensureInstanceIdentity } from "./modules/backup/instance";
 import { scheduledBackupWorker } from "./modules/backup/scheduledBackups";
 import { hostingerUsageMonitor } from "./modules/domainManagement/usageMonitor";
+import { statusHub } from "./modules/status/hub";
 import { peerMonitor } from "./modules/peers/monitor";
 import { logger } from "./shared/logger";
 import { getNetworkHeadroom } from "./modules/maintenance/networkHeadroom";
@@ -80,6 +81,7 @@ try {
   peerMonitor.start();
   scheduledBackupWorker.start();
   hostingerUsageMonitor.start();
+  statusHub.start();
 
   const httpServer = createServer(app);
 
@@ -100,6 +102,7 @@ try {
     console.log(`[server] ${signal} received - shutting down gracefully`);
     io.close();
     statusStream.close();
+    statusHub.stop();
     stopProgressTicker();
     socketManager.stop();
     githubPoller.stop();

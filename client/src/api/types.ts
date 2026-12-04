@@ -1158,8 +1158,8 @@ export interface ProjectResourceSample {
   memUsedMb: number;
   memLimitMb: number;
   memPercent: number;
-  netRxMb: number;
-  netTxMb: number;
+  netRxMb: number | null;
+  netTxMb: number | null;
   sampledAt: string;
 }
 
@@ -1170,8 +1170,8 @@ export interface ProjectResourceHistoryPoint {
   memAvg: number;
   memMax: number;
   memUsedMb: number;
-  netRxMb: number;
-  netTxMb: number;
+  netRxMb: number | null;
+  netTxMb: number | null;
 }
 
 export interface ProjectFolderSizeSample {
@@ -1203,11 +1203,11 @@ export interface ProjectResourceData {
 export interface ProjectResourceSummaryItem {
   projectId: number;
   name: string;
-  cpuPercent: number;
-  memUsedMb: number;
-  memPercent: number;
-  netRxMb: number;
-  netTxMb: number;
+  cpuPercent: number | null;
+  memUsedMb: number | null;
+  memPercent: number | null;
+  netRxMb: number | null;
+  netTxMb: number | null;
   diskSizeMb: number | null;
   sampledAt: string | null;
 }
@@ -1452,6 +1452,7 @@ export interface LocalStatusReport extends Omit<PeerStatusReport, "projects"> {
   projects: LocalStatusProject[];
   stale: boolean;
   observedAt: number;
+  telemetry?: Record<string, { lastSuccessAt: string | null; lastAttemptAt: string | null; error: string | null }>;
 }
 export interface StatusSummary {
   host: PeerHostStatus | null;
