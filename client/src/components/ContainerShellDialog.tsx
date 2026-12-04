@@ -6,6 +6,7 @@ import { Loader, SquareTerminal, X } from "lucide-react";
 import { Button } from "./ui/button";
 import { useContainerShell } from "../hooks/useContainerShell";
 import { notify } from "../lib/notify";
+import { handleTerminalSelectionCopy } from "../lib/terminalSelection";
 import type { ContainerInfo } from "../api/types";
 
 interface ContainerShellDialogProps {
@@ -59,6 +60,10 @@ export function ContainerShellDialog({ container, onClose }: ContainerShellDialo
     // The remote shell has a real pty (see dockerShell.ts), so it handles its
     // own echo, line editing, and signal delivery — just forward raw bytes.
     const dataSub = term.onData((data) => shellRef.current.write(data));
+    term.attachCustomKeyEventHandler((event) => handleTerminalSelectionCopy(
+      event, () => term.getSelection(), async (value) => navigator.clipboard.writeText(value),
+      (error) => notify.error(error, "Couldn't copy the terminal selection"),
+    ));
 
     return () => {
       dataSub.dispose();
