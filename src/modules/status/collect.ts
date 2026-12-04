@@ -56,6 +56,9 @@ async function readContainers(): Promise<{ available: boolean; containers: Conta
   const version = await getDockerVersionCached();
   if (!version.ok) return { available: false, containers: [], nginxRunning: null };
   const [list, nginx] = await Promise.all([getContainerListCached(), getNginxActiveStatusCached()]);
+  // A failed container listing is not an empty inventory. Keep the last snapshot
+  // marked stale through StatusHub, rather than calling every project undeployed.
+  if (!list.ok) throw new Error("Docker container listing unavailable");
   const containers = parseNdjson(list.stdout).map((entry): ContainerRow => {
     const labels = parseLabels(String(entry["Labels"] ?? ""));
     return {

@@ -1442,6 +1442,15 @@ export interface PeerStatusReport {
   alerts: PeerAlert[];
   ageSeconds: number | null;
 }
+export type LocalStatusProject = PeerStatusReport["projects"][number] & {
+  group: string | null;
+  health: "ok" | "failing" | "unknown" | "none";
+  lastCheckedAt: string | null;
+  traffic: { windowS: number; requests: number; serverErrors: number; errorRatePct: number | null; p95Ms: number | null } | null;
+};
+export interface LocalStatusReport extends Omit<PeerStatusReport, "projects"> {
+  projects: LocalStatusProject[];
+}
 export interface StatusSummary {
   host: PeerHostStatus | null;
   projects: { total: number; ready: number; problem: number; down: number; notDeployed: number; paused: number };

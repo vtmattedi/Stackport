@@ -16,10 +16,10 @@ import StackPortLoading from "@/components/StackPortLoading";
 // page — the two flows share almost all of their form/field UI.
 type Mode = "checking" | "login" | "setup-login" | "setup-create-admin" | "setup-recovery";
 
-/** Where to go after signing in: the page that sent the visitor here, if it is a path on this site, else the projects list. */
+/** Where to go after signing in: the page that sent the visitor here, if it is a path on this site, else Home. */
 function afterLogin(next: string | null): string {
   // A single leading slash and no backslash or control character, so it cannot become another site's address.
-  return next && /^\/(?![/\\])[^\\\u0000-\u001f]*$/.test(next) ? next : "/projects";
+  return next && /^\/(?![/\\])[^\\\u0000-\u001f]*$/.test(next) ? next : "/home";
 }
 
 const Login: FC = () => {

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { NavLink, Link, useNavigate, useLocation } from "react-router-dom";
 import { HoverCard } from "radix-ui";
 import {
-  ScrollText, FolderDot, LogOut, Settings as SettingsIcon, Cpu, ChevronLeft, ChevronRight, Loader, BarChart2, Star, Menu, Search, Server,
+  LayoutDashboard, ScrollText, FolderDot, LogOut, Settings as SettingsIcon, Cpu, ChevronLeft, ChevronRight, Loader, BarChart2, Star, Menu, Search, Server,
 } from "lucide-react";
 import { api, markSignedOut } from "../api/client";
 import { useSocket } from "../context/SocketContext";
@@ -217,6 +217,14 @@ export default function Nav() {
           <span className={styles.linkText}>Search</span>
           <kbd className={styles.navKbd}>{PALETTE_SHORTCUT}</kbd>
         </button>
+        <NavLink
+          to="/home"
+          title="Home"
+          className={({ isActive }) => cn(styles.navLink, isActive && styles.active)}
+        >
+          <LayoutDashboard size={16} />
+          <span className={styles.linkText}>Home</span>
+        </NavLink>
         <HoverCard.Root openDelay={SUBMENU_OPEN_DELAY_MS} closeDelay={150}>
           <HoverCard.Trigger asChild>
             <NavLink
@@ -327,10 +335,10 @@ export default function Nav() {
 
     {/* Phones: the sidebar becomes a bottom bar with the busiest pages and a More menu. */}
     <nav className={styles.mobileBar} aria-label="Main">
+      <NavLink to="/home" className={mobileLink}><LayoutDashboard size={18} /><span>Home</span></NavLink>
       <NavLink to="/projects" className={mobileLink}><FolderDot size={18} /><span>Projects</span></NavLink>
       <NavLink to="/host" className={mobileLink}><Cpu size={18} /><span>Host</span></NavLink>
       <NavLink to="/insights" className={mobileLink}><BarChart2 size={18} /><span>Insights</span></NavLink>
-      <NavLink to="/logs" className={mobileLink}><ScrollText size={18} /><span>Logs</span></NavLink>
       <Popover open={moreOpen} onOpenChange={setMoreOpen}>
         <PopoverTrigger asChild>
           <button type="button" className={cn(styles.mobileLink, moreOpen && styles.mobileLinkActive)} aria-label="More pages">
@@ -354,6 +362,7 @@ export default function Nav() {
           ))}
           {peers.length > 0 && <div className={styles.moreSeparator} />}
           {([
+            ["/logs", "Logs", ScrollText],
             ["/settings", "Settings", SettingsIcon],
           ] as const).map(([to, label, Icon]) => (
             <NavLink key={to} to={to} className={({ isActive }) => cn(styles.submenuItem, isActive && styles.moreItemActive)} onClick={() => setMoreOpen(false)}>

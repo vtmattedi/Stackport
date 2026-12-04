@@ -1,8 +1,8 @@
 {
   "name": "stackport",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "builtAt": "2026-12-02T22:06:57.110Z",
-  "gitCommit": "5545aba",
-  "gitBranch": "1.6.0",
-  "gitMessage": "Merge pull request #66 from vtmattedi/1.5.2"
+  "gitCommit": "cc143cd",
+  "gitBranch": "1.6.1",
+  "gitMessage": "Base for Stackport 1.6.1"
 }

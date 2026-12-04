@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ComponentType, type Keyboard
 import { useNavigate } from "react-router-dom";
 import { Dialog } from "radix-ui";
 import {
-  BarChart2, FolderDot, Globe, History, Rocket, ScrollText, Search, SlidersHorizontal,
+  LayoutDashboard, BarChart2, FolderDot, Globe, History, Rocket, ScrollText, Search, SlidersHorizontal,
 } from "lucide-react";
 import { useSystem } from "../context/SystemContext";
 import { SETTINGS_SECTIONS } from "../pages/settings/SettingsLayout";
@@ -108,6 +108,7 @@ export function CommandPalette() {
       }
     }
     list.push(
+      { id: "home", group: "Pages", label: "Home", icon: LayoutDashboard, keywords: "dashboard overview status problems groups", run: go("/home") },
       { id: "projects", group: "Pages", label: "Projects", icon: FolderDot, run: go("/projects") },
       ...HOST_SECTIONS.map(({ tab, label, icon }): Command => ({
         id: `host-${tab}`, group: "Pages", label: `Host: ${label}`, icon, keywords: "system", run: go(`/host/${tab}`),

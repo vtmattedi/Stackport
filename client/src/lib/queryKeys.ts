@@ -15,6 +15,7 @@ export const queryKeys = {
   apiTokens: ["api-tokens"] as const,
   peers: ["peer-list"] as const,
   localSummary: ["peer-list", "local"] as const,
+  localStatus: ["local-status"] as const,
   peerStatus: (peerId: number) => ["peers", peerId, "status"] as const,
   peerProjects: (peerId: number) => ["peers", peerId, "projects"] as const,
   peerProject: (peerId: number, id: number) => ["peers", peerId, "project", id] as const,

@@ -44,6 +44,24 @@ router.get("/local-summary", requireAuth, async (_req: Request, res: Response): 
   res.json({ summary: await localSummary() });
 });
 
+// The signed-in Home page needs the local snapshot, independent of peer pairing
+// or the optional external status stream. Keep the wire-safe status fields; use
+// exact stored group names only for this administrator's local inventory.
+router.get("/local-status", requireAuth, async (_req: Request, res: Response): Promise<void> => {
+  res.set("Cache-Control", "no-store");
+  try {
+    const snapshot = await statusHub.current();
+    const groups = statusHub.rawGroups();
+    res.json({
+      ...snapshot,
+      projects: snapshot.projects.map(project => ({ ...project, group: groups.get(project.id) ?? null })),
+      ageSeconds: statusHub.ageSeconds(),
+    });
+  } catch {
+    res.status(503).json({ error: "Local status is not available yet", code: "status-unavailable" });
+  }
+});
+
 router.get("/", requireAuth, async (_req: Request, res: Response): Promise<void> => {
   res.json({
     self: ensureInstanceIdentity(),
