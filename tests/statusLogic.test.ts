@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { evaluateAlerts, type AlertInput } from "../src/modules/status/alerts";
-import { nginxRunningFrom } from "../src/modules/status/collect";
+import { containerRowsFrom, nginxRunningFrom } from "../src/modules/status/collect";
 import { deriveProjectState, healthOf, containerCounts } from "../src/modules/status/projectState";
 import { normalizeHost, percentile, summarizeRequests, type LoggedRequest } from "../src/modules/status/requestStats";
 import { scopeSnapshot } from "../src/modules/status/scope";
@@ -263,7 +263,7 @@ test("with Docker out of reach a project is not said to have 0 of 0 containers r
   const forProject = alerts.filter((a) => a.scope === "project");
   assert.deepEqual(forProject.map((a) => a.code), ["project_unhealthy"], "it is the health check that said so");
   assert.doesNotMatch(forProject[0]!.message, /0 of 0/);
-  assert.match(forProject[0]!.message, /Docker is not reachable/);
+  assert.match(forProject[0]!.message, /Docker container state could not be read/);
   assert.ok(alerts.some((a) => a.code === "host_docker_down"));
 });
 
@@ -320,4 +320,37 @@ test("a collection that never finishes is given up on, and the next one is not b
   assert.ok(hub.peek(), "the next collection ran");
   assert.equal(calls, 2);
   unsubscribe();
+});
+
+test("a failed first deployment is visible without treating all undeployed projects as failed", () => {
+  const recent = new Date(NOW - 1000).toISOString();
+  assert.deepEqual(codes(alertsFor([project({ state: "not-deployed", latestDeployFailedAt: recent })])), ["project_deploy_failed"]);
+  assert.deepEqual(codes(alertsFor([project({ state: "paused", latestDeployFailedAt: recent })])), []);
+});
+test("a failed or partial container listing is never an empty successful inventory", () => {
+  assert.deepEqual(containerRowsFrom({ ok: true, stdout: "" }), []);
+  assert.equal(containerRowsFrom({ ok: false, stdout: "" }), null);
+  const row = JSON.stringify({ Names: "1-app-web-1", State: "running", Labels: "com.docker.compose.project=1-app" });
+  assert.equal(containerRowsFrom({ ok: true, stdout: row })?.[0]?.composeProject, "1-app");
+  assert.equal(containerRowsFrom({ ok: true, stdout: row + "\nmalformed" }), null);
+  assert.equal(containerRowsFrom({ ok: true, stdout: "null" }), null);
+  assert.equal(containerRowsFrom({ ok: true, stdout: "{}" }), null);
+});
+test("a failed refresh invalidates freshness immediately even with recent cached data", async () => {
+  let fail = false;
+  const hub = new StatusHub(async () => {
+    if (fail) throw new Error("unavailable");
+    return { snapshot: emptySnapshot(), conditions: [], groups: new Map() };
+  });
+  await hub.current();
+  assert.equal(hub.hasFreshSnapshot(), true);
+  fail = true;
+  await hub.refresh();
+  assert.ok(hub.peek());
+  assert.equal(hub.hasFreshSnapshot(), false);
+  fail = false;
+  await hub.current();
+  assert.equal(hub.hasFreshSnapshot(), true);
+  hub.stop();
+  assert.equal(hub.hasFreshSnapshot(), false);
 });

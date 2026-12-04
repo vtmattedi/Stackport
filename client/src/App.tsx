@@ -15,6 +15,7 @@ import { SystemProvider } from "./context/SystemContext";
 // Each page is its own chunk, so the login screen and first page don't download
 // every other page (and their charting/terminal libraries) up front.
 const Logs = lazy(() => import("./pages/Logs"));
+const Home = lazy(() => import("./pages/Home"));
 const Projects = lazy(() => import("./pages/Projects"));
 const ProjectDetails = lazy(() => import("./pages/ProjectDetails"));
 const Credentials = lazy(() => import("./pages/Credentials"));
@@ -91,6 +92,7 @@ export default function App() {
           <Route element={<PrivateLayout />}>
             <Route path="/oauth/consent" element={<OAuthConsent />} />
             <Route path="/logs" element={<Logs />} />
+            <Route path="/home" element={<Home />} />
             <Route path="/projects" element={<Projects />} />
             <Route path="/projects/:id/:tab?" element={<ProjectDetails />} />
             <Route path="/fleet" element={<FleetPage />} />

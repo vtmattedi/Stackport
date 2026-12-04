@@ -100,6 +100,7 @@ import type {
   PeerRead,
   PeerStatusReport,
   StatusSummary,
+  LocalStatusReport,
   RemoteProject,
   RemoteProjectDetail,
   RemoteDeploy,
@@ -686,6 +687,7 @@ export const api = {
   removePeer: (id: number) => request<{ notified: boolean }>(`/peers/targets/${id}`, { method: "DELETE" }),
   revokeController: (id: number) => request<void>(`/peers/controllers/${id}`, { method: "DELETE" }),
   getLocalSummary: () => request<{ summary: StatusSummary | null }>("/peers/local-summary"),
+  getLocalStatus: (signal: AbortSignal) => request<LocalStatusReport>("/peers/local-status", { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) }),
   /** The one door to another instance's project API, through this instance. The peer decides what exists for us and what we may do, and answers with its own status and body. */
   peerRequest: <T>(peerId: number, method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: unknown, operationId?: string) =>
     request<T>(`/peers/targets/${peerId}/api${path}`, {

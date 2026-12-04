@@ -1,5 +1,5 @@
 import { getDatabase } from "../../config/database";
-import { getContainerListCached, getDockerVersionCached } from "../../integrations/docker/statusCache";
+import { getContainerListCached } from "../../integrations/docker/statusCache";
 import { actionEstimator } from "../actions/estimate";
 import { DEPLOY_KINDS_SQL, actionRegistry } from "../actions/registry";
 import { getNginxActiveStatusCached } from "../ingress/nginx/statusCache";
@@ -52,20 +52,33 @@ export function nginxRunningFrom(result: { ok: boolean; stdout: string; stderr: 
   return /no such (object|container)/i.test(result.stderr) ? false : null;
 }
 
-async function readContainers(): Promise<{ available: boolean; containers: ContainerRow[]; nginxRunning: boolean | null }> {
-  const version = await getDockerVersionCached();
-  if (!version.ok) return { available: false, containers: [], nginxRunning: null };
-  const [list, nginx] = await Promise.all([getContainerListCached(), getNginxActiveStatusCached()]);
-  const containers = parseNdjson(list.stdout).map((entry): ContainerRow => {
+/** Empty successful inventory differs from failed or malformed output. */
+export function containerRowsFrom(result: { ok: boolean; stdout: string }): ContainerRow[] | null {
+  if (!result.ok) return null;
+  const entries = parseNdjson(result.stdout);
+  const lines = result.stdout.trim().split("\n").filter(Boolean);
+  if (entries.length !== lines.length || entries.some(entry =>
+    !entry || typeof entry["Names"] !== "string" || !entry["Names"] ||
+    typeof entry["State"] !== "string" || !entry["State"])) return null;
+  return entries.map((entry): ContainerRow => {
     const labels = parseLabels(String(entry["Labels"] ?? ""));
     return {
-      name: String(entry["Names"] ?? ""),
-      state: String(entry["State"] ?? ""),
+      name: String(entry["Names"]),
+      state: String(entry["State"]),
       healthCheckIgnored: labelIsTrue(labels["com.stackport.health.ignore"]),
       composeProject: labels["com.docker.compose.project"] ?? null,
     };
   });
-  return { available: true, containers, nginxRunning: nginxRunningFrom(nginx) };
+}
+
+async function readContainers(): Promise<{ available: boolean; containers: ContainerRow[]; nginxRunning: boolean | null }> {
+  // The version probe is cached until explicit invalidation. Actual inventory
+  // results reveal daemon failure and recovery without restarting Stackport.
+  const [list, nginx] = await Promise.all([getContainerListCached(), getNginxActiveStatusCached()]);
+  const containers = containerRowsFrom(list);
+  return containers === null
+    ? { available: false, containers: [], nginxRunning: null }
+    : { available: true, containers, nginxRunning: nginxRunningFrom(nginx) };
 }
 
 /** The containers of one project: the Compose project named after its folder, or (older stacks) containers whose names start with it. */
