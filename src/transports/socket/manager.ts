@@ -11,6 +11,8 @@ import { attachDomains } from "../../modules/ingress/domains";
 import { socketSessionIsLive, sweepEndedSessions } from "./sessionGuard";
 import { bindDockerShellEvents } from "./shell";
 import { bindDockerLogsEvents } from "./logs";
+import { statusHub } from "../../modules/status/hub";
+import { localStatusReport } from "../../modules/status/localReport";
 
 type Channel = "system" | "projects" | "hardware";
 
@@ -51,6 +53,8 @@ export class SocketManager {
   private lastSent = new Map<Channel, string>();
   /** Closes sockets whose session has ended; see sessionGuard.ts. */
   private sessionSweep: NodeJS.Timeout;
+  private homeSubscribers = new Set<Socket>();
+  private stopHomeReports: (() => void) | null = null;
 
   constructor(io: SocketIOServer) {
     this.io = io;
@@ -98,12 +102,14 @@ export class SocketManager {
       });
 
       socket.on("subscribe", (ch: unknown) => {
+        if (ch === "home") { this.subscribeHome(socket); return; }
         if (typeof ch !== "string" || !isChannel(ch)) return;
         void socket.join(ch);
         this.ensurePolling(ch, socket);
       });
 
       socket.on("unsubscribe", (ch: unknown) => {
+        if (ch === "home") { this.unsubscribeHome(socket); return; }
         if (typeof ch !== "string" || !isChannel(ch)) return;
         void socket.leave(ch);
         this.stopIfEmpty(ch);
@@ -164,11 +170,34 @@ export class SocketManager {
       });
 
       socket.on("disconnect", () => {
+        this.unsubscribeHome(socket);
         for (const ch of Object.keys(INTERVALS_MS) as Channel[]) {
           this.stopIfEmpty(ch);
         }
       });
     });
+  }
+
+  private subscribeHome(socket: Socket): void {
+    if (!socketSessionIsLive(socket) || this.homeSubscribers.has(socket)) return;
+    this.homeSubscribers.add(socket);
+    this.stopHomeReports ??= statusHub.subscribeReport(() => {
+      const report = localStatusReport();
+      for (const client of this.homeSubscribers) {
+        if (socketSessionIsLive(client)) client.emit("data:home", report);
+        else client.disconnect(true);
+      }
+    });
+    const initial = localStatusReport();
+    if (initial) socket.emit("data:home", initial);
+    if (!initial || initial.stale) void statusHub.refresh();
+  }
+
+  private unsubscribeHome(socket: Socket): void {
+    this.homeSubscribers.delete(socket);
+    if (this.homeSubscribers.size !== 0) return;
+    this.stopHomeReports?.();
+    this.stopHomeReports = null;
   }
 
   // ── Polling lifecycle ─────────────────────────────────────────────────────
@@ -228,6 +257,9 @@ export class SocketManager {
   // ── Shutdown ──────────────────────────────────────────────────────────────
 
   stop(): void {
+    this.homeSubscribers.clear();
+    this.stopHomeReports?.();
+    this.stopHomeReports = null;
     clearInterval(this.sessionSweep);
     for (const t of this.timers.values()) clearInterval(t);
     this.timers.clear();

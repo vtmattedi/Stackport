@@ -1,5 +1,11 @@
 export type DeployTrigger = "poller" | "webhook" | "manual";
 
+export interface ProjectClassification {
+  purpose: string | null;
+  environment: string | null;
+  tags: string[];
+}
+
 export interface ProjectWebhookState {
   installedOnGithub: boolean;
   /** waiting: no signed delivery yet · verified: last delivery handled · failing: the safety check found a push the hook missed */
@@ -35,6 +41,8 @@ export interface Project {
   branchShareEnv?: boolean;
   branchComment?: boolean;
   groupName: string | null;
+  classification?: ProjectClassification | null;
+  importPending?: boolean;
   id: number;
   name: string;
   internalPort: number | null;
@@ -1444,6 +1452,7 @@ export interface PeerStatusReport {
 }
 export type LocalStatusProject = PeerStatusReport["projects"][number] & {
   group: string | null;
+  classification?: ProjectClassification | null;
   health: "ok" | "failing" | "unknown" | "none";
   lastCheckedAt: string | null;
   traffic: { windowS: number; requests: number; serverErrors: number; errorRatePct: number | null; p95Ms: number | null } | null;

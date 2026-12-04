@@ -33,6 +33,8 @@ import { GitHubTokenSelect } from "../GitHubTokenSelect";
 import { GithubRepositoryField } from "./GithubRepositoryField";
 import { useGithubRepositories } from "./useGithubRepositories";
 import { ProjectGroupField } from "../ProjectGroupField";
+import { ProjectClassificationFields } from "../ProjectClassificationFields";
+import { classificationDraft, classificationValue, emptyClassification, type ClassificationDraft } from "../../lib/projectClassification";
 import { ProjectIngressSelect } from "../ProjectIngressSelect";
 import { Field } from "../ui/field";
 import { Input } from "../ui/input";
@@ -43,7 +45,7 @@ import styles from "./NewProjectWizard.module.scss";
 type Stage = "source" | "configure" | "deploy";
 type StageStatus = "idle" | "running" | "success" | "failed";
 type Source = "github" | "upload";
-type DeployStepId = "checkout" | "settings" | "compose" | "domain" | "ssl";
+type DeployStepId = "checkout" | "settings" | "compose" | "domain" | "ssl" | "finish";
 
 const STAGES: { id: Stage; label: string; icon: ComponentType<{ size?: number }> }[] = [
   { id: "source", label: "Source", icon: GitBranch },
@@ -77,6 +79,7 @@ interface WizardState {
   name: string;
   nameEdited: boolean;
   groupName: string;
+  classification: ClassificationDraft;
   repo: string;
   credentialId: number | null;
   /** How the repository is reached: with a token, or through the GitHub App. */
@@ -110,7 +113,7 @@ interface WizardState {
   error: string;
 }
 
-const IDLE_STEPS: Record<DeployStepId, StageStatus> = { checkout: "idle", settings: "idle", compose: "idle", domain: "idle", ssl: "idle" };
+const IDLE_STEPS: Record<DeployStepId, StageStatus> = { checkout: "idle", settings: "idle", compose: "idle", domain: "idle", ssl: "idle", finish: "idle" };
 
 const INITIAL: WizardState = {
   stage: "source",
@@ -118,6 +121,7 @@ const INITIAL: WizardState = {
   name: "",
   nameEdited: false,
   groupName: "",
+  classification: emptyClassification,
   repo: "",
   credentialId: null,
   authMode: "token",
@@ -294,6 +298,7 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
       name: resumeProject.name,
       nameEdited: true,
       groupName: resumeProject.groupName ?? "",
+      classification: classificationDraft(resumeProject.classification),
       repo: resumeProject.githubRepo ?? "",
       credentialId: resumeProject.githubCredentialId,
     });
@@ -334,11 +339,12 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
     let target = project;
     try {
       if (!target) {
+        const common = { name: state.name.trim(), groupName: state.groupName.trim() || null, classification: classificationValue(state.classification), deferDefaultHostname: true };
         target = await api.createProject(source === "upload"
-          ? { name: state.name.trim(), groupName: state.groupName.trim() || null, sourceType: "upload" }
+          ? { ...common, sourceType: "upload" }
           : state.authMode === "app" && state.appRepo
-            ? { name: state.name.trim(), groupName: state.groupName.trim() || null, githubApp: state.appRepo }
-            : { name: state.name.trim(), groupName: state.groupName.trim() || null, githubRepo: state.repo.trim(), githubCredentialId: state.credentialId ?? undefined });
+            ? { ...common, githubApp: state.appRepo }
+            : { ...common, githubRepo: state.repo.trim(), githubCredentialId: state.credentialId ?? undefined });
         refreshProjects();
       } else if (isGithub && target.githubAuthMode !== "app" && (target.githubRepo !== state.repo.trim() || target.githubCredentialId !== state.credentialId)) {
         // A failed clone is usually a typo in the repo or the wrong token: let a retry fix both.
@@ -426,8 +432,8 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
       checkedOutBranch: "",
       // A new GitHub project starts on the webhook when Stackport can receive one (HTTPS
       // domain); a resumed project keeps whatever trigger it already has.
-      trigger: !resumeProject && projectSource === "github" && webhook?.available ? "webhook" : fresh.deployTrigger,
-      webhookAvailable: !!webhook?.available,
+      trigger: !resumeProject && projectSource === "github" ? (webhook?.available && fresh.githubAuthMode !== "app" ? "webhook" : "poller") : fresh.deployTrigger,
+      webhookAvailable: !!webhook?.available && fresh.githubAuthMode !== "app",
       composeFile: fresh.composeFile ?? fresh.availableComposeFiles[0] ?? "",
       sslReady: !!(system?.certbot?.available && system.certbot.emailConfigured),
     });
@@ -493,6 +499,7 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
     { id: "compose", label: "Build and start the stack" },
     ...(domain ? [{ id: "domain" as const, label: `Route ${domain} → ${ingressService}:${ingressPort}` }] : []),
     ...(domain && state.useSsl ? [{ id: "ssl" as const, label: "Issue SSL certificate" }] : []),
+    { id: "finish", label: "Finish import" },
   ];
 
   function startDeploy() {
@@ -539,13 +546,6 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
         let updated = current;
         if (isGithub) updated = await api.updateProject(current.id, { autoDeployBranch: state.branch || null });
         if (state.composeFile && state.composeFile !== updated.composeFile) updated = await api.setProjectComposeFile(current.id, state.composeFile);
-        let warning = "";
-        if (isGithub && state.trigger !== updated.deployTrigger) {
-          const result = await api.setDeployTrigger(current.id, state.trigger);
-          updated = result.project;
-          warning = result.installError ? `Webhook saved, but StackPort couldn't install it on GitHub: ${result.installError}` : result.warning ?? "";
-        }
-        if (warning) notify.error(new Error(warning), "Deploy trigger needs attention");
         set({ project: updated });
         return { ok: true, project: updated, log: "Settings saved." };
       }
@@ -572,6 +572,15 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
         return final?.ok
           ? { ok: true, log: final.log }
           : { ok: false, log: final?.log, error: "SSL issuance failed. Check that the domain points at this server, then retry." };
+      }
+      case "finish": {
+        await api.finishProjectImport(current.id);
+        const fresh = await api.getProject(current.id);
+        if (!isGithub || state.trigger === fresh.deployTrigger) return { ok: true, project: fresh };
+        const result = await api.setDeployTrigger(current.id, state.trigger);
+        const warning = result.installError ?? result.warning;
+        if (warning) notify.error(new Error(warning), "Deploy trigger needs attention");
+        return { ok: true, project: result.project };
       }
     }
   }
@@ -774,6 +783,7 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
                     <Input id="wizard-name" type="text" placeholder="My API" value={state.name} onChange={(e) => set({ name: e.target.value, nameEdited: true })} disabled={sourceLocked} required />
                   </Field>
                   <ProjectGroupField value={state.groupName} onValueChange={(groupName) => set({ groupName })} projects={projects} disabled={sourceLocked} />
+                  <ProjectClassificationFields value={state.classification} onChange={(classification) => set({ classification })} disabled={sourceLocked} />
                 </div>
 
                 {(state.fetchStatus !== "idle" || state.fetchLog) && (
@@ -852,7 +862,7 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
                             className={cn(styles.segment, state.trigger === option.value && styles.segmentActive)}
                             onClick={() => set({ trigger: option.value })}
                             disabled={blocked || busy}
-                            title={blocked ? "Webhooks need StackPort reachable over HTTPS" : option.hint}
+                            title={blocked ? (project.githubAuthMode === "app" ? "The GitHub App already receives its own push events" : "Webhooks need Stackport reachable over HTTPS") : option.hint}
                           >
                             {option.label}
                           </button>

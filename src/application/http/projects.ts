@@ -50,6 +50,7 @@ import { deleteProjectActionLogs } from "../../modules/actions/log";
 import { destroyProject } from "../../modules/projects/destroy";
 import { clampHours, getProjectResourceSnapshot, getProjectResourcesSummary, getProjectResourcesTimeseries, type ResourceMetric } from "../../modules/observability/queries/projectResources";
 import { createProject as adminCreateProject, updateProject, setProjectPaused as pauseProject, ProjectAdminError } from "../../modules/projects/operations";
+import { finishProjectImport, projectImportPending } from "../../modules/projects/importCompletion";
 import {
   addProjectDomain,
   attachDomains,
@@ -84,7 +85,7 @@ import { isIngressIsolated } from "../../modules/ingress/isolationState";
 import { modeAvailable } from "../../modules/github/ci";
 import { realRenameDeps, startProjectDomainTls } from "../../modules/ingress/hostnameOps";
 import { validateDomainRoute } from "../../modules/deployments/domainRoute";
-import { addManagedProjectDomain, getManagedDomain, renameProjectHostname, reserveHostnameForProject, validateLabel } from "../../modules/ingress/managedDomains";
+import { addManagedProjectDomain, getManagedDomain, renameProjectHostname, reserveDefaultHostnameIfEmpty, validateLabel } from "../../modules/ingress/managedDomains";
 import { bindProjectToApp, candidatesForRepo, resolveAppRepository, unbindProjectFromApp, verifyRepositoryAccess } from "../../modules/github/binding";
 import { GithubAppError } from "../../modules/github/app";
 import { assignNetworkGroup, getNetworkGroupView, NetworkGroupError } from "../../modules/deployments/networkGroupAssignment";
@@ -1243,6 +1244,10 @@ router.put("/:id/deploy-trigger", requireAuth, async (req: Request<{ id: string 
     return;
   }
   const next = trigger as DeployTrigger;
+  if (next !== "manual" && projectImportPending(id)) {
+    res.status(409).json({ error: "Finish importing this project before enabling deployment automation." });
+    return;
+  }
 
   if (next === "webhook") {
     try {
@@ -1332,6 +1337,7 @@ router.post("/:id/actions/cancel", requireAuth, (req: Request<{ id: string }>, r
 
 router.post("/", requireAuth, (req: Request, res: Response): void => {
   let project;
+  const deferDefaultHostname = req.body?.deferDefaultHostname === true;
   try {
     const input = { ...(req.body as Record<string, unknown>) };
     // A project that deploys through the GitHub App is created from a repository the App can use, never a typed name.
@@ -1339,8 +1345,12 @@ router.post("/", requireAuth, (req: Request, res: Response): void => {
     delete input["githubApp"];
     const repository = app ? resolveAppRepository(app.installationId, app.repositoryId) : null;
     if (repository) { input["githubRepo"] = repository.fullName; delete input["githubCredentialId"]; }
-    project = adminCreateProject(input);
-    if (repository) { bindProjectToApp(project.id, repository); project = getProjectById(project.id) ?? project; }
+    project = getDatabase().transaction(() => {
+      const created = adminCreateProject(input);
+      if (deferDefaultHostname) getDatabase().prepare("UPDATE projects SET import_pending = 1, deploy_trigger = 'manual' WHERE id = ?").run(created.id);
+      if (repository) bindProjectToApp(created.id, repository);
+      return getProjectById(created.id) ?? created;
+    }).immediate();
   } catch (err) {
     if (err instanceof ProjectAdminError) {
       res.status(err.statusCode).json({ error: err.message });
@@ -1353,11 +1363,24 @@ router.post("/", requireAuth, (req: Request, res: Response): void => {
   healthChecker.schedule(project);
   // With a default base domain, the project reserves <name>.<domain> at once. It has no route until the Compose file says
   // where it goes. A failure here never fails the creation: the hostname can be added by hand.
-  try { reserveHostnameForProject(project.id, project.name); }
+  try { if (!deferDefaultHostname) reserveDefaultHostnameIfEmpty(project.id, project.name); }
   catch (err) { logger.warn({ err, projectId: project.id }, "domains: could not reserve a hostname for the new project"); }
   auditLog(req.user ?? "unknown", "project.create", project.name, "ok");
   res.status(201).json(project);
-  void runProjectNginxFlow("project.create", project);
+  if (!deferDefaultHostname) void runProjectNginxFlow("project.create", project);
+});
+
+router.post("/:id/import/finish", requireAuth, async (req, res) => {
+  const id = Number(req.params.id);
+  try {
+    const targets = projectImportPending(id) ? await getProjectIngressTargets(id).catch(() => []) : [];
+    const routed = finishProjectImport(id, targets);
+    if (routed) startProjectDomainTls(routed, req.user ?? "unknown");
+    res.json({ ok: true });
+  } catch (error) {
+    if (!(error instanceof ProjectAdminError)) throw error;
+    res.status(error.statusCode).json({ error: error.message });
+  }
 });
 
 router.get("/:id/branches", requireAuth, async (req: Request<{ id: string }>, res: Response): Promise<void> => {

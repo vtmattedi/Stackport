@@ -1,3 +1,5 @@
+import { decodeClassification, type ProjectClassification } from "./classification";
+
 export interface ProjectBranch {
   name: string;
   sha: string;
@@ -11,6 +13,8 @@ export interface Project {
   branchShareEnv?: boolean;
   branchComment?: boolean;
   groupName: string | null;
+  classification?: ProjectClassification | null;
+  importPending?: boolean;
   id: number;
   name: string;
   internalPort: number | null;
@@ -96,6 +100,8 @@ export interface ProjectRow {
   branch_share_env?: number;
   branch_comment?: number;
   group_name: string | null;
+  classification_json?: string | null;
+  import_pending?: number;
   id: number;
   name: string;
   url: string | null;
@@ -152,6 +158,8 @@ export function rowToProject(row: ProjectRow): Project {
   const validStatus = ["up", "down", "unknown"];
   return {
     groupName: row.group_name ?? null,
+    classification: decodeClassification(row.classification_json),
+    importPending: row.import_pending === 1,
     id: row.id,
     branchParentId: row.branch_parent_id ?? null,
     branchShareEnv: row.branch_share_env === 1,

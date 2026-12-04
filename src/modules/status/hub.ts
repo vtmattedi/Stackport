@@ -23,6 +23,7 @@ type Listener = (update: SectionUpdate) => void;
 
 export class StatusHub {
   private listeners = new Set<Listener>();
+  private reportListeners = new Set<() => void>();
   private timer: NodeJS.Timeout | null = null;
   private latest: StatusSnapshot | null = null;
   private groups = new Map<number, string | null>();
@@ -46,8 +47,21 @@ export class StatusHub {
     this.schedule();
     return () => {
       this.listeners.delete(listener);
-      if (!this.alwaysOn && this.listeners.size === 0) this.stop();
+      this.stopIfIdle();
     };
+  }
+
+  subscribeReport(listener: () => void): () => void {
+    this.reportListeners.add(listener);
+    this.schedule();
+    return () => {
+      this.reportListeners.delete(listener);
+      this.stopIfIdle();
+    };
+  }
+
+  private stopIfIdle(): void {
+    if (!this.alwaysOn && this.listeners.size === 0 && this.reportListeners.size === 0) this.stop();
   }
 
   start(): void {
@@ -104,7 +118,12 @@ export class StatusHub {
 
   /** Collects once (several callers share it) and notifies the subscribers of what changed. */
   refresh(): Promise<void> {
-    this.inFlight ??= this.collect().finally(() => { this.inFlight = null; });
+    this.inFlight ??= this.collect().then(() => {
+      for (const listener of this.reportListeners) {
+        try { listener(); }
+        catch (err) { logger.warn({ err }, "status.report-listener-failed"); }
+      }
+    }).finally(() => { this.inFlight = null; });
     return this.inFlight;
   }
 
