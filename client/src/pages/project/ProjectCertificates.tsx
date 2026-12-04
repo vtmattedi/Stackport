@@ -5,6 +5,10 @@ import type { CertificateConsumer, ProjectCertificate } from "../../api/types";
 import { ExpandableCard } from "../../components/ExpandableCard";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
+import { Field } from "../../components/ui/field";
+import { NumberInput } from "../../components/NumberInput";
+import { Stack } from "../../components/ui/stack";
+import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Hint } from "../../components/ui/text";
 import { useConfirm } from "../../components/ConfirmDialog";
 import styles from "../ProjectDetails.module.scss";
@@ -104,7 +108,7 @@ export function ProjectCertificates({ projectId }: { projectId: number }) {
             </div>
           </div>
         ))}
-        <form onSubmit={(event) => {
+        <form className="rounded-md border border-[var(--border)] p-4" onSubmit={(event) => {
           event.preventDefault();
           void apply(async () => {
             if (editing === null) await api.addProjectCertificate(projectId, hostname, consumers);
@@ -112,25 +116,37 @@ export function ProjectCertificates({ projectId }: { projectId: number }) {
             reset();
           });
         }}>
-          <Hint>Use a hostname that reaches Stackport on port 80. The service reads the PEM files under the mount's current directory and owns the TLS reload.</Hint>
-          <Input aria-label="Certificate hostname" placeholder="Certificate hostname" required value={hostname} disabled={editing !== null || busy}
-            onChange={(event) => setHostname(event.target.value)} />
-          {consumers.map((consumer, index) => (
-            <div className="row-actions" key={index}>
-              <Input aria-label="Compose service" placeholder="Compose service" required value={consumer.service} onChange={(event) => change(index, { service: event.target.value })} />
-              <Input aria-label="Certificate mount path" placeholder="Mount path" required value={consumer.target} onChange={(event) => change(index, { target: event.target.value })} />
-              <Input aria-label="Reader group ID" type="number" min={0} max={2147483647} required value={Number.isFinite(consumer.gid) ? consumer.gid : ""}
-                onChange={(event) => change(index, { gid: event.target.valueAsNumber })} />
-              {consumers.length > 1 && <Button type="button" variant="ghost" onClick={() => setConsumers((current) => current.filter((_, row) => row !== index))}>Remove consumer</Button>}
+          <Stack gap={4}>
+            <Field label="Certificate hostname" htmlFor="project-certificate-hostname" hint="Use a hostname that reaches Stackport on port 80.">
+              <Input id="project-certificate-hostname" placeholder="mail.example.com" required value={hostname} disabled={editing !== null || busy}
+                onChange={(event) => setHostname(event.target.value)} />
+            </Field>
+            <Stack gap={3}>
+              {consumers.map((consumer, index) => (
+                <div className="grid items-end gap-3 rounded-md border border-[var(--border)] p-3 sm:grid-cols-[1fr_1.6fr_7rem]" key={index}>
+                  <Field label="Compose service" htmlFor={`certificate-service-${index}`}>
+                    <Input id={`certificate-service-${index}`} placeholder="mail" required disabled={busy} value={consumer.service} onChange={(event) => change(index, { service: event.target.value })} />
+                  </Field>
+                  <Field label="Mount path" htmlFor={`certificate-target-${index}`}>
+                    <Input id={`certificate-target-${index}`} required disabled={busy} value={consumer.target} onChange={(event) => change(index, { target: event.target.value })} />
+                  </Field>
+                  <Field label="Reader group ID" htmlFor={`certificate-gid-${index}`}>
+                    <NumberInput id={`certificate-gid-${index}`} min={0} max={2147483647} disabled={busy} value={Number.isFinite(consumer.gid) ? consumer.gid : null}
+                      onValueChange={(gid) => change(index, { gid: gid ?? NaN })} />
+                  </Field>
+                  {consumers.length > 1 && <div className="sm:col-span-3"><Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setConsumers((current) => current.filter((_, row) => row !== index))}>Remove consumer</Button></div>}
+                </div>
+              ))}
+              <Hint>Each service reads the PEM files from the mount's current directory and reloads its own TLS configuration.</Hint>
+            </Stack>
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" disabled={busy || consumers.some((consumer) => !Number.isFinite(consumer.gid))}>{editing === null ? "Request certificate" : "Save consumers"}</Button>
+              <Button type="button" variant="outline" disabled={busy || consumers.length >= 32} onClick={() => setConsumers((current) => [...current, newConsumer()])}>Add consumer</Button>
+              {editing !== null && <Button type="button" variant="ghost" disabled={busy} onClick={reset}>Cancel</Button>}
             </div>
-          ))}
-          <div className="row-actions">
-            <Button type="button" variant="ghost" disabled={busy || consumers.length >= 32} onClick={() => setConsumers((current) => [...current, newConsumer()])}>Add consumer</Button>
-            <Button type="submit" disabled={busy}>{editing === null ? "Request certificate" : "Save consumers"}</Button>
-            {editing !== null && <Button type="button" variant="ghost" onClick={reset}>Cancel</Button>}
-          </div>
+          </Stack>
         </form>
-        {error && <div className={styles.inlineError}>{error}</div>}
+        {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
       </div>
     </ExpandableCard>
   );
