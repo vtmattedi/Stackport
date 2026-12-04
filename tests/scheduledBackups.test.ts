@@ -52,7 +52,7 @@ async function until(check: () => boolean, description: string): Promise<void> {
   }
 }
 
-test("backup settings and run-now are session-only, validate downtime, and never return secrets", async () => {
+test("backup settings and run-now are session-only, queue an online full backup, and never return secrets", async () => {
   const server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/backup/scheduled`;
@@ -76,8 +76,7 @@ test("backup settings and run-now are session-only, validate downtime, and never
     const stored = db.prepare("SELECT passphrase_enc, b2_key_enc FROM scheduled_backup_settings").get() as Record<string, string>;
     assert.ok(!JSON.stringify(stored).includes(passphrase));
     assert.ok(!JSON.stringify(stored).includes(b2.applicationKey));
-    assert.equal((await call("/run", "POST", { scope: "full" })).status, 400);
-    assert.equal((await call("/run", "POST", { scope: "configuration" })).status, 202);
+    assert.equal((await call("/run", "POST", { scope: "full" })).status, 202);
     assert.equal((await call("/run", "POST", { scope: "configuration" })).status, 409);
     assert.equal((await call("/settings", "PATCH", { passphrase: "another-fixture-secret" })).status, 409);
   } finally {
@@ -88,12 +87,9 @@ test("backup settings and run-now are session-only, validate downtime, and never
 test("scheduler coalesces missed daily slots and observes a full backup's UTC window", () => {
   const start = Date.parse("2026-11-23T01:00:00Z");
   assert.equal(nextBackupSlot(start, "02:00", null), Date.parse("2026-11-23T02:00:00Z"));
-  assert.throws(() => save({ passphrase, full: { enabled: true, timeUtc: "03:00", weekday: 0, keepCount: 2, windowMinutes: 60, acknowledgeDowntime: false } }, start),
-    /acknowledge/i);
-  assert.equal(getBackupSettings(db).passphraseConfigured, false, "a rejected save rolls back the passphrase too");
   save({
     passphrase, configuration: { enabled: true, timeUtc: "02:00", keepCount: 7 },
-    full: { enabled: true, timeUtc: "03:00", weekday: 0, keepCount: 2, windowMinutes: 60, acknowledgeDowntime: true },
+    full: { enabled: true, timeUtc: "03:00", weekday: 0, keepCount: 2, windowMinutes: 60 },
   }, start);
   const resumed = Date.parse("2026-11-29T09:00:00Z");
   const daily = queueDueBackup(db, resumed);

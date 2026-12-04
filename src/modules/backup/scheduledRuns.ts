@@ -52,7 +52,7 @@ function insertRun(db: Database.Database, scope: ScheduledBackupScope, now: numb
       upload_state, remote_destination, remote_bucket, remote_key, remote_provider, remote_region, remote_prefix
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(id, scope, scheduledFor, windowEndsAt, now, missed ? now : null, missed ? "missed" : "queued",
-    missed ? "The maintenance window ended before the backup could start." : null, target ? "pending" : "disabled",
+    missed ? "The backup window ended before the backup could start." : null, target ? "pending" : "disabled",
     target?.identity ?? null, target?.label ?? null, key, target?.provider ?? null, target?.legacyRegion ?? null, target?.prefix ?? null);
   return backupRun(db, id)!;
 }

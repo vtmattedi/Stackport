@@ -27,6 +27,8 @@ export const TABLE_TIERS: Record<string, TableTier> = {
   api_tokens: "l1", // hashes only; a clone drops them. The short-lived tokens OAuth clients hold (oauth_client_id set) are dropped from every archive.
   oauth_clients: "l1", // registrations only (name, redirect addresses); a clone drops them, since a new instance has a new issuer
   managed_domains: "l1",
+  hostinger_settings: "l1",
+  dns_zones: "l1",
   peer_targets: "l1", // a clone drops these: pairings never carry over to a copy
   peer_controllers: "l1",
 
@@ -72,6 +74,7 @@ export const TABLE_TIERS: Record<string, TableTier> = {
   scheduled_backup_settings: "never",
   backup_schedules: "never",
   scheduled_backup_runs: "never",
+  hostinger_quota_alerts: "never",
 };
 
 /** The `app_meta` rows an archive keeps. Everything else (heartbeats, pending flags, last-outcome notes) is runtime state. */

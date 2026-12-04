@@ -5,12 +5,13 @@ import { HEALTH_CHECK_USER_AGENT } from "../deployments/health";
 import { parseNginxLine } from "../observability/routes/metrics";
 import type { ProjectRequestStats } from "./types";
 import { finite } from "./types";
+import { recordTelemetry } from "../observability/telemetryHealth";
 
 /**
  * p95 response time and 5xx share per project, over the last few minutes of the proxy's access log.
  *
  * The web UI computes the same kind of numbers for a day or more, on request. A stream needs them now and often, so this reads a short window
- * (`WINDOW_MS`) at most every `TTL_MS`, however many consumers there are (SingleFlightCache), and only when somebody is connected.
+ * (`WINDOW_MS`) at most every `TTL_MS`, however many consumers there are (SingleFlightCache).
  * Stackport's own health-check requests are left out: they would hold the 5xx share down while a project is failing.
  */
 
@@ -88,14 +89,28 @@ function readAccessLog(): Promise<string | null> {
 
 const cache = new SingleFlightCache<Map<number, ProjectRequestStats> | null>(async () => {
   const text = await readAccessLog();
-  if (text === null) return null;
+  if (text === null) {
+    recordTelemetry("ingressRequests", "Nginx request logs could not be read.");
+    return null;
+  }
   const requests: LoggedRequest[] = [];
   for (const line of text.split("\n")) {
     if (!line) continue;
     const entry = parseNginxLine(line);
-    if (entry) requests.push({ date: entry.date, status: entry.status, host: entry.host, requestTimeMs: entry.requestTimeMs, ua: entry.ua });
+    if (entry?.date) requests.push({ date: entry.date, status: entry.status, host: entry.host, requestTimeMs: entry.requestTimeMs, ua: entry.ua });
   }
-  return summarizeRequests(requests, hostnameOwners(), Date.now());
+  if (text.trim() && !requests.length) {
+    recordTelemetry("ingressRequests", "Nginx logs contained no recognized request entries.");
+    return null;
+  }
+  recordTelemetry("ingressRequests", null);
+  const owners = hostnameOwners();
+  const stats = summarizeRequests(requests, owners, Date.now());
+  // A bounded tail may omit requests for quieter hosts. Only infer zero from a complete read.
+  if (text.trim().split("\n").length < LINE_CAP) {
+    for (const id of owners.values()) if (!stats.has(id)) stats.set(id, { windowS: WINDOW_MS / 1000, requests: 0, serverErrors: 0, errorRatePct: null, p95Ms: null });
+  }
+  return stats;
 }, TTL_MS);
 
 /** Per-project numbers for the last few minutes; null when the access log could not be read (Nginx down, Docker unavailable). */

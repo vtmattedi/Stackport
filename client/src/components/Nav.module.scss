@@ -394,7 +394,7 @@ $submenu-open-delay: 0.5s;
 .squircle-unknown { background: var(--dim); opacity: 0.5; }
 .squircle-paused { background: #e6a817; }
 
-// Project 4-state status (used via deriveProjectStatus)
+// Project status indicators
 .squircle-ready        { background: var(--success); }
 .squircle-not-deployed { background: var(--dim); opacity: 0.5; }
 .squircle-problem      { background: #e6a817; }

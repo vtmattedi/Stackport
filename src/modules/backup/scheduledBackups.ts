@@ -88,7 +88,7 @@ async function createArchive(db: Database.Database, run: BackupRun, now: () => n
   try {
     if (run.archive_state === "queued") {
       if (run.window_ends_at !== null && now() >= run.window_ends_at) {
-        failedArchive(db, run, "The maintenance window ended before the backup could start.", now(), true);
+        failedArchive(db, run, "The backup window ended before the backup could start.", now(), true);
         return;
       }
       const passphrase = backupPassphrase(db);

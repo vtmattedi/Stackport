@@ -170,9 +170,17 @@ replaced directories and `secrets.env` are kept under `/var/lib/stackport/data/b
 - Host-specific values (domain, certificates) are shown, never applied. On a different machine check `nginx_app_domain` and re-issue certificates.
 - An archive made by a newer Stackport is refused (update first); an older one is migrated on restore.
 
+## Hostinger domains and traffic
+
+Open **Settings → Domains**, enter a Hostinger API token, and enable the integration. Add the base domains you want Stackport to manage, then enable Hostinger DNS on each zone where Stackport may read or change records. A DNS change replaces or deletes one complete set of values for a name and type. Review the preview before applying it. Use **Verify** to check Hostinger access and get the TXT value when proof is required. Domain availability search checks registration status.
+
+In **Settings → MCP**, grant DNS read and DNS write independently when creating an instance-wide API token. DNS write tokens submit change requests. A signed-in administrator reviews the current and proposed values in **Settings → Domains → DNS requests awaiting approval** and applies or rejects the change there. Requests expire after five minutes. After a write, Stackport reads the provider's record set to verify the result. If the outcome is uncertain, review the current records before submitting another change.
+
+To monitor a VPS, add its Hostinger VPS ID. Stackport estimates usage by summing incoming and outgoing sample bytes for the UTC calendar month and comparing them with the VPS bandwidth allowance. Hostinger's billing totals may differ. Configured notifications fire once per VPS and month at 50%, 75%, and 90%. When coverage is incomplete, the Domains page shows the collection error and keeps the last complete estimate from the current month. Quota checks resume when samples cover the month to date.
+
 ## Scheduled backups and Backblaze B2
 
-In **Settings → Backup → Automatic backup**, save an archive passphrase and choose daily or weekly backups for configuration, configuration and project data, or both. Configuration backups use level 2. Full backups stop each project's running containers during the copy and restart those same containers afterwards. Choose a UTC start time and a maintenance window for full backups. If the window ends during a copy, Stackport finishes the copy and recovers that project before reporting the run. It starts no further project copies for that run. Scheduled copies check available disk space as they write and fail when they approach the 1 GiB reserve.
+In **Settings → Backup → Automatic backup**, save an archive passphrase and schedule configuration backups, full backups, or both. Choose a daily or weekly UTC start time. Scheduled full backups keep containers running, verify staged volume copies, and flag online volume copies for review before a restored project starts. A database may require its own backup for an application-consistent recovery. The start window controls when new project copies may begin. A copy already in progress can finish after the window closes. Scheduled copies check available space against the 1 GiB reserve. Keep each `.spkey` with a record of the archives it protects. Replacing the passphrase only affects subsequent archives.
 
 You can generate a passphrase and save it as a `.spkey` file. This file contains the passphrase in plain text. Keep it in a password manager or another secure location separate from the archive and available after losing the host. Keep older passphrases for archives created before a change. Stackport encrypts the automatic passphrase and stores Backblaze keys in Credentials. Portable restores start with both schedules disabled and without the B2 credentials.
 

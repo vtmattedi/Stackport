@@ -70,7 +70,7 @@ async function buildHardwareSnapshot(hours = 24) {
       AVG(net_tx_bps) AS tx_avg,
       AVG(disk_used_pct) AS disk_avg
     FROM hardware_samples
-    WHERE sampled_at >= datetime('now', ?)
+    WHERE datetime(sampled_at) >= datetime('now', ?)
     GROUP BY bucket
     ORDER BY bucket ASC
   `).all(`-${clamped} hours`) as BucketRow[];

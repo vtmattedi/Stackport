@@ -52,6 +52,8 @@ function parseProjectIds(value: unknown): number[] | null {
 router.get("/", (req, res) => {
   const db = getDatabase();
   const days = clampDays(req.query.days);
+  const hours = typeof req.query.hours === "string" ? Number(req.query.hours) : NaN;
+  const windowArg = Number.isFinite(hours) ? `-${Math.min(MAX_DEPLOY_DAYS * 24, Math.max(1, hours))} hours` : `-${days} days`;
   const projectIds = parseProjectIds(req.query.projects);
   // Ids are validated integers, so inlining them is safe and keeps every query a single prepare.
   const deployScope = `${projectIds ? ` AND project_id IN (${projectIds.join(",")})` : ""} AND kind IN (${DEPLOY_KINDS_SQL})`;
@@ -61,10 +63,10 @@ router.get("/", (req, res) => {
   const deployRows = db.prepare(`
     SELECT date(started_at) AS day, status, COUNT(*) AS cnt
     FROM actions
-    WHERE started_at >= datetime('now', ?)${deployScope}
+    WHERE datetime(started_at) >= datetime('now', ?)${deployScope}
     GROUP BY day, status
     ORDER BY day ASC
-  `).all(`-${days} days`) as Array<{ day: string; status: string; cnt: number }>;
+  `).all(windowArg) as Array<{ day: string; status: string; cnt: number }>;
 
   const byDayMap: Record<string, { date: string; success: number; failed: number }> = {};
   for (const r of deployRows) {
@@ -73,16 +75,15 @@ router.get("/", (req, res) => {
     else if (r.status === "failed") byDayMap[r.day].failed += r.cnt;
   }
 
-  const windowArg = `-${days} days`;
-  const totalDeploys = (db.prepare(`SELECT COUNT(*) AS c FROM actions WHERE started_at >= datetime('now', ?)${deployScope}`).get(windowArg) as { c: number }).c;
-  const successDeploys = (db.prepare(`SELECT COUNT(*) AS c FROM actions WHERE status = 'success' AND started_at >= datetime('now', ?)${deployScope}`).get(windowArg) as { c: number }).c;
-  const failedDeploys = (db.prepare(`SELECT COUNT(*) AS c FROM actions WHERE status = 'failed' AND started_at >= datetime('now', ?)${deployScope}`).get(windowArg) as { c: number }).c;
+  const totalDeploys = (db.prepare(`SELECT COUNT(*) AS c FROM actions WHERE datetime(started_at) >= datetime('now', ?)${deployScope}`).get(windowArg) as { c: number }).c;
+  const successDeploys = (db.prepare(`SELECT COUNT(*) AS c FROM actions WHERE status = 'success' AND datetime(started_at) >= datetime('now', ?)${deployScope}`).get(windowArg) as { c: number }).c;
+  const failedDeploys = (db.prepare(`SELECT COUNT(*) AS c FROM actions WHERE status = 'failed' AND datetime(started_at) >= datetime('now', ?)${deployScope}`).get(windowArg) as { c: number }).c;
 
   const recentFailedDeploys = db.prepare(`
     SELECT pd.id, pd.project_id, p.name AS project_name, pd.started_at AS created_at
     FROM actions pd
     JOIN projects p ON p.id = pd.project_id
-    WHERE pd.status = 'failed' AND pd.started_at >= datetime('now', ?)${deployScope.replace("project_id", "pd.project_id").replace("kind", "pd.kind")}
+    WHERE pd.status = 'failed' AND datetime(pd.started_at) >= datetime('now', ?)${deployScope.replace("project_id", "pd.project_id").replace("kind", "pd.kind")}
     ORDER BY pd.started_at DESC
     LIMIT 10
   `).all(windowArg) as Array<{ id: string; project_id: number; project_name: string; created_at: string }>;

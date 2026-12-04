@@ -263,11 +263,11 @@ export default function BackupSection() {
   const showProviders = () => setTab("external");
   return (
     <Tabs value={["manual", "automatic", "external", "restore"].includes(tab) ? tab : "manual"} onValueChange={setTab}>
-      <TabsList aria-label="Backup settings" className="h-auto flex-wrap justify-start">
-        <TabsTrigger value="manual">Manual backup</TabsTrigger>
-        <TabsTrigger value="automatic">Automatic backup</TabsTrigger>
-        <TabsTrigger value="external">External providers</TabsTrigger>
-        <TabsTrigger value="restore">Restore</TabsTrigger>
+      <TabsList aria-label="Backup settings" className="grid! h-auto! w-full! grid-cols-2 gap-1 sm:w-fit! sm:grid-cols-4">
+        <TabsTrigger className="min-h-8" value="manual">Manual backup</TabsTrigger>
+        <TabsTrigger className="min-h-8" value="automatic">Automatic backup</TabsTrigger>
+        <TabsTrigger className="min-h-8" value="external">External providers</TabsTrigger>
+        <TabsTrigger className="min-h-8" value="restore">Restore</TabsTrigger>
       </TabsList>
       <TabsContent value="manual"><FullBackupCard /></TabsContent>
       <TabsContent value="automatic"><ScheduledBackups showProviders={showProviders} /></TabsContent>

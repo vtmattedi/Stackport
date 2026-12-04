@@ -1,3 +1,4 @@
+import type { DnsApproval, DnsChange, DnsPreview, DnsRecord, DnsZone, DomainSearchResult, HostingerSettings, VerificationResult } from "./domainManagement";
 import type {
   AuditLogQuery,
   RevisionPreview,
@@ -316,6 +317,19 @@ function buildQuery(params: object): string {
 }
 
 export const api = {
+  getHostinger: () => request<HostingerSettings>("/domain-management/hostinger"),
+  saveHostinger: (settings: { enabled: boolean; token?: string | null; vpsId: number | null }) =>
+    request<HostingerSettings>("/domain-management/hostinger", { method: "PUT", body: JSON.stringify(settings) }),
+  refreshHostinger: () => request<HostingerSettings>("/domain-management/hostinger/refresh", { method: "POST" }),
+  listDnsZones: () => request<{ zones: DnsZone[] }>("/domain-management/zones"),
+  setDnsZone: (id: number, enabled: boolean) => request<{ zones: DnsZone[] }>(`/domain-management/zones/${id}`, { method: "PUT", body: JSON.stringify({ enabled }) }),
+  verifyHostingerDomain: (id: number) => request<VerificationResult>(`/domain-management/zones/${id}/verify`, { method: "POST" }),
+  searchHostingerDomains: (domain: string, tlds: string[]) => request<{ results: DomainSearchResult[] }>("/domain-management/search", { method: "POST", body: JSON.stringify({ domain, tlds }) }),
+  listDnsRecords: (id: number) => request<{ records: DnsRecord[] }>(`/domain-management/zones/${id}/records`),
+  previewDnsChange: (id: number, change: DnsChange) => request<DnsPreview>(`/domain-management/zones/${id}/records/preview`, { method: "POST", body: JSON.stringify(change) }),
+  listDnsApprovals: () => request<{ approvals: DnsApproval[] }>("/domain-management/approvals"),
+  confirmDnsChange: (id: number, confirmationId: string) => request<{ outcome: "applied" | "unknown" | "conflict" }>(`/domain-management/zones/${id}/records/confirm`, { method: "POST", body: JSON.stringify({ confirmationId }) }),
+  rejectDnsChange: (id: number, confirmationId: string) => request<void>(`/domain-management/zones/${id}/records/reject`, { method: "POST", body: JSON.stringify({ confirmationId }) }),
   login: (username: string, password: string) =>
     request<{ expiresInHours: number; maxHours: number }>(
       "/auth/login",
@@ -487,8 +501,8 @@ export const api = {
     request<ProjectDeploy[]>(`/projects/${projectId}/deploys`),
   listApiTokens: () => request<ApiToken[]>("/api-tokens"),
   listMcpTools: () => request<{ tools: McpToolInfo[] }>("/api-tokens/tools"),
-  createApiToken: (name: string, expiresInDays: number | null, scope: "read" | "write" | "status" = "read", projectGroup: string | null = null, logs = false, actionLogs = false) =>
-    request<{ token: string; record: ApiToken }>("/api-tokens", { method: "POST", body: JSON.stringify({ name, expiresInDays, scope, projectGroup, logs, actionLogs }) }),
+  createApiToken: (name: string, expiresInDays: number | null, scope: "read" | "write" | "status" = "read", projectGroup: string | null = null, logs = false, actionLogs = false, dns?: { dnsReadConfirmed: boolean; dnsWriteConfirmed: boolean }) =>
+    request<{ token: string; record: ApiToken }>("/api-tokens", { method: "POST", body: JSON.stringify({ name, expiresInDays, scope, projectGroup, logs, actionLogs, ...dns }) }),
   revokeApiToken: (id: number) => request<void>(`/api-tokens/${id}`, { method: "DELETE" }),
   getOAuthRequest: (id: string) => request<OAuthRequestInfo>(`/oauth/requests/${encodeURIComponent(id)}`),
   approveOAuthRequest: (id: string, grant: { scope: "read" | "write"; logs: boolean; actionLogs: boolean; projectGroup: string | null; confirmHost?: string }) =>
@@ -655,7 +669,7 @@ export const api = {
   }),
 
   // Metrics
-  getMetrics: (days?: number, projectIds?: number[]) => request<MetricsData>(`/metrics${buildQuery({ days: days ?? "", projects: projectIds?.join(",") ?? "" })}`),
+  getMetrics: (days?: number, projectIds?: number[], hours?: number) => request<MetricsData>(`/metrics${buildQuery({ days: days ?? "", hours: hours ?? "", projects: projectIds?.join(",") ?? "" })}`),
   getNginxMetrics: (params?: { period?: string; excludeServerIp?: boolean; excludeHealthChecks?: boolean }) =>
     request<NginxMetrics>(`/metrics/nginx${buildQuery(params ?? {})}`),
   getNginxLogEntries: (params?: { period?: string; excludeServerIp?: boolean; excludeHealthChecks?: boolean; host?: string; limit?: number }) =>
@@ -715,8 +729,8 @@ export const api = {
   getScheduledBackups: () => request<ScheduledBackupStatus>("/backup/scheduled"),
   updateBackupSchedule: (settings: BackupScheduleUpdate) =>
     request<BackupScheduleSettings>("/backup/scheduled/settings", { method: "PATCH", body: JSON.stringify(settings) }),
-  runScheduledBackup: (scope: ScheduledBackupScope, acknowledgeDowntime = false) =>
-    request<ScheduledBackupRun>("/backup/scheduled/run", { method: "POST", body: JSON.stringify({ scope, acknowledgeDowntime }) }),
+  runScheduledBackup: (scope: ScheduledBackupScope) =>
+    request<ScheduledBackupRun>("/backup/scheduled/run", { method: "POST", body: JSON.stringify({ scope }) }),
   testBackupDestination: (provider: string, destination: BackupDestination) =>
     request<{ ok: true; verified: "list" | "list-and-write" }>(`/backup/external/${encodeURIComponent(provider)}/test`, {
       method: "POST", body: JSON.stringify({ destination }),

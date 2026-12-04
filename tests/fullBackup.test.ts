@@ -17,6 +17,10 @@ import { closeDatabase } from "../src/config/database";
 import { config } from "../src/config/env";
 import { restoreBackup } from "../src/modules/backup/restore";
 import { createBackup } from "../src/modules/backup/export";
+import { scheduledBackupFile } from "../src/modules/backup/backupFiles";
+import { ScheduledBackupWorker } from "../src/modules/backup/scheduledBackups";
+import { backupRun, queueBackupNow } from "../src/modules/backup/scheduledRuns";
+import { saveBackupSettings } from "../src/modules/backup/scheduledSettings";
 import { setInstanceName } from "../src/modules/backup/instance";
 import { actionRegistry, projectRepoKey } from "../src/modules/actions/registry";
 import { emitProjectDeploy } from "../src/application/realtime";
@@ -33,13 +37,14 @@ class FakeDocker implements FullBackupVolumeEngine {
   async mountedVolumeNames(): Promise<string[]> { return []; }
   async namedVolumes(): Promise<{ name: string; key: string }[]> { return []; }
   async volumeExists(name: string): Promise<boolean> { return this.volumes.has(`named:${name}`); }
-  async exportTar(source: VolumeSource, file: string): Promise<{ size: number; sha256: string }> {
+  async exportTar(source: VolumeSource, file: string, _checkWrite?: (bytes: number) => void, _options?: { strict?: boolean }): Promise<{ size: number; sha256: string }> {
     const body = Buffer.from(JSON.stringify(this.volumes.get(this.key(source)) ?? {}));
     fs.writeFileSync(file, body);
     return { size: body.length, sha256: crypto.createHash("sha256").update(body).digest("hex") };
   }
   async importTar(source: VolumeSource, file: string): Promise<void> { this.volumes.set(this.key(source), JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, string>); }
   async treeDigest(source: VolumeSource): Promise<string> { return crypto.createHash("sha256").update(JSON.stringify(this.volumes.get(this.key(source)) ?? {})).digest("hex"); }
+  stagedTreeDigest?: FullBackupVolumeEngine["stagedTreeDigest"];
   async remove(source: VolumeSource): Promise<void> { this.volumes.delete(this.key(source)); }
 }
 
@@ -66,7 +71,7 @@ beforeEach(async () => {
   const { initializeDatabase, getDatabase } = await import("../src/config/database");
   initializeDatabase();
   const db = getDatabase();
-  for (const table of ["project_domains", "project_env_files", "network_group_services", "tcp_exposures", "full_backups", "projects"]) db.exec(`DELETE FROM ${table}`);
+  for (const table of ["project_domains", "project_env_files", "network_group_services", "tcp_exposures", "full_backups", "scheduled_backup_runs", "projects"]) db.exec(`DELETE FROM ${table}`);
   db.exec("DELETE FROM sqlite_sequence");
   fs.rmSync(backupsDir(), { recursive: true, force: true });
   const volumes = path.resolve(currentVolumeRoots().containerDataRoot, "volumes");
@@ -91,6 +96,52 @@ async function until<T>(read: () => T | null | Promise<T | null>, what: string):
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
 }
+
+test("a scheduled full backup rejects a staged volume mismatch even when the live volume returns to its original contents", async () => {
+  const { getDatabase } = await import("../src/config/database");
+  const db = getDatabase();
+  const id = Number(db.prepare("INSERT INTO projects (name, source_type) VALUES ('Online copy', 'github')").run().lastInsertRowid);
+  const roots = currentVolumeRoots();
+  fs.mkdirSync(`${roots.containerDataRoot}/volumes/${id}`, { recursive: true });
+  const bind = `bind:${managedVolumesRoot(roots, id).host}`;
+  docker.volumes.set(bind, { "database": "before" });
+  const composeName = expectedComposeProjectName({ id, name: "Online copy" });
+  docker.running.add(composeName);
+  docker.stopContainers = async () => assert.fail("Scheduled backups must keep production online");
+  docker.importTar = async () => assert.fail("Verification must not create a second volume");
+  docker.stagedTreeDigest = async (target, file, checkWrite) => {
+    assert.equal(target.kind, "bind");
+    const staged = fs.readFileSync(file);
+    checkWrite(staged.length);
+    assert.equal(JSON.parse(staged.toString()).database, "changed during capture");
+    return crypto.createHash("sha256").update(staged).digest("hex");
+  };
+  const exportTar = docker.exportTar.bind(docker);
+  let strict: boolean | undefined;
+  docker.exportTar = async (source, file, checkWrite, options) => {
+    strict = options?.strict;
+    docker.volumes.set(bind, { "database": "changed during capture" });
+    const archived = await exportTar(source, file, checkWrite, options);
+    docker.volumes.set(bind, { "database": "before" });
+    return archived;
+  };
+  saveBackupSettings(db, { passphrase: PASS, b2: { region: "us-west-004", bucket: "fixture-bucket", prefix: "backup", keyId: "test-id", applicationKey: "test-key" } }, Date.now());
+  const job = queueBackupNow(db, "full", Date.now());
+  const worker = new ScheduledBackupWorker(async () => assert.fail("A failed archive must never be uploaded"));
+  try {
+    worker.start();
+    const failed = await until(() => {
+      worker.wake();
+      const state = backupRun(db, job.id);
+      return state?.archive_state === "failed" ? state : null;
+    }, "the online backup");
+    assert.equal(strict, true);
+    assert.match(failed.archive_error ?? "", /changed during the online copy/);
+    assert.equal(failed.upload_state, "disabled");
+    assert.equal(fs.existsSync(scheduledBackupFile("full", job.id)), false);
+    assert.deepEqual([...docker.running], [composeName]);
+  } finally { await worker.stop(); }
+});
 
 test("a full backup stops each project only while it is copied, and restores on another instance with its data, route, branch and commit", async () => {
   const { getDatabase } = await import("../src/config/database");

@@ -10,6 +10,7 @@ import { checkPeer, forgetPeer, peerStatus } from "./monitor";
 import { PeerIdentityError, PeerUnreachable } from "./client";
 import { forgetRemoteCache, issuePairingCode, peekRemote, PeerError, registerTarget, remoteCall, remoteGet, removeTargetAndNotify, rotateTargetKey, STATUS_PATH } from "./service";
 import { statusHub } from "../status/hub";
+import { telemetryHealth } from "../observability/telemetryHealth";
 import { OPERATION_ID_PATTERN } from "./signing";
 import { isStatusReport, summarize, type PeerStatusReport, type StatusSummary } from "./peerStatus";
 import { MoveError } from "../moves/moveOut";
@@ -58,6 +59,7 @@ router.get("/local-status", requireAuth, async (_req: Request, res: Response): P
       ageSeconds: statusHub.ageSeconds(),
       stale: !statusHub.hasFreshSnapshot(),
       observedAt: Date.now(),
+      telemetry: telemetryHealth(),
     });
   } catch {
     res.status(503).json({ error: "Local status is not available yet", code: "status-unavailable" });

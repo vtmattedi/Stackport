@@ -37,6 +37,10 @@ test("the catalog lists every tool with the scope it needs, and write tools are 
     "stackport_set_project_env_file", "stackport_set_project_hostname", "stackport_stop_project",
   ]);
   assert.equal(by["stackport_get_project_action_log"].scope, "action_logs");
+  assert.equal(by["stackport_dns_records"].scope, "dns_read");
+  assert.equal(by["stackport_dns_change"].scope, "dns_write");
+  assert.equal(by["stackport_dns_change"].twoStep, false, "DNS requests are approved in the dashboard");
+  assert.equal(by["stackport_dns_change"].destructive, true);
   for (const t of tools.filter((x) => x.scope === "write")) {
     assert.equal(t.destructive, true, `${t.name} is marked destructive`);
     assert.equal(t.twoStep, true, `${t.name} takes two calls`);

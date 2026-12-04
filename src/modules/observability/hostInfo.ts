@@ -27,8 +27,9 @@ const VIRTUAL_NAME_RE = /^(lo|veth|docker|br-|virbr|vnet|tun|tap|ifb|cni|flannel
 
 async function readCounter(file: string): Promise<number | null> {
   try {
-    const value = Number((await readFile(file, "utf8")).trim());
-    return Number.isFinite(value) ? value : null;
+    const raw = (await readFile(file, "utf8")).trim();
+    const value = Number(raw);
+    return raw && Number.isFinite(value) && value >= 0 ? value : null;
   } catch {
     return null;
   }
@@ -57,7 +58,7 @@ export async function readNetworkTotals(sysPath = config.hostSysPath): Promise<N
   let rxBytes = 0;
   let txBytes = 0;
   const interfaces: string[] = [];
-  for (const name of chosen) {
+  for (const name of chosen.sort()) {
     const rx = await readCounter(path.join(netDir, name, "statistics", "rx_bytes"));
     const tx = await readCounter(path.join(netDir, name, "statistics", "tx_bytes"));
     if (rx === null || tx === null) continue;

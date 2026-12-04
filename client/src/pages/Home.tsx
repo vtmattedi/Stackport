@@ -1,12 +1,10 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
 import { Activity, AlertTriangle, ChevronDown, ChevronRight, Cpu, FolderDot, LayoutDashboard, Loader, RefreshCw } from "lucide-react";
-import { api } from "../api/client";
 import { TimeAgo } from "../components/TimeAgo";
 import { actionLabel } from "../lib/actionLabels";
-import { buildHomeModel, projectNeedsAttention, homeFreshness, type HomeGroup, type HomeIssue, type HomeState } from "../lib/homeStatus";
-import { queryKeys } from "../lib/queryKeys";
+import { projectNeedsAttention, type HomeGroup, type HomeIssue, type HomeState } from "../lib/homeStatus";
+import { useLocalTelemetry } from "../hooks/useLocalTelemetry";
 import { cn } from "../lib/utils";
 import styles from "./Home.module.scss";
 
@@ -78,26 +76,7 @@ function Group({ group, stale }: { group: HomeGroup; stale: boolean }) {
 }
 
 export default function Home() {
-  const query = useQuery({
-    queryKey: queryKeys.localStatus,
-    queryFn: ({ signal }) => api.getLocalStatus(signal),
-    gcTime: 0,
-    refetchOnMount: "always",
-    refetchInterval: 15_000,
-    staleTime: 10_000,
-    retry: false,
-  });
-  // Age the visible snapshot during stalled requests and offline periods.
-  const [, setTick] = useState(0);
-  useEffect(() => {
-    const timer = window.setInterval(() => setTick(tick => tick + 1), 5_000);
-    return () => window.clearInterval(timer);
-  }, []);
-  const report = query.isFetchedAfterMount ? query.data : undefined;
-  const { age, stale, hostStale } = report
-    ? homeFreshness(report, query.dataUpdatedAt, Date.now(), query.isError)
-    : { age: null, stale: true, hostStale: true };
-  const model = report ? buildHomeModel(report, stale) : null;
+  const { query, report, model, age, stale, hostStale } = useLocalTelemetry();
   const host = report?.host;
   const affectedProjects = model?.groups.flatMap(g => g.projects).filter(projectNeedsAttention).length ?? 0;
   const hostConditions = model?.alerts.filter(a => a.scope === "host").length ?? 0;
@@ -117,6 +96,9 @@ export default function Home() {
       : !report || !model ? <div className={styles.notice} role="alert">Local status is unavailable. Try refreshing or check <Link to="/host" className="ext-link">Host</Link>. No health verdict can be made.</div>
       : <div className={styles.dashboard}>
         {stale && <div className={styles.notice} role="status">Status is stale or refresh failed. {age !== null ? `Last successful snapshot was about ${Math.round(age)} seconds ago.` : ""} Counts and alerts below are not confirmed current.</div>}
+        {!stale && Object.entries(report.telemetry ?? {}).filter(([, source]) => source.error).map(([name, source]) => (
+          <div className={styles.notice} role="status" key={name}>{source.error} {source.lastSuccessAt && <>Last successful collection <TimeAgo ts={source.lastSuccessAt} />.</>}</div>
+        ))}
         <div className={styles.stats}>
           <Stat label="Projects" value={report.projects.length} sub={stale ? "Last known inventory" : "Local inventory"} />
           <Stat label="Ready" value={model.uncertain ? "—" : model.counts.ready} sub={model.uncertain ? "Unconfirmed" : `${model.counts.paused} paused · ${model.counts["not-deployed"]} not deployed`} tone={!model.uncertain && model.counts.ready > 0 ? styles.good : undefined} />
@@ -161,7 +143,7 @@ export default function Home() {
                   <span className={styles.dim}>{a.since && <TimeAgo ts={a.since} />}</span><ChevronRight size={14} className={styles.dim} />
                 </Link>
               </li>)}</ul>}
-            {!stale && trafficMissing && <p className={styles.dim}>Some running projects have no recent attributable HTTP requests or available traffic telemetry. Traffic alerts may be incomplete; non-HTTP services need not have access logs.</p>}
+            {!stale && trafficMissing && <p className={styles.dim}>Some running projects have no attributable HTTP telemetry. Traffic alerts may be incomplete.</p>}
           </div>
         </section>
         <div className={styles.groupTitle}><h2>Project groups</h2><Link to="/projects" className="ext-link">View all projects</Link></div>

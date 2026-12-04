@@ -53,8 +53,7 @@ router.post("/run", (req, res) => {
   try {
     const parsed = runInput.safeParse(req.body);
     if (!parsed.success) throw new ScheduledBackupError(400, "Choose a backup scope.");
-    const { scope, acknowledgeDowntime } = parsed.data;
-    if (scope === "full" && acknowledgeDowntime !== true) throw new ScheduledBackupError(400, "Confirm that running projects will be stopped during the backup.");
+    const { scope } = parsed.data;
     if (restorePlanExists()) throw new ScheduledBackupError(409, "A restore is in progress.");
     const db = getDatabase();
     backupPassphrase(db);

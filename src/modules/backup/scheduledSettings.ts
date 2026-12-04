@@ -43,7 +43,7 @@ export const backupSettingsInput = z.object({
   full: z.object({
     ...scheduleFields,
     windowMinutes: z.number().int().min(30).max(720),
-    acknowledgeDowntime: z.boolean(),
+    acknowledgeDowntime: z.boolean().optional(),
   }).optional(),
   passphrase: z.string().min(12).max(1024).optional(),
   b2: z.union([backupDestinationInput, legacyB2Destination]).nullable().optional(),
@@ -218,9 +218,6 @@ export function saveBackupSettings(db: Database.Database, input: SettingsInput, 
       const revised = previous.scope === "configuration" ? input.configuration : input.full;
       if (!revised) continue;
       if (revised.enabled) backupPassphrase(db);
-      if (previous.scope === "full" && input.full?.enabled && !input.full.acknowledgeDowntime) {
-        throw new ScheduledBackupError(400, "Acknowledge that full backups stop running projects.");
-      }
       const weekday = revised.weekday ?? null;
       const window = previous.scope === "full" ? input.full?.windowMinutes ?? null : null;
       const unchanged = previous.enabled && revised.enabled && previous.timeUtc === revised.timeUtc && previous.weekday === weekday;

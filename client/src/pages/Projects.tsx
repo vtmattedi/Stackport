@@ -27,7 +27,9 @@ import {
 import { api } from "../api/client";
 import type { Credential, Project } from "../api/types";
 import { useSystem } from "../context/SystemContext";
-import { deriveProjectStatus, explainProjectStatus, findProjectStack, projectStatusLabel, type ProjectStatusKind } from "../lib/projectStatus";
+import { explainProjectStatus, projectStatusLabel, type ProjectStatusKind } from "../lib/projectStatus";
+import { useLocalTelemetry } from "../hooks/useLocalTelemetry";
+import { projectNeedsAttention } from "../lib/homeStatus";
 import { notify } from "../lib/notify";
 import { cn } from "../lib/utils";
 import { TimeAgo } from "../components/TimeAgo";
@@ -39,6 +41,7 @@ const STATUS_PILL_CLASS: Record<ProjectStatusKind, string> = {
   problem: styles.statusWarn,
   "not-deployed": styles.statusIdle,
   paused: styles.statusWarn,
+  unknown: styles.statusIdle,
 };
 
 function StatusPill({ status, reason }: { status: ProjectStatusKind; reason: string }) {
@@ -65,7 +68,8 @@ function githubTokenLabel(project: Project, githubCredentials: Credential[]): st
 }
 
 export default function Projects() {
-  const { projects: projectsData, refreshProjects: refresh, startProjectAction, system } = useSystem();
+  const { projects: projectsData, refreshProjects: refresh, startProjectAction } = useSystem();
+  const telemetry = useLocalTelemetry();
   const projects = projectsData ?? [];
   const loading = projectsData === null;
   const [scope, setScope] = useLocalStorageState<string[]>("projects-scope", []);
@@ -135,10 +139,10 @@ export default function Projects() {
   }, [setupProject, setSearchParams]);
 
   // The projects that are down or whose health check fails, named above the list so they are not found by scanning the table.
-  const dockerUp = system?.docker?.available ?? false;
-  const needAttention = projects
-    .map((project) => ({ project, status: deriveProjectStatus(project, system?.docker ? findProjectStack(project, system.docker.stacks) : null, dockerUp) }))
-    .filter(({ status }) => status === "down" || status === "problem");
+  const needAttention = telemetry.stale ? [] : visibleProjects.flatMap((project) => {
+    const observed = telemetry.projects.get(project.id);
+    return observed && projectNeedsAttention(observed) ? [{ project, observed }] : [];
+  });
 
   return (
     <>
@@ -151,14 +155,19 @@ export default function Projects() {
           </button>
         </div>
 
+        {projects.length > 0 && telemetry.stale && <Alert className="mb-4">
+          <AlertDescription>{telemetry.query.isPending && telemetry.query.isFetching ? "Collecting project status…" : "Current project status is unavailable."}
+            {telemetry.age !== null && ` Last successful snapshot was ${Math.round(telemetry.age)} seconds ago.`}
+          </AlertDescription>
+        </Alert>}
         {needAttention.length > 0 && (
           <Alert variant="destructive" className="mb-4">
             <AlertTriangle size={14} />
             <AlertTitle>{needAttention.length} {needAttention.length === 1 ? "project needs" : "projects need"} attention</AlertTitle>
             <AlertDescription>
               <span className="flex flex-wrap gap-x-4 gap-y-1">
-                {needAttention.map(({ project, status }) => (
-                  <Link key={project.id} to={`/projects/${project.id}`} className="ext-link">{project.name} <span className="text-[var(--dim)]">· {projectStatusLabel(status).toLowerCase()}</span></Link>
+                {needAttention.map(({ project, observed }) => (
+                  <Link key={project.id} to={`/projects/${project.id}`} className="ext-link">{project.name} <span className="text-[var(--dim)]">· {observed.alerts[0]?.message ?? projectStatusLabel(observed.displayState)}</span></Link>
                 ))}
               </span>
             </AlertDescription>
@@ -199,10 +208,9 @@ export default function Projects() {
                   <tbody>
                     {visibleProjects.map((p) => {
                       const tokenLabel = githubTokenLabel(p, githubCredentials);
-                      const dockerAvailable = system?.docker?.available ?? false;
-                      const pDockerStack = system?.docker ? findProjectStack(p, system.docker.stacks) : null;
-                      const pStatus = deriveProjectStatus(p, pDockerStack, dockerAvailable);
-                      const pStatusReason = explainProjectStatus(p, pDockerStack, dockerAvailable, pStatus);
+                      const observed = telemetry.projects.get(p.id);
+                      const pStatus = observed?.displayState ?? "unknown";
+                      const pStatusReason = explainProjectStatus(observed);
                       const isGithub = p.sourceType !== "upload" && !!p.githubRepo;
                       const canRebuild = isGithub || p.sourceType === "upload";
                       return (

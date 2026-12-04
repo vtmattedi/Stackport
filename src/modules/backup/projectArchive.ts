@@ -17,6 +17,8 @@ import { ArchiveError, ArchiveWriter, isSafeEntryName, readArchiveAsync, readEnt
 import { ensureInstanceIdentity } from "./instance";
 import type { VolumeEngine, VolumeSource } from "./volumeEngine";
 import { LATEST_SCHEMA_VERSION } from "./manifest";
+import { rebasePath } from "../../shared/hostPath";
+import { backupWriteGuard } from "./backupFiles";
 
 /**
  * Level 3: one project as a sealed archive (the `SPBACKUP` container), usable by hand and as the payload of a move.
@@ -92,6 +94,8 @@ export interface ProjectManifest {
   blobs?: { name: string; size: number; sha256: string }[];
   /** Made while the project was running: the volumes' trees are not expected to match, and the importer reports them as unverified. */
   live?: boolean;
+  /** Online capture whose staged tar was verified. Recovery still requires application review. */
+  onlineCopy?: true;
   hostnames: SourceHostname[];
   certificateSuggestions?: CertificateRestoreSuggestion[];
   /** The branch the running revision was deployed from (a one-off deploy of another branch than the configured one): the target deploys that one first. */
@@ -232,6 +236,8 @@ export interface ExportProjectOptions {
   engine?: VolumeEngine | null;
   /** Copy even though the project's containers are running. The copy may be inconsistent, so its volumes cannot be verified, and the archive says so. */
   allowRunning?: boolean;
+  /** Reject changes to the live filesystem observed during capture. */
+  verifyOnlineCopy?: boolean;
   /** Full backups require every attached Docker volume to have a portable name. */
   mountedVolumeNames?: string[];
   checkWrite?: (bytes: number) => void;
@@ -310,9 +316,23 @@ export async function exportProject(options: ExportProjectOptions): Promise<Proj
           if (omitted.length) throw new ProjectArchiveError(`Full backup cannot carry these Docker volumes for ${project.name}: ${omitted.join(", ")}. Use project-owned, Compose-labeled volumes.`, "invalid");
         }
         for (const [index, { source, ...volume }] of sources.entries()) {
-          const tree = await engine.treeDigest(source);
           const tar = path.join(work, `${index}.tar`);
-          await engine.exportTar(source, tar, options.checkWrite);
+          const tree = await engine.treeDigest(source);
+          await engine.exportTar(source, tar, options.checkWrite, { strict: options.verifyOnlineCopy });
+          if (options.verifyOnlineCopy) {
+            if (!engine.stagedTreeDigest) throw new ProjectArchiveError("The volume helper cannot verify online copies.", "needs-helper");
+            const scratch = fs.mkdtempSync(path.join(work, "verify-"));
+            const target = { kind: "bind" as const, hostPath: rebasePath(scratch, roots.containerDataRoot, roots.hostDataRoot) };
+            const space = backupWriteGuard(work);
+            // A 512-byte tar header can allocate a filesystem block even for a tiny file.
+            const expansion = 2 + Math.ceil(fs.statfsSync(work).bsize / 512);
+            try {
+              const stagedTree = await engine.stagedTreeDigest(target, tar, (bytes) => space(bytes * expansion));
+              if (stagedTree !== tree || await engine.treeDigest(source) !== stagedTree) {
+                throw new ProjectArchiveError(`Volume ${volume.key || "(managed directories)"} changed during the online copy. Retry the backup when the volume is quiet.`, "running");
+              }
+            } finally { await engine.remove(target); }
+          }
           const blob = `data/${index}.tar`;
           blobs.push({ name: blob, ...(await writer.addFileAsync(`files/${blob}`, tar)) });
           fs.rmSync(tar, { force: true });
@@ -353,7 +373,8 @@ export async function exportProject(options: ExportProjectOptions): Promise<Proj
       kind: "project", format: PROJECT_ARCHIVE_FORMAT, createdAt: (options.now ?? (() => new Date()))().toISOString(), stackportVersion: packageVersion(),
       schemaVersion: LATEST_SCHEMA_VERSION,
       source: { instance: ensureInstanceIdentity(db), projectId: project.id, name: project.name },
-      content, digest: contentDigest(content), meta, blobs, live: engine && options.allowRunning ? true : undefined, hostnames, deployedBranch, deployedCommit,
+      content, digest: contentDigest(content), meta, blobs, live: engine && options.allowRunning && !options.verifyOnlineCopy ? true : undefined,
+      onlineCopy: options.verifyOnlineCopy ? true : undefined, hostnames, deployedBranch, deployedCommit,
       certificateSuggestions: certificateSuggestions.length ? certificateSuggestions : undefined,
       rawNginx: nginx.extraConfig || nginx.extraBlocks ? nginx : null,
       notCarried, skippedSpecialFiles: found.skipped,
@@ -571,7 +592,7 @@ export async function importProject(options: ImportProjectOptions): Promise<Impo
     const deployedBranch = typeof manifest.deployedBranch === "string" && SAFE_BRANCH.test(manifest.deployedBranch) ? manifest.deployedBranch : null;
     const deployedCommit = deployedBranch && typeof manifest.deployedCommit === "string" && SAFE_COMMIT.test(manifest.deployedCommit) ? manifest.deployedCommit : null;
 
-    const warnings: string[] = [];
+    const warnings: string[] = manifest.onlineCopy ? ["Volumes were copied online. Check application data consistency before starting the project."] : [];
     const notCarried = [...manifest.notCarried];
     if (manifest.hostnames.length > resolved.length) notCarried.push(`${manifest.hostnames.length - resolved.length} other hostname(s) of the source: ${manifest.hostnames.filter((_, i) => i >= resolved.length).map((h) => h.domain).join(", ")} (add them on this instance)`);
     const cfg = manifest.content.config;

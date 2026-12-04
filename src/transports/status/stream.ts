@@ -224,7 +224,13 @@ export function attachStatusStream(server: Server, deps: StreamDeps): StatusStre
     };
 
     // Subscribe first and hold what arrives until the snapshot is out, so an update cannot overtake it.
-    const unsubscribe = hub.subscribe(({ section }) => { if (ready) sendSection(section); else queued.add(section); });
+    const unsubscribe = hub.subscribe(({ section }) => {
+      const sections: StatusSection[] = section === "projects" && scope.group !== null ? ["projects", "actions", "alerts"] : [section];
+      for (const changed of sections) {
+        if (ready) sendSection(changed);
+        else queued.add(changed);
+      }
+    });
 
     send({ type: "hello", v: STATUS_PROTOCOL_VERSION, instance: instance(), sections: [...STATUS_SECTIONS], scope: scope.group === null ? "all" : "group" });
     void hub.current().then((full) => {

@@ -519,7 +519,7 @@ export interface McpToolInfo {
   name: string;
   title: string;
   description: string;
-  scope: "read" | "write" | "logs" | "action_logs";
+  scope: "read" | "write" | "logs" | "action_logs" | "dns_read" | "dns_write";
   destructive: boolean;
   twoStep: boolean;
   parameters: { name: string; type: string; required: boolean; description: string }[];
@@ -892,7 +892,7 @@ export interface NotificationConfig {
   updatedAt: string | null;
 }
 
-export type PushEventType = "health_check" | "deploy_blocked" | "deploy_unhealthy" | "rollback_failed" | "rollback_recovered" | "system_update_failed" | "certificate_expiring" | "certificate_renewal_failed" | "backup_failed";
+export type PushEventType = "health_check" | "deploy_blocked" | "deploy_unhealthy" | "rollback_failed" | "rollback_recovered" | "system_update_failed" | "certificate_expiring" | "certificate_renewal_failed" | "backup_failed" | "hostinger_traffic_quota";
 export interface PushConfig {
   identityError?: string | null;
   supported: boolean;
@@ -1158,8 +1158,8 @@ export interface ProjectResourceSample {
   memUsedMb: number;
   memLimitMb: number;
   memPercent: number;
-  netRxMb: number;
-  netTxMb: number;
+  netRxMb: number | null;
+  netTxMb: number | null;
   sampledAt: string;
 }
 
@@ -1170,8 +1170,8 @@ export interface ProjectResourceHistoryPoint {
   memAvg: number;
   memMax: number;
   memUsedMb: number;
-  netRxMb: number;
-  netTxMb: number;
+  netRxMb: number | null;
+  netTxMb: number | null;
 }
 
 export interface ProjectFolderSizeSample {
@@ -1203,11 +1203,11 @@ export interface ProjectResourceData {
 export interface ProjectResourceSummaryItem {
   projectId: number;
   name: string;
-  cpuPercent: number;
-  memUsedMb: number;
-  memPercent: number;
-  netRxMb: number;
-  netTxMb: number;
+  cpuPercent: number | null;
+  memUsedMb: number | null;
+  memPercent: number | null;
+  netRxMb: number | null;
+  netTxMb: number | null;
   diskSizeMb: number | null;
   sampledAt: string | null;
 }
@@ -1452,6 +1452,7 @@ export interface LocalStatusReport extends Omit<PeerStatusReport, "projects"> {
   projects: LocalStatusProject[];
   stale: boolean;
   observedAt: number;
+  telemetry?: Record<string, { lastSuccessAt: string | null; lastAttemptAt: string | null; error: string | null }>;
 }
 export interface StatusSummary {
   host: PeerHostStatus | null;
@@ -1481,7 +1482,7 @@ export interface BackupScheduleSettings {
 }
 export interface BackupScheduleUpdate {
   configuration?: Pick<BackupSchedule, "enabled" | "timeUtc" | "keepCount" | "weekday">;
-  full?: NonNullable<BackupScheduleUpdate["configuration"]> & { windowMinutes: number; acknowledgeDowntime: boolean };
+  full?: NonNullable<BackupScheduleUpdate["configuration"]> & { windowMinutes: number };
   passphrase?: string;
   b2?: BackupDestination | null;
 }

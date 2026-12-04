@@ -34,27 +34,22 @@ export function labelIsTrue(value: string | undefined): boolean {
 // ── Docker ───────────────────────────────────────────────────────────────────
 
 async function getDockerData() {
-  const versionRes = await getDockerVersionCached();
-
   const unavailableStorage = { state: "unknown" as const, freeBytes: null, totalBytes: null, freePct: null, thresholds: getStorageThresholds() };
-  if (versionRes.notFound) return { available: false, reason: "docker not installed", stacks: [], standalone: [], diskUsage: [], storage: unavailableStorage };
-  if (!versionRes.ok)      return { available: false, reason: "Docker daemon not running", stacks: [], standalone: [], diskUsage: [], storage: unavailableStorage };
+  // Inventory is authoritative for availability. A version formatting or daemon startup error can recover independently.
+  const [versionRes, psRes, statsRes, composeRes, dfRes] = await Promise.all([
+    getDockerVersionCached(),
+    getContainerListCached(),
+    getContainerStatsCached(),
+    getComposeStacksCached(),
+    getDiskUsageCached(),
+  ]);
+  if (!psRes.ok) return { available: false, reason: psRes.notFound ? "Docker is not installed" : "Docker inventory could not be collected", stacks: [], standalone: [], diskUsage: [], storage: unavailableStorage };
 
   let version = "unknown";
   try {
     const v = JSON.parse(versionRes.stdout) as Record<string, Record<string, string>>;
     version = v?.Client?.Version ?? v?.Server?.Version ?? "unknown";
   } catch { /* ignore */ }
-
-  // Each of these is its own single-flighted, TTL'd cache (see dockerStatusCache.ts)
-  // shared with the independent project-resource sampler — a poll tick here only
-  // spawns a fresh subprocess when that particular cache has actually gone stale.
-  const [psRes, statsRes, composeRes, dfRes] = await Promise.all([
-    getContainerListCached(),
-    getContainerStatsCached(),
-    getComposeStacksCached(),
-    getDiskUsageCached(),
-  ]);
 
   const diskUsage = parseNdjson(dfRes.stdout).map((entry) => ({
     type:        String(entry.Type ?? ""),

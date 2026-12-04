@@ -215,6 +215,8 @@ export function applyCloneTransforms(db: Database.Database): string[] {
   run("app_meta", "UPDATE app_meta SET value = '0' WHERE key = 'nginx_app_enabled' AND value <> '0'", "turned the public Stackport domain off");
   run("app_meta", "DELETE FROM app_meta WHERE key IN ('nginx_app_domain', 'app_update_credential_id')", "cleared the Stackport domain and the self-update credential");
   run("vps_monitored_vms", "DELETE FROM vps_monitored_vms", "stopped monitoring the original's VMs");
+  run("hostinger_settings", "UPDATE hostinger_settings SET enabled = 0, token_enc = NULL, vps_id = NULL, usage_json = NULL, usage_error = NULL", "disconnected Hostinger");
+  run("dns_zones", "DELETE FROM dns_zones", "removed the original's DNS zone grants");
 
   if (hasTable(db, "projects")) {
     const columns = columnsOf(db, "projects");
