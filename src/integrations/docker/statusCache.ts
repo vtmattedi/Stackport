@@ -86,6 +86,26 @@ export const getContainerListCached = (): Promise<RunResult> => containerListCac
 export const getContainerStatsCached = (): Promise<RunResult> => containerStatsCache.get();
 export const getComposeStacksCached = (): Promise<RunResult> => composeStacksCache.get();
 export const getDiskUsageCached = (): Promise<RunResult> => diskUsageCache.get();
+const dockerMemoryCapacity = new SingleFlightCache(async () => {
+  const result = await run("docker", ["info", "--format", "{{.MemTotal}}"]);
+  const bytes = Number(result.stdout.trim());
+  return result.ok && Number.isSafeInteger(bytes) && bytes > 0 ? bytes : null;
+}, 60_000);
+export const getDockerMemoryCapacity = (): Promise<number | null> => dockerMemoryCapacity.get();
+
+export async function readConfiguredMemoryLimits(ids: readonly string[]): Promise<Map<string, number>> {
+  const limits = new Map<string, number>();
+  const safeIds = ids.filter((id) => /^[a-f0-9]{12,64}$/i.test(id));
+  for (let index = 0; index < safeIds.length; index += 128) {
+    const result = await run("docker", ["inspect", "--type", "container", "--format", "{{.Id}} {{.HostConfig.Memory}}", "--", ...safeIds.slice(index, index + 128)]);
+    if (!result.ok) continue;
+    for (const line of result.stdout.split("\n")) {
+      const parsed = /^([a-f0-9]{64}) (\d+)$/i.exec(line.trim());
+      if (parsed && Number.isSafeInteger(Number(parsed[2]))) limits.set(parsed[1].slice(0, 12), Number(parsed[2]));
+    }
+  }
+  return limits;
+}
 export const getDockerRootFreeSpaceCached = (): Promise<DiskFreeSpace> => dockerRootFreeSpaceCache.get();
 
 /** Runs the same build-cache-only prune the manual System-page button uses

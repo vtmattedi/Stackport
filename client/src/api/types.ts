@@ -1161,7 +1161,14 @@ export interface HardwareData {
   history: HardwareHistoryPoint[];
 }
 
-export interface ProjectResourceSample {
+export interface ProjectMemoryDenominators {
+  memHostPercent: number | null;
+  memConfiguredLimitMb: number | null;
+  memConfiguredUsedMb: number | null;
+  memLimitScope: "all" | "some" | "none" | null;
+}
+
+export interface ProjectResourceSample extends ProjectMemoryDenominators {
   cpuPercent: number;
   memUsedMb: number;
   memLimitMb: number;
@@ -1178,6 +1185,7 @@ export interface ProjectResourceHistoryPoint {
   memAvg: number;
   memMax: number;
   memUsedMb: number;
+  memUsedMaxMb: number;
   netRxMb: number | null;
   netTxMb: number | null;
 }
@@ -1208,7 +1216,7 @@ export interface ProjectResourceData {
   };
 }
 
-export interface ProjectResourceSummaryItem {
+export interface ProjectResourceSummaryItem extends ProjectMemoryDenominators {
   projectId: number;
   name: string;
   cpuPercent: number | null;

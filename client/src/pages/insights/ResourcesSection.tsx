@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, ChevronUp, Cpu, Layers, List, Server, XCircle } from "lucide-react";
 import { AreaChart, Area, LineChart, Line, CartesianGrid, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer } from "recharts";
 import type { ProjectResourceSummaryItem, ResourceMetric } from "../../api/types";
-import { CHART_GRID_COLOR, CHART_TICK, formatChartTick, formatMb } from "../../lib/charts";
+import { CHART_GRID_COLOR, CHART_TICK, formatChartTick, formatMb, formatMemory } from "../../lib/charts";
 import { cn } from "../../lib/utils";
 import { AppSelect } from "../../components/AppSelect";
 import { ProjectResourceCharts } from "../../components/ProjectResourceCharts";
@@ -82,7 +82,7 @@ export default function ResourcesSection() {
     });
   }, [timeseries.data]);
   const seriesTick = timeseries.data?.granularity === "day" ? formatDay : formatChartTick;
-  const formatValue = (v: number) => (metric === "cpu" ? formatPct(v) : formatMb(v));
+  const formatValue = (v: number) => metric === "cpu" ? formatPct(v) : metric === "mem" ? formatMemory(v) : formatMb(v);
 
   function onSort(column: SortColumn) {
     setSort((cur) => (cur?.column === column ? { column, dir: cur.dir === "asc" ? "desc" : "asc" } : { column, dir: "desc" }));
@@ -180,8 +180,8 @@ export default function ResourcesSection() {
                         {p.cpuPercent === null ? "—" : <><span className={styles.meter}><span style={{ width: `${Math.min(100, p.cpuPercent)}%` }} /></span>{formatPct(p.cpuPercent)}</>}
                       </td>
                       <td className={cn("mono", styles.num)}>
-                        {p.memUsedMb === null ? "—" : formatMb(p.memUsedMb)}
-                        {p.memPercent !== null && <span className={styles.dim}> · {formatPct(p.memPercent, 0)}</span>}
+                        {p.memUsedMb === null ? "—" : formatMemory(p.memUsedMb)}
+                        {p.memHostPercent != null && <span className={styles.dim}> · {formatPct(p.memHostPercent, 0)} of Docker host</span>}
                       </td>
                       <td className={cn("mono", styles.num, styles.dim, styles.hideNarrow)}>{network === null ? "—" : formatMb(network)}</td>
                       <td className={cn("mono", styles.num, styles.dim, styles.hideNarrow)}>{p.diskSizeMb != null ? formatMb(p.diskSizeMb) : "—"}</td>

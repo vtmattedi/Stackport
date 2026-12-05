@@ -3,6 +3,7 @@ import type { Project } from "../modules/projects/types";
 import { actionRegistry, projectRepoKey, type ActionRecord } from "../modules/actions/registry";
 import type { ActionProgressEvent } from "../modules/actions/progressTicker";
 import { buildProgressTracker, type BuildPhase } from "../modules/actions/progress";
+import type { ProjectMemoryDenominators } from "../modules/observability/samplers/projects";
 
 let io: SocketIOServer | null = null;
 
@@ -111,7 +112,7 @@ export function emitProjectDeploy(event: ProjectDeployEvent): void {
  *  REST; only the always-changing "latest" gauge values are pushed live. */
 export interface ProjectResourceSampleEvent {
   projectId: number;
-  sample: {
+  sample: ProjectMemoryDenominators & {
     cpuPercent: number;
     memUsedMb: number;
     memLimitMb: number;

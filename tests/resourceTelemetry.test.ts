@@ -3,7 +3,7 @@ import { after, before, test } from "node:test";
 import { closeDatabase, getDatabase, initializeDatabase } from "../src/config/database";
 import { getProjectResourceSnapshot, getProjectResourcesSummary, getProjectResourcesTimeseries } from "../src/modules/observability/queries/projectResources";
 import { createProject } from "../src/modules/projects/operations";
-import { reconcileStackUsage } from "../src/modules/observability/samplers/projects";
+import { projectMemoryDenominators, reconcileStackUsage } from "../src/modules/observability/samplers/projects";
 
 before(() => { initializeDatabase(); });
 after(() => { closeDatabase(); });
@@ -40,6 +40,9 @@ test("resource history accepts ISO timestamps and distinguishes missing counter 
 
   const snapshot = getProjectResourceSnapshot(project.id, 1);
   assert.equal(snapshot.latest?.cpuPercent, 0);
+  assert.equal(snapshot.latest?.memHostPercent, null, "legacy percentages retain their original denominator");
+  assert.equal(snapshot.latest?.memPercent, 1);
+  assert.equal(snapshot.history[0]?.memUsedMaxMb, 1);
   assert.equal(snapshot.latest?.netRxMb, null);
   assert.equal(snapshot.history.length, 1);
   assert.equal(snapshot.history[0]?.netRxMb, null);
@@ -49,4 +52,21 @@ test("resource history accepts ISO timestamps and distinguishes missing counter 
 
   sample.run(project.id, 0, 0, latest);
   assert.equal(getProjectResourcesTimeseries([project.id], 1, "net").series[0]?.values.at(-1), 0);
+});
+
+test("memory use, host share and explicit bounds have separate denominators", () => {
+  const gib = 1024 ** 3;
+  const memory = ["a", "b", "c"].map(id => ({ id, usedMb: 1024 }));
+  const usage = { memory, memUsedMb: 3072 };
+  const limits = (values: number[]) => new Map(values.map((value, index) => [memory[index]!.id, value * gib]));
+  assert.deepEqual(projectMemoryDenominators(usage, 8 * gib, limits([0, 0, 0])), {
+    memHostPercent: 37.5, memConfiguredLimitMb: null, memConfiguredUsedMb: null, memLimitScope: "none",
+  });
+  assert.deepEqual(projectMemoryDenominators(usage, 8 * gib, limits([2, 0, 4])), {
+    memHostPercent: 37.5, memConfiguredLimitMb: 6144, memConfiguredUsedMb: 2048, memLimitScope: "some",
+  });
+  assert.deepEqual(projectMemoryDenominators(usage, null, limits([2, 2, 2])), {
+    memHostPercent: null, memConfiguredLimitMb: 6144, memConfiguredUsedMb: 3072, memLimitScope: "all",
+  });
+  assert.equal(projectMemoryDenominators(usage, 8 * gib, limits([2, 0])).memLimitScope, null);
 });

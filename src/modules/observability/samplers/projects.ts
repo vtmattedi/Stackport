@@ -1,7 +1,7 @@
 import { execFile } from "child_process";
 import { getDatabase } from "../../../config/database";
 import { expectedComposeProjectName, projectRepoDir } from "../../projects/workspace";
-import { readContainerList, getContainerStatsCached } from "../../../integrations/docker/statusCache";
+import { readContainerList, getContainerStatsCached, getDockerMemoryCapacity, readConfiguredMemoryLimits } from "../../../integrations/docker/statusCache";
 import { emitProjectResourceSample } from "../../../application/realtime";
 import { recordTelemetry } from "../telemetryHealth";
 
@@ -56,11 +56,32 @@ interface StackUsage {
   cpuPercent: number;
   memUsedMb: number;
   memLimitMb: number;
+  memory: { id: string; usedMb: number }[];
   // Cumulative since each container's start (as reported by `docker stats`),
   // summed across containers in the stack — not a rate. Callers must diff
   // against a previous sample to get a meaningful per-interval value.
   netRxMb: number;
   netTxMb: number;
+}
+
+export interface ProjectMemoryDenominators {
+  memHostPercent: number | null;
+  memConfiguredLimitMb: number | null;
+  memConfiguredUsedMb: number | null;
+  memLimitScope: "all" | "some" | "none" | null;
+}
+
+export function projectMemoryDenominators(usage: Pick<StackUsage, "memory" | "memUsedMb">, hostBytes: number | null, limits: ReadonlyMap<string, number>): ProjectMemoryDenominators {
+  const hostMb = hostBytes === null ? 0 : hostBytes / 1048576;
+  const memHostPercent = hostMb > 0 ? 100 * usage.memUsedMb / hostMb : null;
+  if (usage.memory.some(({ id }) => !limits.has(id))) return { memHostPercent, memConfiguredLimitMb: null, memConfiguredUsedMb: null, memLimitScope: null };
+  const limited = usage.memory.filter(({ id }) => (limits.get(id) ?? 0) > 0);
+  return {
+    memHostPercent,
+    memConfiguredLimitMb: limited.length ? limited.reduce((total, { id }) => total + (limits.get(id) ?? 0) / 1048576, 0) : null,
+    memConfiguredUsedMb: limited.length ? limited.reduce((total, { usedMb }) => total + usedMb, 0) : null,
+    memLimitScope: !limited.length ? "none" : limited.length === usage.memory.length ? "all" : "some",
+  };
 }
 
 function runningInventory(stdout: string): Map<string, string> | null {
@@ -112,12 +133,13 @@ export function reconcileStackUsage(before: string, stats: string, after: string
       continue;
     }
 
-    const existing = byStack.get(composeProject) ?? { ids: [], cpuPercent: 0, memUsedMb: 0, memLimitMb: 0, netRxMb: 0, netTxMb: 0 };
+    const existing = byStack.get(composeProject) ?? { ids: [], cpuPercent: 0, memUsedMb: 0, memLimitMb: 0, memory: [], netRxMb: 0, netTxMb: 0 };
     byStack.set(composeProject, {
       ids: [...existing.ids, id],
       cpuPercent: existing.cpuPercent + cpuPercent,
       memUsedMb: existing.memUsedMb + memUsedMb,
       memLimitMb: existing.memLimitMb + memLimitMb,
+      memory: [...existing.memory, { id, usedMb: memUsedMb }],
       netRxMb: existing.netRxMb + netRxMb,
       netTxMb: existing.netTxMb + netTxMb,
     });
@@ -185,12 +207,16 @@ class ProjectResourceSampler {
       if (!this.timer) return;
       if (!snapshot) { this.prevNet.clear(); recordTelemetry("projectResources", "Docker resource samples could not be collected."); return; }
 
+      const ids = [...snapshot.byStack.values()].flatMap((usage) => usage.ids);
+      const [hostBytes, limits] = await Promise.all([getDockerMemoryCapacity(), readConfiguredMemoryLimits(ids)]);
+      if (!this.timer) return;
       const projects = getDatabase().prepare("SELECT id, name FROM projects").all() as { id: number; name: string }[];
       const sampledAt = new Date().toISOString();
       const db = getDatabase();
       const insert = db.prepare(`
-        INSERT INTO project_resource_samples (project_id, cpu_percent, mem_used_mb, mem_limit_mb, mem_percent, net_rx_mb, net_tx_mb, sampled_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO project_resource_samples (project_id, cpu_percent, mem_used_mb, mem_limit_mb, mem_percent, net_rx_mb, net_tx_mb, sampled_at,
+          mem_host_percent, mem_configured_limit_mb, mem_configured_used_mb, mem_limit_scope)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
 
       let degraded = false;
@@ -200,6 +226,7 @@ class ProjectResourceSampler {
         const usage = snapshot.byStack.get(stackName);
         if (!usage) { this.prevNet.delete(stackName); continue; }
         const memPercent = usage.memLimitMb > 0 ? Math.min(100, (usage.memUsedMb / usage.memLimitMb) * 100) : 0;
+        const memory = projectMemoryDenominators(usage, hostBytes, limits);
 
         const prev = this.prevNet.get(stackName);
         const ids = usage.ids.sort().join(",");
@@ -207,7 +234,8 @@ class ProjectResourceSampler {
         const netTxDeltaMb = prev?.ids === ids && usage.netTxMb >= prev.txMb ? usage.netTxMb - prev.txMb : null;
         this.prevNet.set(stackName, { ids, rxMb: usage.netRxMb, txMb: usage.netTxMb });
 
-        insert.run(project.id, usage.cpuPercent, usage.memUsedMb, usage.memLimitMb, memPercent, netRxDeltaMb, netTxDeltaMb, sampledAt);
+        insert.run(project.id, usage.cpuPercent, usage.memUsedMb, usage.memLimitMb, memPercent, netRxDeltaMb, netTxDeltaMb, sampledAt,
+          memory.memHostPercent, memory.memConfiguredLimitMb, memory.memConfiguredUsedMb, memory.memLimitScope);
         emitProjectResourceSample({
           projectId: project.id,
           sample: {
@@ -215,6 +243,7 @@ class ProjectResourceSampler {
             memUsedMb: usage.memUsedMb,
             memLimitMb: usage.memLimitMb,
             memPercent,
+            ...memory,
             netRxMb: netRxDeltaMb,
             netTxMb: netTxDeltaMb,
             sampledAt,

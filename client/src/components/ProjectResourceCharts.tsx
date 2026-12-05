@@ -2,7 +2,7 @@ import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
 } from "recharts";
 import type { ProjectResourceData } from "../api/types";
-import { CHART_GRID_COLOR, CHART_TICK, CHART_TOOLTIP_STYLE, formatChartTick, formatMb, formatPercentValue } from "../lib/charts";
+import { CHART_GRID_COLOR, CHART_TICK, CHART_TOOLTIP_STYLE, formatChartTick, formatMb, formatMemory, formatPercentValue } from "../lib/charts";
 import styles from "./ProjectResourceCharts.module.scss";
 
 function formatMbValue(value: unknown): string {
@@ -30,15 +30,15 @@ export function ProjectResourceCharts({ resources, chartHeight = 180 }: { resour
       </div>
 
       <div className={styles.chartWrap}>
-        <div className={styles.chartTitle}>Memory %</div>
+        <div className={styles.chartTitle}>Memory used</div>
         <ResponsiveContainer width="100%" height={chartHeight}>
           <LineChart data={resources?.history ?? []} margin={{ top: 4, right: 4, left: -24, bottom: 0 }}>
             <CartesianGrid strokeDasharray="3 3" stroke={CHART_GRID_COLOR} vertical={false} />
             <XAxis dataKey="ts" tick={CHART_TICK} tickFormatter={formatChartTick} minTickGap={40} />
-            <YAxis tick={CHART_TICK} domain={[0, 100]} width={32} />
-            <Tooltip contentStyle={CHART_TOOLTIP_STYLE} labelFormatter={formatChartTick} formatter={formatPercentValue} />
-            <Line type="monotone" dataKey="memAvg" name="Memory avg" stroke="#3fb950" dot={false} strokeWidth={2} />
-            <Line type="monotone" dataKey="memMax" name="Memory max" stroke="#f85149" dot={false} strokeWidth={1.5} />
+            <YAxis tick={CHART_TICK} tickFormatter={formatMemory} width={66} />
+            <Tooltip contentStyle={CHART_TOOLTIP_STYLE} labelFormatter={formatChartTick} formatter={(value) => typeof value === "number" ? formatMemory(value) : "—"} />
+            <Line type="monotone" dataKey="memUsedMb" name="Average used" stroke="#3fb950" dot={false} strokeWidth={2} />
+            <Line type="monotone" dataKey="memUsedMaxMb" name="Peak used" stroke="#f85149" dot={false} strokeWidth={1.5} />
           </LineChart>
         </ResponsiveContainer>
       </div>
