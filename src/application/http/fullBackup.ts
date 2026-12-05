@@ -50,7 +50,7 @@ router.get("/full/:id/download", requireAuth, (req: Request<{ id: string }>, res
 });
 router.delete("/full/:id", requireAuth, (req: Request<{ id: string }>, res: Response) => {
   if (!getFullBackup(req.params.id)) { res.status(404).json({ error: "Backup not found." }); return; }
-  if (!deleteFullBackup(req.params.id)) { res.status(409).json({ error: "The backup is still running or its projects are awaiting recovery." }); return; }
+  if (!deleteFullBackup(req.params.id)) { res.status(409).json({ error: "The backup is still running or is awaiting cleanup or project recovery." }); return; }
   res.json({ ok: true });
 });
 

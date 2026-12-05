@@ -40,7 +40,7 @@ export interface VolumeEngine {
 
 export interface FullBackupVolumeEngine extends VolumeEngine {
   runningContainerIds(composeProject: string): Promise<string[]>;
-  stopContainers(ids: string[]): Promise<void>;
+  stopContainers(ids: string[], signal?: AbortSignal): Promise<void>;
   startContainers(ids: string[]): Promise<void>;
   mountedVolumeNames(composeProject: string): Promise<string[]>;
 }
@@ -194,11 +194,13 @@ export class DockerVolumeEngine implements FullBackupVolumeEngine {
     return stdout.toString("utf8").split("\n").map((line) => line.trim()).filter(Boolean);
   }
 
-  async stopContainers(ids: string[]): Promise<void> {
+  async stopContainers(ids: string[], signal?: AbortSignal): Promise<void> {
     if (!ids.length) return;
+    signal?.throwIfAborted();
     const { stdout } = await run(["inspect", "--type", "container", "--format",
       "{{if .HostConfig.AutoRemove}}{{println .Id}}{{end}}", ...ids]);
     if (stdout.toString("utf8").trim()) throw new Error("A running project container would be removed on stop. Wait for it to finish before backing up.");
+    signal?.throwIfAborted();
     await run(["stop", "--", ...ids], { timeoutMs: 120_000 });
   }
 

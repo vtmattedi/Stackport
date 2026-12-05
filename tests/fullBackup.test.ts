@@ -147,6 +147,8 @@ test("cancelling a full backup stops its subprocess, clears staging, and permits
   const { getDatabase } = await import("../src/config/database");
   const db = getDatabase();
   const started = await startFullBackup(PASS, db);
+  assert.match(String(db.prepare("SELECT file FROM full_backups WHERE id = ?").pluck().get(started.id)), new RegExp(`${started.id}\\.spbackup$`));
+  assert.equal(started.file, null);
   assert.equal(cancelFullBackup(started.id), true);
   await stopFullBackups();
   assert.equal(getFullBackup(started.id, db)?.state, "failed");
@@ -159,6 +161,97 @@ test("cancelling a full backup stops its subprocess, clears staging, and permits
   }, "the retry");
   assert.equal(completed.state, "done", completed.error ?? "");
   await stopFullBackups();
+});
+
+test("cancelling during volume discovery leaves the running project alone", async () => {
+  const { getDatabase } = await import("../src/config/database");
+  const db = getDatabase();
+  const id = Number(db.prepare("INSERT INTO projects (name, source_type) VALUES ('Discovery', 'github')").run().lastInsertRowid);
+  const composeName = expectedComposeProjectName({ id, name: "Discovery" });
+  docker.running.add(composeName);
+  let finishDiscovery!: (mounts: string[]) => void;
+  const discovery = new Promise<string[]>((resolve) => { finishDiscovery = resolve; });
+  let discovering = false;
+  let stopped = false;
+  docker.mountedVolumeNames = () => { discovering = true; return discovery; };
+  docker.stopContainers = async () => { stopped = true; };
+  const job = await startFullBackup(PASS, db);
+  try {
+    await until(() => discovering || null, "volume discovery");
+    assert.equal(cancelFullBackup(job.id), true);
+  } finally {
+    finishDiscovery([]);
+    await stopFullBackups();
+  }
+  assert.equal(stopped, false);
+  assert.equal(getProjectById(id)?.paused, false);
+  assert.equal(getFullBackup(job.id, db)?.state, "failed");
+});
+
+test("scheduled full backup cleanup is retried after an online job fails", async (t) => {
+  const { getDatabase } = await import("../src/config/database");
+  const db = getDatabase();
+  const id = crypto.randomUUID();
+  const staging = path.join(backupsDir(), `.full-${id}`);
+  const scratch = path.join(staging, ".project-export-fixture", "verify-fixture");
+  const rm = fs.promises.rm;
+  let privilegedCleanup = false;
+  const removal = t.mock.method(fs.promises, "rm", async (target: fs.PathLike, options?: fs.RmOptions) => {
+    if (target === staging && !privilegedCleanup) throw Object.assign(new Error("Fixture directory requires Docker"), { code: "EACCES" });
+    return rm(target, options);
+  });
+  fullDeps.engine = async () => null;
+  const job = await startFullBackup(PASS, db, { id, windowEndsAt: null });
+  fs.mkdirSync(scratch, { recursive: true });
+  fs.writeFileSync(path.join(scratch, "data"), "temporary database fixture");
+  assert.equal(cancelFullBackup(job.id), true);
+  await stopFullBackups();
+  const failed = getFullBackup(id, db);
+  assert.equal(failed?.state, "failed");
+  await reconcileFullBackups(db);
+  assert.equal(fs.existsSync(scratch), true);
+  assert.equal(db.prepare("SELECT cleanup_pending FROM full_backups WHERE id = ?").pluck().get(id), 1);
+
+  docker.remove = async (source) => {
+    assert.equal(source.kind, "bind");
+    assert.equal(path.basename(source.hostPath), "verify-fixture");
+    privilegedCleanup = true;
+  };
+  fullDeps.engine = async () => docker;
+  await reconcileFullBackups(db);
+  removal.mock.restore();
+  assert.equal(privilegedCleanup, true);
+  assert.equal(fs.existsSync(staging), false);
+  assert.equal(db.prepare("SELECT cleanup_pending FROM full_backups WHERE id = ?").pluck().get(id), 0);
+  assert.deepEqual(getFullBackup(id, db), failed);
+});
+
+test("recovery removes unpublished final archives and preserves completed downloads", async () => {
+  const { getDatabase } = await import("../src/config/database");
+  const db = getDatabase();
+  const stamp = new Date().toISOString();
+  const namePrefix = `stackport-full-${stamp.slice(0, 19).replace(/:/g, "-")}`;
+  const insert = db.prepare("INSERT INTO full_backups (id, state, file, created_at, updated_at, cleanup_pending) VALUES (?, ?, ?, ?, ?, 1)");
+  const interrupted = crypto.randomUUID();
+  const legacy = crypto.randomUUID();
+  const completed = `${legacy.slice(0, 8)}-71eb-4f22-819b-9e1de74de235`;
+  const interruptedName = `${namePrefix}-${interrupted}.spbackup`;
+  const legacyName = `${namePrefix}-${legacy.slice(0, 8)}.spbackup`;
+  const publishedName = `stackport-full-2000-01-01T00-00-00-${legacy.slice(0, 8)}.spbackup`;
+  insert.run(interrupted, "running", interruptedName, stamp, stamp);
+  insert.run(legacy, "running", null, stamp, stamp);
+  insert.run(completed, "done", publishedName, stamp, stamp);
+  fs.mkdirSync(backupsDir(), { recursive: true });
+  for (const name of [interruptedName, legacyName, `${legacyName}.partial`, publishedName]) {
+    fs.writeFileSync(path.join(backupsDir(), name), "sealed archive fixture");
+  }
+
+  await reconcileFullBackups(db);
+  assert.equal(getFullBackup(interrupted, db)?.state, "failed");
+  assert.equal(getFullBackup(legacy, db)?.state, "failed");
+  assert.equal(fullBackupFile(interrupted, db), null);
+  assert.equal(fullBackupFile(completed, db)?.name, publishedName);
+  assert.deepEqual(fs.readdirSync(backupsDir()), [publishedName]);
 });
 
 test("a full backup stops each project only while it is copied, and restores on another instance with its data, route, branch and commit", async () => {
