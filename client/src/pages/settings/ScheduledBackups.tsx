@@ -50,7 +50,7 @@ function PassphraseForm({ configured, save }: { configured: boolean; save: Save 
     <form onSubmit={submit}>
       <Stack gap={3}>
         <h3 className="text-sm font-semibold">Encryption passphrase</h3>
-        <Prose>{configured ? "The passphrase is saved encrypted on this instance. Keep earlier passphrases for archives made with them." : "Save an encrypted passphrase before enabling an automatic backup schedule."}</Prose>
+        <Prose>{configured ? "The passphrase is saved encrypted on this instance. Older archives still need the .spkey or passphrase used to create them." : "Save an encrypted passphrase before enabling an automatic backup schedule."}</Prose>
         <BackupPassphrase value={passphrase} onChange={setPassphrase} repeat={{ value: repeat, onChange: setRepeat }} />
         <div><Button type="submit" variant="outline" size="sm" disabled={busy || passphrase.length < 12 || passphrase.length > 1024 || passphrase !== repeat}>{configured ? "Replace passphrase" : "Save passphrase"}</Button></div>
       </Stack>
@@ -94,16 +94,16 @@ function ScheduleForm({ schedule, configured, busy, save, reload }: {
     <form onSubmit={submit} className="rounded border border-[var(--border)] p-4">
       <Stack gap={3}>
         <CheckRow title={full ? "Configuration and project data" : "Configuration only"}
-          hint={full ? "Copies supported volumes while projects run. Check database consistency before using an online copy for recovery." : "Includes instance settings, project definitions, managed env files, and uploaded source."}
+          hint={full ? "Copies supported volumes while projects run. Plan and test database recovery using the database's own backup tools." : "Includes instance settings, project definitions, managed env files, and uploaded source."}
           control={<Switch aria-label={full ? "Enable full backups" : "Enable configuration backups"} checked={draft.enabled} onCheckedChange={(enabled) => setDraft({ ...draft, enabled })} />} />
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid items-start gap-3 sm:grid-cols-2">
           <Field label="Frequency" htmlFor={`${id}-frequency`} className="sm:col-start-1"><AppSelect id={`${id}-frequency`} value={draft.weekday === null ? "daily" : "weekly"} options={[{ value: "daily", label: "Daily" }, { value: "weekly", label: "Weekly" }]}
             onValueChange={(frequency) => setDraft({ ...draft, weekday: frequency === "daily" ? null : 0 })} /></Field>
           <div className="grid grid-cols-2 gap-2" role="group" aria-label="Start time in UTC">
             <Field label="Hour (UTC)" htmlFor={`${id}-hour`}><AppSelect id={`${id}-hour`} value={hour} options={hours} onValueChange={(value) => setDraft({ ...draft, timeUtc: `${value}:${minute}` })} /></Field>
             <Field label="Minute" htmlFor={`${id}-minute`}><AppSelect id={`${id}-minute`} value={minute} options={minutes} onValueChange={(value) => setDraft({ ...draft, timeUtc: `${hour}:${value}` })} /></Field>
           </div>
-          {draft.weekday !== null && <Field label="Day of week" htmlFor={`${id}-day`} className="sm:col-span-2"><AppSelect id={`${id}-day`} value={String(draft.weekday)} options={weekdays} onValueChange={(day) => setDraft({ ...draft, weekday: Number(day) })} /></Field>}
+          {draft.weekday !== null && <Field label="Day of week" htmlFor={`${id}-day`}><AppSelect id={`${id}-day`} value={String(draft.weekday)} options={weekdays} onValueChange={(day) => setDraft({ ...draft, weekday: Number(day) })} /></Field>}
           <Field label="Local copies to keep" htmlFor={`${id}-keep`}>
             <NumberInput id={`${id}-keep`} min={1} max={90} value={retention} onValueChange={setRetention} />
           </Field>
@@ -170,8 +170,15 @@ export function ScheduledBackups({ showProviders }: { showProviders: () => void 
       <div className="card-title"><CalendarClock size={13} />Scheduled backups</div>
       <Stack gap={4}>
         <PassphraseForm configured={settings.passphraseConfigured} save={save} />
-        <h3 className="text-sm font-semibold">Frequency, contents, and retention</h3>
-        {settings.schedules.map((schedule) => <ScheduleForm key={schedule.scope} schedule={schedule} configured={settings.passphraseConfigured} busy={busy} save={save} reload={status.refetch} />)}
+        <h3 className="text-sm font-semibold">Backup schedules</h3>
+        <div className="grid items-start gap-3 xl:grid-cols-2">
+          {settings.schedules.map((schedule) => <ScheduleForm key={schedule.scope} schedule={schedule} configured={settings.passphraseConfigured} busy={busy} save={save} reload={status.refetch} />)}
+        </div>
+      </Stack>
+    </section>
+    <section className="card">
+      <div className="card-title">Backup destinations and history</div>
+      <Stack gap={4}>
         <Stack gap={2}>
           <Hint>{settings.b2?.enabled ? "Verified local archives are uploaded to Backblaze B2 automatically." : "Archives stay local. Enable an external destination to upload after verification."}</Hint>
           <div><Button type="button" variant="outline" size="sm" onClick={showProviders}>Configure external backups</Button></div>

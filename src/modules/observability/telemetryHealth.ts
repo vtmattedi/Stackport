@@ -1,5 +1,5 @@
 type Source = "host" | "docker" | "projectResources" | "ingressRequests";
-interface Observation { lastSuccessAt: string | null; lastAttemptAt: string | null; error: string | null }
+export interface Observation { lastSuccessAt: string | null; lastAttemptAt: string | null; error: string | null }
 const observations = new Map<Source, Observation>();
 const sources: Source[] = ["host", "docker", "projectResources", "ingressRequests"];
 

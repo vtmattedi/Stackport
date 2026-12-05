@@ -19,6 +19,7 @@ import type { VolumeEngine, VolumeSource } from "./volumeEngine";
 import { LATEST_SCHEMA_VERSION } from "./manifest";
 import { rebasePath } from "../../shared/hostPath";
 import { backupWriteGuard } from "./backupFiles";
+import { decodeClassification } from "../projects/classification";
 
 /**
  * Level 3: one project as a sealed archive (the `SPBACKUP` container), usable by hand and as the payload of a move.
@@ -50,7 +51,7 @@ export class ProjectArchiveError extends Error {
 const CARRIED_COLUMNS = [
   "internal_port", "health_check_endpoint", "health_check_interval_s", "group_name", "source_type", "github_repo", "auto_deploy_branch", "deploy_trigger",
   "favorite", "compose_file", "available_compose_files", "deploy_health_grace_s", "auto_rollback_unhealthy", "compose_policy_enforced",
-  "volumes_managed", "hardened_defaults", "network_group", "ingress_isolated", "github_deploy_on",
+  "volumes_managed", "hardened_defaults", "network_group", "ingress_isolated", "github_deploy_on", "classification_json",
 ] as const;
 
 /** One volume of the project carried as a tar made by the privileged helper: the managed directory, or a Docker named volume. `tree` is the digest of what is in it. */
@@ -132,6 +133,7 @@ const CONFIG_RULES: Record<string, (value: unknown) => boolean> = {
   network_group: (v) => v === null || (typeof v === "string" && v.length <= 200),
   ingress_isolated: (v) => v === 0 || v === 1,
   github_deploy_on: (v) => v === null || v === "push" || v === "ci" || v === "release",
+  classification_json: (v) => v === null || decodeClassification(v) !== null,
 };
 
 /** The first carried value that is not what a project column may hold, or null. */
@@ -145,7 +147,9 @@ function invalidConfig(config: Record<string, unknown>): string | null {
 
 export function contentDigest(content: ProjectContent): string {
   const canonical = {
-    config: CARRIED_COLUMNS.map((column) => [column, content.config[column] ?? null]),
+    // An archive predating classification still has the same digest.
+    config: CARRIED_COLUMNS.filter((column) => column !== "classification_json" || content.config[column] != null)
+      .map((column) => [column, content.config[column] ?? null]),
     env: [...content.env].sort((a, b) => byCode(a.path, b.path)).map((file) => [file.path, [...file.variables].sort((a, b) => byCode(a.key, b.key)).map((v) => [v.key, v.value])]),
     groupServices: [...content.groupServices].sort(),
     dirs: [...content.dirs].sort(),

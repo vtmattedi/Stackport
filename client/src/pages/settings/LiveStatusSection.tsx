@@ -237,6 +237,12 @@ export default function LiveStatusSection() {
           </ul>
         </Stack>
       </Disclosure>
+      <Disclosure title="Connect a private MQTT bridge">
+        <Stack gap={3}>
+          <Hint>Use the dashboard hostname in <code>SP_WS_URL</code> and resolve it to the private Nginx endpoint from the bridge. Create a dedicated status token above for the WebSocket connection.</Hint>
+          <Hint>Use the broker's TLS hostname and trusted CA. Grant the bridge publish access only to its <code>stackport/&lt;instance&gt;/#</code> topics.</Hint>
+        </Stack>
+      </Disclosure>
     </Stack>
   );
 }

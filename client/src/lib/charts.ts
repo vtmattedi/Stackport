@@ -21,6 +21,10 @@ export function formatMb(mb: number): string {
   return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`;
 }
 
+export function formatMemory(mib: number): string {
+  return mib >= 1024 ? `${(mib / 1024).toFixed(1)} GiB` : `${Math.round(mib)} MiB`;
+}
+
 export function formatPercentValue(value: unknown): string {
   return typeof value === "number" ? `${value.toFixed(1)}%` : "—";
 }

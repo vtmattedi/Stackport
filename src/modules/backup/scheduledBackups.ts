@@ -184,7 +184,7 @@ export function pruneScheduledBackups(db: Database.Database, now: number): void 
     }
   }
   db.prepare(`
-    DELETE FROM full_backups WHERE scheduled = 1 AND state != 'running' AND quiesced_json = '{}'
+    DELETE FROM full_backups WHERE scheduled = 1 AND state != 'running' AND quiesced_json = '{}' AND cleanup_pending = 0
       AND id IN (SELECT id FROM scheduled_backup_runs WHERE archive_state = 'failed' OR pruned_at IS NOT NULL)
   `).run();
 }

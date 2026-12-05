@@ -359,9 +359,10 @@ export const api = {
     request<{ ok: boolean; message: string }>("/projects/repo-folder-scan/rename", { method: "POST", body: JSON.stringify({ projectId, folder }), headers: { "Content-Type": "application/json" } }),
   getProject: (id: number) => request<Project>(`/projects/${id}`),
   /** `githubApp` creates the project from a repository the GitHub App can use, bound by id, with no token. */
-  createProject: (data: Omit<Partial<Project>, "id" | "createdAt" | "updatedAt" | "lastStatus" | "lastResponseMs" | "lastCheckedAt"> & { githubApp?: { installationId: number; repositoryId: number } }) =>
+  createProject: (data: Omit<Partial<Project>, "id" | "createdAt" | "updatedAt" | "lastStatus" | "lastResponseMs" | "lastCheckedAt"> & { deferDefaultHostname?: boolean; githubApp?: { installationId: number; repositoryId: number } }) =>
     request<Project>("/projects", { method: "POST", body: JSON.stringify(data) }),
-  updateProject: (id: number, data: Partial<Pick<Project, "name" | "groupName" | "internalPort" | "healthCheckEndpoint" | "healthCheckDomainId" | "healthCheckIntervalS" | "deployHealthGraceS" | "autoRollbackUnhealthy" | "githubRepo" | "credentialId" | "githubCredentialId" | "autoDeployBranch" | "nginxExtraConfig" | "nginxExtraBlocks">>) =>
+  finishProjectImport: (id: number) => request<{ ok: true }>(`/projects/${id}/import/finish`, { method: "POST" }),
+  updateProject: (id: number, data: Partial<Pick<Project, "name" | "groupName" | "classification" | "internalPort" | "healthCheckEndpoint" | "healthCheckDomainId" | "healthCheckIntervalS" | "deployHealthGraceS" | "autoRollbackUnhealthy" | "githubRepo" | "credentialId" | "githubCredentialId" | "autoDeployBranch" | "nginxExtraConfig" | "nginxExtraBlocks">>) =>
     request<Project>(`/projects/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
   listProjectDomains: (projectId: number) =>
     request<ProjectDomain[]>(`/projects/${projectId}/domains`),
@@ -725,6 +726,7 @@ export const api = {
   getFullBackup: (id: string) => request<FullBackupView>(`/backup/full/${id}`),
   startFullBackup: (passphrase: string) => request<FullBackupView>("/backup/full", { method: "POST", body: JSON.stringify({ passphrase }) }),
   deleteFullBackup: (id: string) => request<{ ok: boolean }>(`/backup/full/${id}`, { method: "DELETE" }),
+  cancelFullBackup: (id: string) => request<{ ok: boolean }>(`/backup/full/${id}/cancel`, { method: "POST" }),
   fullBackupDownloadUrl: (id: string) => `/api/backup/full/${id}/download`,
   getScheduledBackups: () => request<ScheduledBackupStatus>("/backup/scheduled"),
   updateBackupSchedule: (settings: BackupScheduleUpdate) =>

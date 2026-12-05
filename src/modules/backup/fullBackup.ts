@@ -1,9 +1,10 @@
 /* eslint-disable security/detect-non-literal-fs-filename -- paths are Stackport's own data directory and names it generated. */
-import crypto, { randomUUID } from "crypto";
+import { randomUUID } from "crypto";
 import fs from "fs";
 import path from "path";
 import type Database from "better-sqlite3";
 import { getDatabase } from "../../config/database";
+import { config } from "../../config/env";
 import { FULL_BACKUP_MAX_UPLOAD_BYTES } from "../../shared/backupLimits";
 import { auditLog, logger } from "../../shared/logger";
 import { rebasePath } from "../../shared/hostPath";
@@ -13,14 +14,13 @@ import { composeProject, getProjectById } from "../deployments/operations";
 import { currentVolumeRoots } from "../deployments/compose/managedVolumes";
 import { expectedComposeProjectName } from "../projects/workspace";
 import { packageVersion } from "../maintenance/version";
-import { ArchiveWriter } from "./archive";
-import { backupWriteGuard, backupsDir, ensureBackupSpace, ensureBackupSpaceSync, restorePlanExists, scheduledBackupFile, scheduledBackupsDir, sha256Backup } from "./backupFiles";
+import { backupWriteGuard, backupsDir, ensureBackupSpace, restorePlanExists, scheduledBackupFile, scheduledBackupsDir, sha256Backup } from "./backupFiles";
 export { backupsDir } from "./backupFiles";
-import { createBackup } from "./export";
+import { fullBackupInWorker, type ProjectBackupPart } from "./backupWorkers";
 import { ensureInstanceIdentity } from "./instance";
 import { LATEST_SCHEMA_VERSION } from "./manifest";
 import { exportProject, type SourceHostname } from "./projectArchive";
-import { DockerVolumeEngine, type FullBackupVolumeEngine } from "./volumeEngine";
+import { DockerVolumeEngine, reconcileBackupHelpers, type FullBackupVolumeEngine } from "./volumeEngine";
 
 /**
  * A full backup: this instance's settings and secrets (level 1) and every project with its data (level 3), in ONE sealed file that another Stackport can
@@ -54,7 +54,7 @@ export type FullState = "running" | "done" | "failed";
 export interface FullStep { at: string; text: string }
 export interface FullView { id: string; state: FullState; steps: FullStep[]; file: string | null; size: number | null; error: string | null; createdAt: string }
 
-interface Row { id: string; state: FullState; steps_json: string; quiesced_json: string; file: string | null; size: number | null; error: string | null; created_at: string; updated_at: string; scheduled: number }
+interface Row { id: string; state: FullState; steps_json: string; quiesced_json: string; file: string | null; size: number | null; error: string | null; created_at: string; updated_at: string; scheduled: number; cleanup_pending: number }
 interface Original { wasRunning: boolean; paused: boolean; containerIds?: string[] }
 
 /** What this module calls out to, so a test can stand in for Docker. */
@@ -70,13 +70,14 @@ const ID_RE = /^[0-9a-f-]{36}$/;
 const KEEP_MS = 24 * 60 * 60 * 1000;
 /** Jobs this process is running: a row marked running that is not here was cut short by a restart. */
 const inFlight = new Set<string>();
+const jobs = new Map<string, { controller: AbortController; done: Promise<void> }>();
 
 function row(id: string, db: Database.Database): Row | null {
   return ID_RE.test(id) ? ((db.prepare("SELECT * FROM full_backups WHERE id = ?").get(id) as Row | undefined) ?? null) : null;
 }
 
 function view(r: Row): FullView {
-  return { id: r.id, state: r.state, steps: JSON.parse(r.steps_json) as FullStep[], file: r.file, size: r.size, error: r.error, createdAt: r.created_at };
+  return { id: r.id, state: r.state, steps: JSON.parse(r.steps_json) as FullStep[], file: r.state === "done" ? r.file : null, size: r.size, error: r.error, createdAt: r.created_at };
 }
 
 function step(id: string, text: string, db: Database.Database): void {
@@ -86,7 +87,6 @@ function step(id: string, text: string, db: Database.Database): void {
   db.prepare("UPDATE full_backups SET steps_json = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(steps), now(), id);
 }
 
-const sha256File = (file: string): string => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 
 /** Gives a project back as it was recorded. */
 async function giveBack(projectId: number, original: Original, engine: FullBackupVolumeEngine | null, db: Database.Database): Promise<string | null> {
@@ -125,6 +125,50 @@ function setQuiesced(id: string, quiesced: Record<string, Original>, db: Databas
   db.prepare("UPDATE full_backups SET quiesced_json = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(quiesced), now(), id);
 }
 
+async function removeVerificationTrees(work: string, engine: FullBackupVolumeEngine): Promise<void> {
+  if (!fs.existsSync(work)) return;
+  const { containerDataRoot, hostDataRoot } = currentVolumeRoots();
+  // Staged extraction can leave files with the workload's ownership after a crash.
+  for (const dir of await fs.promises.readdir(work, { withFileTypes: true })) {
+    if (!dir.isDirectory() || !dir.name.startsWith(".project-export-")) continue;
+    const staging = path.join(work, dir.name);
+    for (const entry of await fs.promises.readdir(staging, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.startsWith("verify-")) continue;
+      await engine.remove({ kind: "bind", hostPath: rebasePath(path.join(staging, entry.name), containerDataRoot, hostDataRoot) });
+    }
+  }
+}
+
+async function cleanupFullBackup(id: string, files: string[], verificationEngine: FullBackupVolumeEngine | null): Promise<boolean> {
+  const work = workDir(id);
+  const removeWork = () => fs.promises.rm(work, { recursive: true, force: true });
+  const staging = removeWork().catch(async (error: unknown) => {
+    if (!verificationEngine) throw error;
+    await removeVerificationTrees(work, verificationEngine);
+    await removeWork();
+  });
+  const results = await Promise.allSettled([staging, ...files.map((file) => fs.promises.rm(file, { force: true }))]);
+  for (const result of results) if (result.status === "rejected") logger.warn({ id, err: result.reason }, "full-backup.staging-cleanup-failed");
+  return results.every((result) => result.status === "fulfilled");
+}
+
+async function interruptedFiles(r: Row, db: Database.Database): Promise<string[]> {
+  const final = r.scheduled ? scheduledBackupFile("full", r.id)
+    : r.file && r.file === path.basename(r.file) ? path.join(backupsDir(), r.file) : null;
+  if (final) return r.state === "done" ? [`${final}.partial`] : [`${final}.partial`, final];
+  if (r.state === "done" || !fs.existsSync(backupsDir())) return [];
+
+  // Older interrupted manual runs recorded their filename only after publication.
+  const suffix = `-${r.id.slice(0, 8)}.spbackup`;
+  const claimed = db.prepare("SELECT 1 FROM full_backups WHERE scheduled = 0 AND file = ?");
+  const entries = await fs.promises.readdir(backupsDir());
+  return entries.filter((file) => {
+    const name = file.replace(/\.partial$/, "");
+    return /^stackport-full-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-[0-9a-f]{8}\.spbackup$/.test(name)
+      && name.endsWith(suffix) && !claimed.get(name);
+  }).map((file) => path.join(backupsDir(), file));
+}
+
 function authOf(projectId: number, db: Database.Database): FullProjectAuth {
   const r = db.prepare("SELECT credential_id, github_credential_id, github_auth_mode, github_installation_id, github_repository_id FROM projects WHERE id = ?").get(projectId) as
     { credential_id: number | null; github_credential_id: number | null; github_auth_mode: string | null; github_installation_id: number | null; github_repository_id: number | null };
@@ -154,60 +198,102 @@ export async function startFullBackup(passphrase: string, db: Database.Database 
   const engine = await fullDeps.engine();
   const projects = db.prepare("SELECT id FROM projects ORDER BY id").all() as { id: number }[];
   if (!engine && projects.length) throw new FullBackupError(503, "A full backup needs Docker (the privileged helper reads each project's data); Docker is not reachable from here.", "needs-helper");
+  const createdAt = now();
+  const final = scheduled ? scheduledBackupFile("full", id)
+    : path.join(backupsDir(), `stackport-full-${createdAt.slice(0, 19).replace(/:/g, "-")}-${id}.spbackup`);
   db.transaction(() => {
     assertFullBackupAvailable(db, id);
-    db.prepare("INSERT INTO full_backups (id, state, created_at, updated_at, scheduled) VALUES (?, 'running', ?, ?, ?)")
-      .run(id, now(), now(), scheduled ? 1 : 0);
+    db.prepare("INSERT INTO full_backups (id, state, file, created_at, updated_at, scheduled, cleanup_pending) VALUES (?, 'running', ?, ?, ?, ?, 1)")
+      .run(id, path.basename(final), createdAt, createdAt, scheduled ? 1 : 0);
   }).immediate();
   auditLog("system", "full-backup.started", id, "ok", { projects: projects.length });
   inFlight.add(id);
-  void run(id, passphrase, engine, db, scheduled).catch((error: unknown) => logger.error({ id, error: error instanceof Error ? error.message : String(error) }, "full-backup.crashed"));
+  const controller = new AbortController();
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(6 * 60 * 60 * 1000)]);
+  const done = run(id, final, passphrase, engine, db, signal, scheduled)
+    .catch((error: unknown) => logger.error({ id, error: error instanceof Error ? error.message : String(error) }, "full-backup.crashed"))
+    .finally(() => { inFlight.delete(id); jobs.delete(id); });
+  jobs.set(id, { controller, done });
   return view(row(id, db) as Row);
 }
 
-async function run(id: string, passphrase: string, engine: FullBackupVolumeEngine | null, db: Database.Database, scheduled?: ScheduledFullBackup): Promise<void> {
+export function cancelFullBackup(id: string): boolean {
+  const job = jobs.get(id);
+  if (!job) return false;
+  job.controller.abort(new Error("The full backup was cancelled."));
+  return true;
+}
+
+export async function stopFullBackups(): Promise<void> {
+  const running = [...jobs.values()];
+  for (const job of running) job.controller.abort(new Error("Stackport is shutting down."));
+  await Promise.allSettled(running.map(({ done }) => done));
+}
+
+async function run(id: string, final: string, passphrase: string, engine: FullBackupVolumeEngine | null, db: Database.Database, signal: AbortSignal, scheduled?: ScheduledFullBackup): Promise<void> {
   const dir = workDir(id);
   const quiesced: Record<string, Original> = {};
   const problems: string[] = [];
   const recoveryAttempted = new Set<number>();
-  const final = scheduled ? scheduledBackupFile("full", id)
-    : path.join(backupsDir(), `stackport-full-${now().replace(/[:.]/g, "-").slice(0, 19)}-${id.slice(0, 8)}.spbackup`);
   const partial = `${final}.partial`;
+  let finished: { size: number; count: number } | undefined;
+  let failure: string | undefined;
   try {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const checkWrite = scheduled ? backupWriteGuard(dir) : undefined;
     step(id, "Backing up this instance's settings and secrets", db);
     const instancePath = path.join(dir, "instance.spbackup");
-    createBackup({ level: 1, outPath: instancePath, passphrase, db, checkWrite,
-      checkSnapshotSpace: scheduled ? (bytes) => ensureBackupSpaceSync(dir, bytes) : undefined });
-    const instance: FullPart = { name: INSTANCE_PART, size: fs.statSync(instancePath).size, sha256: sha256File(instancePath) };
+    await fullBackupInWorker({ kind: "instance", file: instancePath, database: db.name, passphrase, guard: !!scheduled,
+      scriptsDir: config.scriptsDir, deployRoot: config.deployRoot }, signal);
+    const instance: FullPart = { name: INSTANCE_PART, size: fs.statSync(instancePath).size, sha256: await sha256Backup(instancePath, signal) };
 
     const projects: FullProject[] = [];
     const rows = db.prepare("SELECT id, name FROM projects ORDER BY id").all() as { id: number; name: string }[];
     for (const [index, entry] of rows.entries()) {
+      signal.throwIfAborted();
       const project = getProjectById(entry.id);
       if (!project) continue;
       const partPath = path.join(dir, `project-${project.id}.spbackup`);
+      const copyProject = async (mountedVolumeNames: string[], online: boolean) => {
+        signal.throwIfAborted();
+        if (!(engine instanceof DockerVolumeEngine)) {
+          return exportProject({ projectId: project.id, outPath: partPath, passphrase, engine, db, mountedVolumeNames, checkWrite, allowRunning: online, verifyOnlineCopy: online });
+        }
+        try {
+          const manifest = await fullBackupInWorker({ kind: "project", file: partPath, database: db.name, passphrase, guard: !!scheduled,
+            image: engine.image, operation: id, projectId: project.id, online, mountedVolumeNames, roots: currentVolumeRoots(), deployRoot: config.deployRoot }, signal);
+          if (!manifest) throw new Error("The project backup worker returned no manifest.");
+          return manifest;
+        } catch (error) {
+          try {
+            await reconcileBackupHelpers(id);
+          } catch (cleanup) {
+            throw new AggregateError([error, cleanup], `${String(error)}. Docker backup cleanup failed: ${String(cleanup)}`);
+          }
+          throw error;
+        }
+      };
       let original: Original | undefined;
       // The project's action slot is held while it is copied, so nothing deploys, restarts or deletes it meanwhile.
-      const manifest = await new Promise<Awaited<ReturnType<typeof exportProject>>>((resolve, reject) => {
+      const manifest = await new Promise<ProjectBackupPart>((resolve, reject) => {
         const slot = actionRegistry.tryStart(projectRepoKey(project.id), "backup", { projectId: project.id, triggeredBy: "backup" }, async () => {
           try {
             if (scheduled?.windowEndsAt && Date.now() >= scheduled.windowEndsAt) throw new Error("The backup window ended before all projects could be copied.");
             if (scheduled) await ensureBackupSpace(dir);
             const composeName = expectedComposeProjectName(project);
             const containerIds = engine ? await engine.runningContainerIds(composeName) : [];
+            signal.throwIfAborted();
             const mountedVolumeNames = engine ? await engine.mountedVolumeNames(composeName) : [];
+            signal.throwIfAborted();
             original = { wasRunning: containerIds.length > 0, paused: getProjectById(project.id)?.paused ?? project.paused, containerIds };
             if (scheduled) {
               if (scheduled.windowEndsAt && Date.now() >= scheduled.windowEndsAt) throw new Error("The backup window ended before all projects could be copied.");
               step(id, `Project ${index + 1} of ${rows.length}: ${project.name} (online copy)`, db);
-              resolve(await exportProject({ projectId: project.id, outPath: partPath, passphrase, engine, db, mountedVolumeNames, checkWrite,
-                allowRunning: original.wasRunning, verifyOnlineCopy: original.wasRunning }));
+              resolve(await copyProject(mountedVolumeNames, original.wasRunning));
               return { ok: true, output: "backed up online" };
             }
             step(id, `Project ${index + 1} of ${rows.length}: ${project.name}${original.wasRunning ? " (stopped while it is copied)" : ""}`, db);
-            let manifest: Awaited<ReturnType<typeof exportProject>> | undefined;
+            let manifest: ProjectBackupPart | undefined;
             let copyError: unknown;
             try {
               quiesced[String(project.id)] = original;
@@ -215,10 +301,10 @@ async function run(id: string, passphrase: string, engine: FullBackupVolumeEngin
               db.prepare("UPDATE projects SET paused = 1, updated_at = ? WHERE id = ?").run(now(), project.id);
               healthChecker.unschedule(project.id);
               if (engine && containerIds.length) {
-                await engine.stopContainers(containerIds);
+                await engine.stopContainers(containerIds, signal);
                 if ((await engine.runningContainerIds(composeName)).length) throw new Error(`${project.name} still has running containers after it was stopped.`);
               }
-              manifest = await exportProject({ projectId: project.id, outPath: partPath, passphrase, engine, db, mountedVolumeNames, checkWrite });
+              manifest = await copyProject(mountedVolumeNames, false);
             } catch (error) {
               copyError = error;
             }
@@ -243,7 +329,7 @@ async function run(id: string, passphrase: string, engine: FullBackupVolumeEngin
       });
       if (!original) throw new Error("The project's original state was not recorded.");
       projects.push({
-        name: `parts/project-${project.id}.spbackup`, size: fs.statSync(partPath).size, sha256: await sha256Backup(partPath),
+        name: `parts/project-${project.id}.spbackup`, size: fs.statSync(partPath).size, sha256: await sha256Backup(partPath, signal),
         id: project.id, projectName: project.name, wasRunning: original.wasRunning, paused: original.paused, digest: manifest.digest, hostnames: manifest.hostnames, auth: authOf(project.id, db),
         storageNotes: [
           ...(manifest.onlineCopy && manifest.content.volumes?.length ? ["Project volumes were copied online and the staged files were verified. Check application data consistency before starting the restored project."] : []),
@@ -271,18 +357,11 @@ async function run(id: string, passphrase: string, engine: FullBackupVolumeEngin
       if (partsSize >= FULL_BACKUP_MAX_UPLOAD_BYTES) throw new Error("The full archive would exceed the dashboard restore limit.");
       await ensureBackupSpace(scheduledBackupsDir(), partsSize);
     }
-    const writer = new ArchiveWriter(partial, passphrase, scheduled ? backupWriteGuard(scheduledBackupsDir()) : undefined);
-    try {
-      writer.addBuffer(FULL_MANIFEST, Buffer.from(JSON.stringify(manifest), "utf8"));
-      await writer.addFileAsync(INSTANCE_PART, instancePath);
-      for (const part of projects) await writer.addFileAsync(part.name, path.join(dir, path.basename(part.name)));
-      writer.finish();
-    } catch (error) { writer.abort(); throw error; }
+    await fullBackupInWorker({ kind: "seal", file: partial, passphrase, guard: !!scheduled, dir, instancePath, manifest }, signal);
+    signal.throwIfAborted();
     fs.chmodSync(partial, 0o600);
     fs.renameSync(partial, final);
-    db.prepare("UPDATE full_backups SET state = 'done', file = ?, size = ?, updated_at = ? WHERE id = ?").run(path.basename(final), fs.statSync(final).size, now(), id);
-    step(id, `Done: ${projects.length} project${projects.length === 1 ? "" : "s"} and the instance in one file.${scheduled ? "" : " Download it now; it is kept for 24 hours."}`, db);
-    auditLog("system", "full-backup.finished", id, "ok", { projects: projects.length });
+    finished = { size: fs.statSync(final).size, count: projects.length };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     // Anything still stopped is given back before the failure is reported.
@@ -292,13 +371,17 @@ async function run(id: string, passphrase: string, engine: FullBackupVolumeEngin
       if (problem) problems.push(problem);
       else { delete quiesced[String(projectId)]; setQuiesced(id, quiesced, db); }
     }
-    const failure = [...new Set([message, ...problems])].join(" ");
-    db.prepare("UPDATE full_backups SET state = 'failed', error = ?, quiesced_json = ?, updated_at = ? WHERE id = ?").run(failure, JSON.stringify(quiesced), now(), id);
-    auditLog("system", "full-backup.finished", id, "fail", { error: message });
-  } finally {
-    inFlight.delete(id);
-    fs.rmSync(partial, { force: true });
-    fs.rmSync(dir, { recursive: true, force: true });
+    failure = [...new Set([message, ...problems])].join(" ");
+  }
+  const cleaned = await cleanupFullBackup(id, finished ? [partial] : [partial, final], scheduled ? engine : null);
+  if (finished) {
+    db.prepare("UPDATE full_backups SET state = 'done', size = ?, updated_at = ?, cleanup_pending = ? WHERE id = ?").run(finished.size, now(), Number(!cleaned), id);
+    step(id, `Done: ${finished.count} project${finished.count === 1 ? "" : "s"} and the instance in one file.${scheduled ? "" : " Download it now; it is kept for 24 hours."}`, db);
+    auditLog("system", "full-backup.finished", id, "ok", { projects: finished.count });
+  } else {
+    db.prepare("UPDATE full_backups SET state = 'failed', file = ?, error = ?, quiesced_json = ?, updated_at = ?, cleanup_pending = ? WHERE id = ?")
+      .run(cleaned ? null : path.basename(final), failure ?? "Backup failed.", JSON.stringify(quiesced), now(), Number(!cleaned), id);
+    auditLog("system", "full-backup.finished", id, "fail", { error: failure });
   }
 }
 
@@ -321,34 +404,23 @@ export function fullBackupFile(id: string, db: Database.Database = getDatabase()
 
 export function deleteFullBackup(id: string, db: Database.Database = getDatabase()): boolean {
   const r = row(id, db);
-  if (!r || r.scheduled || r.state === "running" || r.quiesced_json !== "{}") return false;
+  if (!r || r.scheduled || r.state === "running" || r.quiesced_json !== "{}" || r.cleanup_pending) return false;
   if (r.file && r.file === path.basename(r.file)) fs.rmSync(path.join(backupsDir(), r.file), { force: true });
   db.prepare("DELETE FROM full_backups WHERE id = ?").run(id);
   return true;
 }
 
-/** A restart in the middle of a backup: the projects it had stopped are given back, and the job is marked failed. Old files are removed (they hold every secret). */
+/** Recovers interrupted jobs and retries cleanup that could not finish on an earlier attempt. */
 export async function reconcileFullBackups(db: Database.Database = getDatabase()): Promise<void> {
-  for (const r of db.prepare("SELECT * FROM full_backups WHERE state = 'running' OR quiesced_json <> '{}'").all() as Row[]) {
+  for (const r of db.prepare("SELECT * FROM full_backups WHERE state = 'running' OR quiesced_json <> '{}' OR cleanup_pending = 1").all() as Row[]) {
     if (inFlight.has(r.id)) continue;
     inFlight.add(r.id);
     try {
       const problems: string[] = [];
       const quiesced = JSON.parse(r.quiesced_json) as Record<string, Original>;
-      const engine = await fullDeps.engine().catch(() => null);
-      const work = workDir(r.id);
-      if (r.scheduled && fs.existsSync(work)) {
-        const { containerDataRoot, hostDataRoot } = currentVolumeRoots();
-        // A host crash can leave files owned by the workload in the verification tree.
-        for (const dir of fs.readdirSync(work, { withFileTypes: true })) {
-          if (!dir.isDirectory() || !dir.name.startsWith(".project-export-")) continue;
-          const staging = path.join(work, dir.name);
-          for (const entry of fs.readdirSync(staging, { withFileTypes: true })) {
-            if (!entry.isDirectory() || !entry.name.startsWith("verify-")) continue;
-            await engine?.remove({ kind: "bind", hostPath: rebasePath(path.join(staging, entry.name), containerDataRoot, hostDataRoot) });
-          }
-        }
-      }
+      const needsCleanup = r.state === "running" || r.cleanup_pending === 1;
+      const engine = Object.keys(quiesced).length || (needsCleanup && r.scheduled && fs.existsSync(workDir(r.id)))
+        ? await fullDeps.engine().catch(() => null) : null;
       for (const [projectId, original] of Object.entries(quiesced)) {
         const problem = await new Promise<string | null>((resolve) => {
           const slot = actionRegistry.tryStart(projectRepoKey(Number(projectId)), "backup-recovery", { projectId: Number(projectId), triggeredBy: "backup" }, async () => {
@@ -361,15 +433,22 @@ export async function reconcileFullBackups(db: Database.Database = getDatabase()
         if (problem) problems.push(problem);
         else { delete quiesced[String(projectId)]; setQuiesced(r.id, quiesced, db); }
       }
-      fs.rmSync(work, { recursive: true, force: true });
-      db.prepare("UPDATE full_backups SET state = 'failed', error = ?, quiesced_json = ?, updated_at = ? WHERE id = ?")
-        .run(r.state === "failed" && r.error ? r.error : `Interrupted by a restart.${problems.length ? ` ${problems.join(" ")}` : r.scheduled ? "" : " Every project was given back."}`, JSON.stringify(quiesced), now(), r.id);
-      auditLog("system", "full-backup.interrupted", r.id, problems.length ? "fail" : "ok", { problems });
+      const cleaned = !needsCleanup || await cleanupFullBackup(r.id, await interruptedFiles(r, db), r.scheduled ? engine : null);
+      if (r.state === "running") {
+        const error = `Interrupted by a restart.${problems.length ? ` ${problems.join(" ")}` : r.scheduled ? "" : " Every project was given back."}`;
+        db.prepare("UPDATE full_backups SET state = 'failed', file = ?, error = ?, updated_at = ?, cleanup_pending = ? WHERE id = ?")
+          .run(cleaned ? null : r.file, error, now(), Number(!cleaned), r.id);
+        auditLog("system", "full-backup.interrupted", r.id, problems.length || !cleaned ? "fail" : "ok", { problems, cleanupPending: !cleaned });
+      } else if (r.cleanup_pending && cleaned) {
+        db.prepare("UPDATE full_backups SET file = ?, cleanup_pending = 0 WHERE id = ?").run(r.state === "done" ? r.file : null, r.id);
+      }
+    } catch (error) {
+      logger.warn({ id: r.id, err: error }, "full-backup.recovery-failed");
     } finally {
       inFlight.delete(r.id);
     }
   }
-  for (const r of db.prepare("SELECT * FROM full_backups WHERE scheduled = 0 AND state != 'running' AND quiesced_json = '{}'").all() as Row[]) {
+  for (const r of db.prepare("SELECT * FROM full_backups WHERE scheduled = 0 AND state != 'running' AND quiesced_json = '{}' AND cleanup_pending = 0").all() as Row[]) {
     if (Date.parse(r.updated_at) < Date.now() - KEEP_MS) deleteFullBackup(r.id, db);
   }
 }

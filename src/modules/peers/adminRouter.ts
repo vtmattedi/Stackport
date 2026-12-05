@@ -10,7 +10,7 @@ import { checkPeer, forgetPeer, peerStatus } from "./monitor";
 import { PeerIdentityError, PeerUnreachable } from "./client";
 import { forgetRemoteCache, issuePairingCode, peekRemote, PeerError, registerTarget, remoteCall, remoteGet, removeTargetAndNotify, rotateTargetKey, STATUS_PATH } from "./service";
 import { statusHub } from "../status/hub";
-import { telemetryHealth } from "../observability/telemetryHealth";
+import { localStatusReport } from "../status/localReport";
 import { OPERATION_ID_PATTERN } from "./signing";
 import { isStatusReport, summarize, type PeerStatusReport, type StatusSummary } from "./peerStatus";
 import { MoveError } from "../moves/moveOut";
@@ -51,16 +51,7 @@ router.get("/local-summary", requireAuth, async (_req: Request, res: Response): 
 router.get("/local-status", requireAuth, async (_req: Request, res: Response): Promise<void> => {
   res.set("Cache-Control", "no-store");
   try {
-    const snapshot = await statusHub.current();
-    const groups = statusHub.rawGroups();
-    res.json({
-      ...snapshot,
-      projects: snapshot.projects.map(project => ({ ...project, group: groups.get(project.id) ?? null })),
-      ageSeconds: statusHub.ageSeconds(),
-      stale: !statusHub.hasFreshSnapshot(),
-      observedAt: Date.now(),
-      telemetry: telemetryHealth(),
-    });
+    res.json(localStatusReport(await statusHub.current()));
   } catch {
     res.status(503).json({ error: "Local status is not available yet", code: "status-unavailable" });
   }

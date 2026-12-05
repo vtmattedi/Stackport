@@ -256,6 +256,15 @@ export function reserveHostnameForProject(projectId: number, projectName: string
   return addProjectDomain(projectId, hostnameFor(label, base.name), true, "", null, { managedDomainId: base.id, label });
 }
 
+/** A hostname chosen during setup or by an earlier finalization takes precedence over the default. */
+export function reserveDefaultHostnameIfEmpty(projectId: number, projectName: string): ProjectDomain | null {
+  const db = getDatabase();
+  return db.transaction(() => {
+    if (listProjectDomains(projectId).length !== 0) return null;
+    return reserveHostnameForProject(projectId, projectName);
+  }).immediate();
+}
+
 /** The project's one managed hostname that has no route yet. With none, or with several, there is no way to know which
  *  one a service is meant for, so nothing is chosen. */
 export function findUnroutedManagedHostname(projectId: number): ProjectDomain | null {

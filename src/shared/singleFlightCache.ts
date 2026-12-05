@@ -16,6 +16,7 @@ export class SingleFlightCache<T> {
   private hasValue = false;
   private fetchedAt = 0;
   private inFlight: Promise<T> | null = null;
+  private generation = 0;
 
   constructor(
     private readonly fetcher: () => Promise<T>,
@@ -26,24 +27,30 @@ export class SingleFlightCache<T> {
     if (this.hasValue && this.isFresh()) return this.value as T;
     if (this.inFlight) return this.inFlight;
 
-    this.inFlight = this.fetcher()
+    const generation = this.generation;
+    const flight = this.fetcher()
       .then((value) => {
-        this.value = value;
-        this.hasValue = true;
-        this.fetchedAt = Date.now();
+        if (generation === this.generation) {
+          this.value = value;
+          this.hasValue = true;
+          this.fetchedAt = Date.now();
+        }
         return value;
       })
       .finally(() => {
-        this.inFlight = null;
+        if (generation === this.generation) this.inFlight = null;
       });
-    return this.inFlight;
+    if (generation === this.generation) this.inFlight = flight;
+    return flight;
   }
 
   /** Drops the cached value so the next `get()` performs a fresh fetch (coalesced
    *  with any concurrent callers via the same in-flight mechanism). Used by
    *  event-driven invalidation — e.g. right after a deploy finishes or a cert issues. */
   invalidate(): void {
+    this.generation++;
     this.hasValue = false;
+    this.inFlight = null;
   }
 
   private isFresh(): boolean {

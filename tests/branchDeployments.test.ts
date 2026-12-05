@@ -46,10 +46,12 @@ test("the first pull uses the configured branch rather than the repository defau
 });
 
 test("a project has multiple independent deployments and generated HTTPS URLs", () => {
-  const main = createProject({ name: "App", githubRepo: "owner/app", autoDeployBranch: "main" });
+  const classification = { purpose: "client", environment: "production", tags: ["on-call"] };
+  const main = createProject({ name: "App", githubRepo: "owner/app", autoDeployBranch: "main", classification });
   const one = createBranchDeployment(main.id, { branch: "feature/example", env: "separate" });
   const two = createBranchDeployment(main.id, { branch: "feature-example", env: "shared" });
   assert.equal(one.branchParentId, main.id);
+  assert.deepEqual(one.classification, classification);
   assert.deepEqual(listBranchDeployments(main.id).map((item) => item.id), [two.id, one.id]);
   assert.equal(one.domains[0].domain, "app-feature-example.example.com");
   assert.equal(two.domains[0].domain, "app-feature-example-2.example.com");
@@ -66,6 +68,9 @@ test("a project has multiple independent deployments and generated HTTPS URLs", 
   updateProject(main.id, { groupName: "New group" });
   assert.ok(listBranchDeployments(main.id).every((item) => item.groupName === "New group"));
   assert.throws(() => updateProject(one.id, { groupName: "Different group" }), /primary project/);
+  assert.throws(() => updateProject(one.id, { classification: null }), /inherit classification/);
+  updateProject(main.id, { classification: { ...classification, environment: "staging" } });
+  assert.ok(listBranchDeployments(main.id).every((item) => item.classification?.environment === "staging"));
   assert.throws(() => getDatabase().prepare("DELETE FROM projects WHERE id = ?").run(main.id), /FOREIGN KEY/);
 });
 

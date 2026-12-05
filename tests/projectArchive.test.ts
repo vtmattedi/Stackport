@@ -48,6 +48,8 @@ const failsWith = (code: string) => (error: unknown): boolean => error instanceo
 test("a project round-trips through an archive and is verified against its digest", async () => {
   const s = seed();
   const db = initializeDatabase();
+  const classification = { purpose: "infra", environment: "production", tags: ["storage"] };
+  db.prepare("UPDATE projects SET classification_json = ? WHERE id = ?").run(JSON.stringify(classification), s.projectId);
   const file = path.join(s.dir, "shop.spbackup");
   const manifest = await exportProject(exportOpts(s, file));
   assert.ok(manifest.notCarried.some((line) => line.includes("named volumes")));
@@ -59,6 +61,7 @@ test("a project round-trips through an archive and is verified against its diges
   const row = db.prepare("SELECT * FROM projects WHERE id = ?").get(result.projectId) as Record<string, unknown>;
   assert.equal(row["name"], "Shop copy");
   assert.equal(row["internal_port"], 3000);
+  assert.deepEqual(JSON.parse(String(row["classification_json"])), classification);
   assert.equal(row["deploy_trigger"], "poller", "a webhook trigger cannot move: the hook is tied to the old instance");
   assert.equal(row["nginx_extra_config"], null, "raw nginx is not applied unless allowed");
   assert.equal(row["credential_id"], null);

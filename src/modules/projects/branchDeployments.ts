@@ -54,6 +54,7 @@ export function createBranchDeployment(parentId: number, input: { branch?: unkno
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'github', ?, 'manual', ?, ?, ?, ?, ?)
     `).run(name, parent.groupName, parent.githubRepo, parent.credentialId, parent.githubCredentialId, parent.githubAuthMode,
       parent.githubInstallationId, parent.githubRepositoryId, branch, parentId, input.env === "shared" ? 1 : 0, input.commentOnPullRequest === true ? 1 : 0, now, now).lastInsertRowid);
+    db.prepare("UPDATE projects SET classification_json = (SELECT classification_json FROM projects WHERE id = ?) WHERE id = ?").run(parentId, id);
     const label = reserveLabel(base, `${parent.name.slice(0, 25)}-${branch}`);
     const domain = addManagedProjectDomain(id, base.id, label);
     const deployment = rowToProject(db.prepare("SELECT * FROM projects WHERE id = ?").get(id) as ProjectRow);

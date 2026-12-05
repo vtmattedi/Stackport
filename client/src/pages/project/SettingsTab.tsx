@@ -6,6 +6,8 @@ import { ExpandableCard } from "../../components/ExpandableCard";
 import { GitHubTokenSelect } from "../../components/GitHubTokenSelect";
 import { NumberInput } from "../../components/NumberInput";
 import { ProjectGroupField } from "../../components/ProjectGroupField";
+import { ProjectClassificationFields } from "../../components/ProjectClassificationFields";
+import { classificationDraft, classificationValue, emptyClassification } from "../../lib/projectClassification";
 import { Button } from "../../components/ui/button";
 import { Switch } from "../../components/ui/switch";
 import { Textarea } from "../../components/ui/textarea";
@@ -119,6 +121,7 @@ export function SettingsTab({ project, setProject, domains, credentials, branche
   const [configNginxExtraBlocks, setConfigNginxExtraBlocks] = useState("");
   const [configRepo, setConfigRepo] = useState("");
   const [configGroupName, setConfigGroupName] = useState("");
+  const [classification, setClassification] = useState(emptyClassification);
   const [configGithubCredentialId, setConfigGithubCredentialId] = useState<number | null>(null);
   /** The form was last synced from this version of the project: unsaved edits are
    *  measured against it, not against the newest push. */
@@ -128,6 +131,7 @@ export function SettingsTab({ project, setProject, domains, credentials, branche
     setSyncedProject(projectData);
     setConfigRepo(projectData.githubRepo ?? "");
     setConfigGroupName(projectData.groupName ?? "");
+    setClassification(classificationDraft(projectData.classification));
     setConfigGithubCredentialId(projectData.githubCredentialId);
     setConfigComposeFile(projectData.composeFile ?? "");
     setConfigHealthEndpoint(projectData.healthCheckEndpoint ?? "");
@@ -149,6 +153,7 @@ export function SettingsTab({ project, setProject, domains, credentials, branche
     try {
       const updated = await api.updateProject(project.id, {
         groupName: configGroupName.trim() || null,
+        ...(!project.branchParentId ? { classification: classificationValue(classification) } : {}),
         githubRepo: configRepo || null,
         githubCredentialId: configGithubCredentialId,
         healthCheckEndpoint: configHealthEndpoint || null,
@@ -178,6 +183,7 @@ export function SettingsTab({ project, setProject, domains, credentials, branche
   // Unsaved edits: the form differs from the project version it was filled from.
   const runtimeChanged = syncedProject ? (
     configGroupName.trim() !== (syncedProject.groupName ?? "") ||
+    JSON.stringify(classificationValue(classification)) !== JSON.stringify(syncedProject.classification ?? null) ||
     configRepo !== (syncedProject.githubRepo ?? "") ||
     configGithubCredentialId !== syncedProject.githubCredentialId ||
     configHealthEndpoint !== (syncedProject.healthCheckEndpoint ?? "") ||
@@ -224,6 +230,7 @@ export function SettingsTab({ project, setProject, domains, credentials, branche
 
           <form id={runtimeFormId} className={styles.runtimeForm} onSubmit={(e) => void saveProjectConfig(e)}>
             <ProjectGroupField value={configGroupName} onValueChange={setConfigGroupName} projects={allProjects ?? []} disabled={savingConfig || !!project.branchParentId} />
+            <ProjectClassificationFields value={classification} onChange={setClassification} disabled={savingConfig || !!project.branchParentId} />
             <ConfigSection title="Repository" storageKey="repository">
               <div className="field field-wide">
                 <label>GitHub repo <span className="hint mono">(owner/repo)</span></label>

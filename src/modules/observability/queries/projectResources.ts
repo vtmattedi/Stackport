@@ -1,7 +1,15 @@
 /* eslint-disable security/detect-object-injection -- array indexes and positions from a Map of known buckets. */
 import { getDatabase } from "../../../config/database";
+import type { ProjectMemoryDenominators } from "../samplers/projects";
 
-interface SampleRow {
+interface MemoryRow {
+  mem_host_percent: number | null;
+  mem_configured_limit_mb: number | null;
+  mem_configured_used_mb: number | null;
+  mem_limit_scope: ProjectMemoryDenominators["memLimitScope"];
+}
+
+interface SampleRow extends MemoryRow {
   cpu_percent: number;
   mem_used_mb: number;
   mem_limit_mb: number;
@@ -18,6 +26,7 @@ interface BucketRow {
   mem_avg: number;
   mem_max: number;
   mem_used_avg: number;
+  mem_used_max: number;
   net_rx_sum: number | null;
   net_tx_sum: number | null;
 }
@@ -36,12 +45,22 @@ function clampHours(value: unknown): number {
   return Math.min(Math.max(n, MIN_HOURS), MAX_HOURS);
 }
 
+function memoryFromRow(row: MemoryRow | undefined): ProjectMemoryDenominators {
+  return {
+    memHostPercent: row?.mem_host_percent ?? null,
+    memConfiguredLimitMb: row?.mem_configured_limit_mb ?? null,
+    memConfiguredUsedMb: row?.mem_configured_used_mb ?? null,
+    memLimitScope: row?.mem_limit_scope ?? null,
+  };
+}
+
 function rowToSample(r: SampleRow) {
   return {
     cpuPercent: r.cpu_percent,
     memUsedMb: r.mem_used_mb,
     memLimitMb: r.mem_limit_mb,
     memPercent: r.mem_percent,
+    ...memoryFromRow(r),
     netRxMb: r.net_rx_mb,
     netTxMb: r.net_tx_mb,
     sampledAt: r.sampled_at,
@@ -66,6 +85,7 @@ function buildProjectResourceSnapshot(projectId: number, hours = 24) {
       AVG(mem_percent) AS mem_avg,
       MAX(mem_percent) AS mem_max,
       AVG(mem_used_mb) AS mem_used_avg,
+      MAX(mem_used_mb) AS mem_used_max,
       SUM(net_rx_mb) AS net_rx_sum,
       SUM(net_tx_mb) AS net_tx_sum
     FROM project_resource_samples
@@ -93,6 +113,7 @@ function buildProjectResourceSnapshot(projectId: number, hours = 24) {
       memAvg: h.mem_avg,
       memMax: h.mem_max,
       memUsedMb: h.mem_used_avg,
+      memUsedMaxMb: h.mem_used_max,
       netRxMb: h.net_rx_sum,
       netTxMb: h.net_tx_sum,
     })),
@@ -109,7 +130,7 @@ export function getProjectResourceSnapshot(projectId: number, hours = 24): Proje
   return buildProjectResourceSnapshot(projectId, hours);
 }
 
-export interface ProjectResourceSummaryItem {
+export interface ProjectResourceSummaryItem extends ProjectMemoryDenominators {
   projectId: number;
   name: string;
   cpuPercent: number | null;
@@ -129,7 +150,7 @@ export function getProjectResourcesSummary(hours = 24): ProjectResourceSummaryIt
   const projects = db.prepare("SELECT id, name FROM projects ORDER BY name ASC").all() as { id: number; name: string }[];
 
   const latestStmt = db.prepare(
-    "SELECT cpu_percent, mem_used_mb, mem_percent, sampled_at FROM project_resource_samples WHERE project_id = ? ORDER BY sampled_at DESC LIMIT 1"
+    "SELECT * FROM project_resource_samples WHERE project_id = ? ORDER BY sampled_at DESC LIMIT 1"
   );
   const netSumStmt = db.prepare(
     "SELECT SUM(net_rx_mb) AS net_rx_sum, SUM(net_tx_mb) AS net_tx_sum FROM project_resource_samples WHERE project_id = ? AND datetime(sampled_at) >= datetime('now', ?)"
@@ -139,7 +160,7 @@ export function getProjectResourcesSummary(hours = 24): ProjectResourceSummaryIt
   );
 
   return projects.map((project) => {
-    const latest = latestStmt.get(project.id) as Pick<SampleRow, "cpu_percent" | "mem_used_mb" | "mem_percent" | "sampled_at"> | undefined;
+    const latest = latestStmt.get(project.id) as SampleRow | undefined;
     const netSum = netSumStmt.get(project.id, `-${clamped} hours`) as { net_rx_sum: number | null; net_tx_sum: number | null };
     const disk = diskStmt.get(project.id) as { size_bytes: number } | undefined;
 
@@ -149,6 +170,7 @@ export function getProjectResourcesSummary(hours = 24): ProjectResourceSummaryIt
       cpuPercent: latest?.cpu_percent ?? null,
       memUsedMb: latest?.mem_used_mb ?? null,
       memPercent: latest?.mem_percent ?? null,
+      ...memoryFromRow(latest),
       netRxMb: netSum.net_rx_sum,
       netTxMb: netSum.net_tx_sum,
       diskSizeMb: disk ? disk.size_bytes / (1024 * 1024) : null,

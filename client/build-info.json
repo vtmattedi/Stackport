@@ -1,8 +1,8 @@
 {
   "name": "stackport-vps-manager-client",
-  "version": "1.7.0",
-  "builtAt": "2026-12-02T22:06:57.582Z",
-  "gitCommit": "cc143cd",
-  "gitBranch": "1.6.1",
-  "gitMessage": "Base for Stackport 1.6.1"
+  "version": "1.7.2",
+  "builtAt": "2026-12-04T18:28:08.346Z",
+  "gitCommit": "0f7b528",
+  "gitBranch": "1.7.2",
+  "gitMessage": "Bump Stackport to 1.7.1"
 }

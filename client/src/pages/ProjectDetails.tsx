@@ -124,7 +124,7 @@ function ResourceUsageCard({ projectId }: { projectId: number }) {
       summary={(
         <span className="mono" style={{ fontSize: 12 }}>
           {latest
-            ? `${stale ? "Last sample · " : ""}CPU ${latest.cpuPercent.toFixed(1)}% · Mem ${latest.memPercent.toFixed(1)}%`
+            ? `${stale ? "Last sample · " : ""}CPU ${latest.cpuPercent.toFixed(1)}% · Memory ${Math.round(latest.memUsedMb)} MiB`
             : loadState === "collecting" ? "Collecting samples" : loadState === "failed" ? "Samples unavailable" : "No samples yet"}
         </span>
       )}
@@ -133,12 +133,12 @@ function ResourceUsageCard({ projectId }: { projectId: number }) {
         {latest && <DetailRow label={stale ? "Last sample (stale)" : "Sampled"} value={<TimeAgo ts={latest.sampledAt} />} />}
         {loadState === "failed" && <DetailRow label="History" value="Could not load project history" />}
         <DetailRow label="CPU" value={latest ? `${latest.cpuPercent.toFixed(1)}%` : "—"} />
-        <DetailRow
-          label="Memory"
-          value={latest
-            ? `${latest.memPercent.toFixed(1)}% (${Math.round(latest.memUsedMb)} MB / ${Math.round(latest.memLimitMb)} MB)`
-            : "—"}
-        />
+        <DetailRow label="Memory used" value={latest ? `${Math.round(latest.memUsedMb)} MiB` : "—"} />
+        {latest && <DetailRow label="Share of Docker host memory" value={latest.memHostPercent == null ? "Unavailable" : `${latest.memHostPercent.toFixed(1)}%`} />}
+        {latest && <DetailRow label="Configured memory limits"
+          value={latest.memConfiguredUsedMb != null && latest.memConfiguredLimitMb != null
+            ? `${Math.round(latest.memConfiguredUsedMb)} of ${Math.round(latest.memConfiguredLimitMb)} MiB${latest.memLimitScope === "some" ? " (limited containers only)" : ""}`
+            : latest.memLimitScope === "none" ? "No running containers have a configured limit" : "Unavailable"} />}
       </div>
       <ProjectResourceCharts resources={history} chartHeight={180} />
     </ExpandableCard>

@@ -4,7 +4,7 @@ import { Router, type Request, type Response } from "express";
 import { getDatabase } from "../../config/database";
 import { auditLog, logger } from "../../shared/logger";
 import { requireAuth } from "../../modules/identity/middleware/session";
-import { FullBackupError, deleteFullBackup, fullBackupFile, getFullBackup, listFullBackups, startFullBackup } from "../../modules/backup/fullBackup";
+import { FullBackupError, cancelFullBackup, deleteFullBackup, fullBackupFile, getFullBackup, listFullBackups, startFullBackup } from "../../modules/backup/fullBackup";
 import { RestoreError, cancelRestore, confirmFull, finishProjects, inspectFull, receiveUpload, restoreStatus } from "../../modules/backup/fullRestore";
 import { externalBackupStorage, testExternalBackupStorage } from "../../modules/backup/externalStorage";
 import { StorageProviderError } from "../../modules/backup/storageProvider";
@@ -50,8 +50,13 @@ router.get("/full/:id/download", requireAuth, (req: Request<{ id: string }>, res
 });
 router.delete("/full/:id", requireAuth, (req: Request<{ id: string }>, res: Response) => {
   if (!getFullBackup(req.params.id)) { res.status(404).json({ error: "Backup not found." }); return; }
-  if (!deleteFullBackup(req.params.id)) { res.status(409).json({ error: "The backup is still running or its projects are awaiting recovery." }); return; }
+  if (!deleteFullBackup(req.params.id)) { res.status(409).json({ error: "The backup is still running or is awaiting cleanup or project recovery." }); return; }
   res.json({ ok: true });
+});
+
+router.post("/full/:id/cancel", requireAuth, (req: Request<{ id: string }>, res) => {
+  if (!cancelFullBackup(req.params.id)) { res.status(409).json({ error: "This backup is no longer running." }); return; }
+  res.status(202).json({ ok: true });
 });
 
 // ── restore a full backup on this instance ─────────────────────────────────

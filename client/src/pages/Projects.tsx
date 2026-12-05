@@ -14,6 +14,8 @@ import {
 } from "lucide-react";
 import styles from "./Projects.module.scss";
 import { ProjectPicker } from "../components/ProjectPicker";
+import { ProjectClassificationFilters } from "../components/ProjectClassificationFields";
+import { emptyClassification, matchesClassification } from "../lib/projectClassification";
 import { useLocalStorageState } from "../hooks/useLocalStorageState";
 import { Alert, AlertDescription, AlertTitle } from "../components/ui/alert";
 import { Button } from "../components/ui/button";
@@ -76,9 +78,11 @@ export default function Projects() {
   const scopeItems = useMemo(() => projects.map(project => ({ value: String(project.id), label: project.name, group: project.groupName })), [projects]);
   const scopeIds = new Set(scope.filter(id => scopeItems.some(item => item.value === id)));
   const [search, setSearch] = useState("");
+  const [classificationFilter, setClassificationFilter] = useState(emptyClassification);
   const searchTerm = search.trim().toLowerCase();
   const visibleProjects = projects
     .filter(project => scopeIds.size === 0 || scopeIds.has(String(project.id)))
+    .filter(project => matchesClassification(project.classification, classificationFilter))
     .filter(project => !searchTerm
       || project.name.toLowerCase().includes(searchTerm)
       || (project.githubRepo ?? "").toLowerCase().includes(searchTerm)
@@ -189,6 +193,7 @@ export default function Projects() {
               </label>
               <ProjectPicker items={scopeItems} selected={scope} onChange={setScope} align="end" />
             </div>
+            <ProjectClassificationFilters projects={projects} value={classificationFilter} onChange={setClassificationFilter} />
             {loading ? (
               <div className="empty">Loading...</div>
             ) : visibleProjects.length === 0 ? (
@@ -247,6 +252,8 @@ export default function Projects() {
                                     <span className={styles.repo}><Upload size={11} />Uploaded files</span>
                                   ) : <span>No source set</span>}
                                   {p.groupName && <span>· {p.groupName}</span>}
+                                  {p.classification?.purpose && <span>· {p.classification.purpose}</span>}
+                                  {p.classification?.environment && <span>· {p.classification.environment}</span>}
                                 </span>
                               </div>
                             </div>
@@ -283,7 +290,7 @@ export default function Projects() {
                             ) : <span className="muted-text">No domain</span>}
                           </td>
                           <td className={styles.actionsCell}>
-                            {pStatus === "not-deployed" && (p.domains?.length ?? 0) === 0 && (
+                            {(p.importPending || (pStatus === "not-deployed" && (p.domains?.length ?? 0) === 0)) && (
                               <Button type="button" variant="outline" size="xs" onClick={() => openWizard(p)} title="Pick up the setup wizard where it stopped">
                                 <Settings2 size={12} />
                                 Finish setup
