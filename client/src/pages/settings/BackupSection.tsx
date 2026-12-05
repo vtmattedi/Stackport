@@ -67,6 +67,10 @@ function FullBackupCard() {
     if (!(await confirm({ title: "Delete this backup?", description: "The file is removed from this instance. A copy you downloaded is not affected.", confirmLabel: "Delete", destructive: true }))) return;
     try { await api.deleteFullBackup(id); await load(); } catch (err) { notify.error(err, "Couldn't delete the backup"); }
   }
+  async function cancel(id: string) {
+    try { await api.cancelFullBackup(id); notify.success("Cancellation requested."); await load(); }
+    catch (error) { notify.error(error, "Couldn't cancel the backup"); }
+  }
 
   return (
     <div className="card mb-0!">
@@ -90,6 +94,7 @@ function FullBackupCard() {
                   <span className="flex-1" />
                   {backup.state === "done" && backup.file && <a className="btn btn-outline btn-sm inline-flex items-center gap-1" href={api.fullBackupDownloadUrl(backup.id)} download><Download size={13} />Download</a>}
                   {backup.state !== "running" && <Button type="button" variant="ghost" size="sm" aria-label="Delete this backup" onClick={() => void remove(backup.id)}><Trash2 size={13} /></Button>}
+                  {backup.state === "running" && <Button type="button" variant="outline" size="sm" onClick={() => void cancel(backup.id)}>Cancel backup</Button>}
                 </div>
                 {backup.error && <Alert variant="destructive" className="mt-2"><TriangleAlert size={14} /><AlertDescription>{backup.error}</AlertDescription></Alert>}
                 <ol className="mt-2 list-decimal pl-5 text-xs text-[var(--dim)]">{backup.steps.map((step, index) => <li key={index}>{step.text}</li>)}</ol>

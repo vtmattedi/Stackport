@@ -5,6 +5,7 @@ import fs from "fs";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { currentImage } from "../maintenance/selfUpdate";
+import { currentVolumeRoots } from "../deployments/compose/managedVolumes";
 
 /**
  * Reads and writes a project's data as a privileged helper does.
@@ -53,7 +54,8 @@ const TREE_SCRIPT = [
   "find . -type f -print0 | sort -z | xargs -0 -r sha256sum -z",
 ].join("; ");
 
-function run(args: string[], options: { stdin?: string; stdoutFile?: string; collect?: boolean; timeoutMs?: number; checkWrite?: (bytes: number) => void; checkExtract?: (bytes: number) => void } = {}): Promise<{ stdout: Buffer; size: number; sha256: string }> {
+interface RunOptions { stdin?: string; stdoutFile?: string; collect?: boolean; timeoutMs?: number; checkWrite?: (bytes: number) => void; checkExtract?: (bytes: number) => void }
+function run(args: string[], options: RunOptions = {}): Promise<{ stdout: Buffer; size: number; sha256: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn("docker", args, { stdio: [options.stdin ? "pipe" : "ignore", "pipe", "pipe"] });
     const hash = crypto.createHash("sha256");
@@ -62,7 +64,8 @@ function run(args: string[], options: { stdin?: string; stdoutFile?: string; col
     let size = 0;
     let stderr = "";
     let inputError: Error | undefined;
-    const timer = setTimeout(() => child.kill("SIGKILL"), options.timeoutMs ?? 6 * 60 * 60 * 1000);
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, options.timeoutMs ?? 30_000);
     if (options.stdin) {
       // The helper may exit before it has read everything (a bad mount, a missing image): its exit code and stderr say why, so a closed pipe is not a crash.
       child.stdin!.on("error", () => { /* reported through the exit code */ });
@@ -70,7 +73,7 @@ function run(args: string[], options: { stdin?: string; stdoutFile?: string; col
       const failInput = (error: Error) => {
         inputError = error;
         input.destroy();
-        child.stdin?.end();
+        child.kill("SIGKILL");
       };
       input.on("error", failInput);
       if (options.checkExtract) {
@@ -101,11 +104,35 @@ function run(args: string[], options: { stdin?: string; stdoutFile?: string; col
       void Promise.resolve(written).then((writeError) => {
         if (inputError) { reject(inputError); return; }
         if (writeError) { reject(writeError); return; }
+        if (timedOut) { reject(new Error(`docker ${args[0]} timed out`)); return; }
         if (code === 0) resolve({ stdout: Buffer.concat(chunks), size, sha256: hash.digest("hex") });
         else reject(new Error(`docker ${args.slice(0, 2).join(" ")} failed (${String(code)}): ${stderr.trim().slice(0, 500)}`));
       });
     });
   });
+}
+
+const SCOPE_LABEL = "com.stackport.backup-helper.installation";
+const OPERATION_LABEL = "com.stackport.backup-helper.operation";
+const NAME_PREFIX = "stackport-backup-helper-";
+const scope = (): string => crypto.createHash("sha256").update(currentVolumeRoots().hostDataRoot).digest("hex").slice(0, 24);
+
+async function removeHelper(name: string): Promise<void> {
+  try { await run(["rm", "--force", "--", name], { timeoutMs: 8_000 }); }
+  catch (error) {
+    if (!(error instanceof Error) || !/No such container/i.test(error.message)) throw error;
+  }
+}
+
+/** With an operation only remove its helpers. At boot no work has started for this installation. */
+export async function reconcileBackupHelpers(operation?: string): Promise<void> {
+  const filters = ["--filter", `label=${SCOPE_LABEL}=${scope()}`, "--filter", `name=${NAME_PREFIX}`];
+  if (operation) filters.push("--filter", `label=${OPERATION_LABEL}=${operation}`);
+  const { stdout } = await run(["ps", "--all", ...filters, "--format", "{{.Names}}"], { timeoutMs: 8_000 });
+  const names = stdout.toString("utf8").split(/\s+/).filter((name) => /^stackport-backup-helper-[0-9a-f-]{36}$/.test(name));
+  const results = await Promise.allSettled(names.map(removeHelper));
+  const failed = results.filter((result) => result.status === "rejected");
+  if (failed.length) throw new Error(`Docker could not remove ${failed.length} owned backup helper(s).`);
 }
 
 function mountArgs(source: VolumeSource, readOnly: boolean): string[] {
@@ -116,7 +143,7 @@ function mountArgs(source: VolumeSource, readOnly: boolean): string[] {
 }
 
 export class DockerVolumeEngine implements FullBackupVolumeEngine {
-  constructor(readonly image: string) {}
+  constructor(readonly image: string, readonly operation: string = crypto.randomUUID(), private readonly helperTimeoutMs?: number) {}
 
   /** The engine for this installation, or null when Docker cannot be reached (callers then fall back to what they can read themselves). */
   static async create(env: NodeJS.ProcessEnv = process.env): Promise<DockerVolumeEngine | null> {
@@ -129,11 +156,28 @@ export class DockerVolumeEngine implements FullBackupVolumeEngine {
     }
   }
 
-  private helper(source: VolumeSource, readOnly: boolean, command: string[], extra: string[] = [], strictPipes = false): string[] {
+  private async helper(source: VolumeSource, readOnly: boolean, command: string[], options: RunOptions = {}, strictPipes = false): Promise<Awaited<ReturnType<typeof run>>> {
+    const name = NAME_PREFIX + crypto.randomUUID();
     // --user 0: the point of the helper. No network, no capabilities beyond what tar needs to restore owners.
-    return ["run", "--rm", "--user", "0", "--network", "none", "--cap-drop", "ALL", "--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER", "--cap-add", "DAC_READ_SEARCH",
-      ...extra, ...mountArgs(source, readOnly), "--entrypoint", strictPipes ? "bash" : "sh", this.image,
+    const args = ["create", "--pull=never", "--name", name, "--label", `${SCOPE_LABEL}=${scope()}`, "--label", `${OPERATION_LABEL}=${this.operation}`,
+      "--user", "0", "--network", "none", "--cap-drop", "ALL", "--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER", "--cap-add", "DAC_READ_SEARCH",
+      ...(options.stdin ? ["-i"] : []), ...mountArgs(source, readOnly), "--entrypoint", strictPipes ? "bash" : "sh", this.image,
       ...(strictPipes ? ["-e", "-o", "pipefail"] : []), "-c", command.join(" ")];
+    let failure: unknown;
+    try {
+      await run(args, { timeoutMs: 15_000 });
+      return await run(["start", "--attach", ...(options.stdin ? ["--interactive"] : []), name],
+        { timeoutMs: this.helperTimeoutMs ?? 6 * 60 * 60 * 1000, ...options });
+    } catch (error) {
+      failure = error;
+      throw error;
+    } finally {
+      try { await removeHelper(name); }
+      catch (error) {
+        if (!failure) throw error;
+        throw new AggregateError([failure, error], `${String(failure)}. Could not remove the Docker backup helper: ${String(error)}`);
+      }
+    }
   }
 
   async runningContainers(composeProject: string): Promise<string[]> {
@@ -155,11 +199,11 @@ export class DockerVolumeEngine implements FullBackupVolumeEngine {
     const { stdout } = await run(["inspect", "--type", "container", "--format",
       "{{if .HostConfig.AutoRemove}}{{println .Id}}{{end}}", ...ids]);
     if (stdout.toString("utf8").trim()) throw new Error("A running project container would be removed on stop. Wait for it to finish before backing up.");
-    await run(["stop", "--", ...ids]);
+    await run(["stop", "--", ...ids], { timeoutMs: 120_000 });
   }
 
   async startContainers(ids: string[]): Promise<void> {
-    if (ids.length) await run(["start", "--", ...ids]);
+    if (ids.length) await run(["start", "--", ...ids], { timeoutMs: 120_000 });
   }
 
   async mountedVolumeNames(composeProject: string): Promise<string[]> {
@@ -182,7 +226,7 @@ export class DockerVolumeEngine implements FullBackupVolumeEngine {
     const command = ["tar", "-C", "/v", "--numeric-owner", "-cf", "-", "."];
     // GNU tar can emit a readable, zero-padded archive and exit 1 when a file shrinks.
     if (!options?.strict) command.push(";", "rc=$?;", "[", "$rc", "-le", "1", "]");
-    const result = await run(this.helper(source, true, command), { stdoutFile: file, checkWrite });
+    const result = await this.helper(source, true, command, { stdoutFile: file, checkWrite });
     return { size: result.size, sha256: result.sha256 };
   }
 
@@ -190,17 +234,18 @@ export class DockerVolumeEngine implements FullBackupVolumeEngine {
     if (source.kind === "named") {
       await run(["volume", "create", ...Object.entries(labels).flatMap(([key, value]) => ["--label", `${key}=${value}`]), source.name]);
     }
-    await run(this.helper(source, false, ["tar", "-C", "/v", "--numeric-owner", "--same-owner", "-p", "-xf", "-"], ["-i"]), { stdin: file, collect: false });
+    await this.helper(source, false, ["tar", "-C", "/v", "--numeric-owner", "--same-owner", "-p", "-xf", "-"], { stdin: file, collect: false });
   }
 
   async treeDigest(source: VolumeSource): Promise<string> {
-    const { stdout } = await run(this.helper(source, true, [TREE_SCRIPT], [], true));
-    return crypto.createHash("sha256").update(stdout).digest("hex");
+    const result = await this.helper(source, true, [TREE_SCRIPT], { collect: false }, true);
+    return result.sha256;
   }
 
   async stagedTreeDigest(source: Extract<VolumeSource, { kind: "bind" }>, file: string, checkWrite: (bytes: number) => void): Promise<string> {
-    const { stdout } = await run(this.helper(source, false, ["trap 'find /v -mindepth 1 -delete || :' EXIT;", "tar -C /v --numeric-owner --same-owner -p -xf -;", TREE_SCRIPT], ["-i"], true), { stdin: file, checkExtract: checkWrite });
-    return crypto.createHash("sha256").update(stdout).digest("hex");
+    const result = await this.helper(source, false, ["trap 'find /v -mindepth 1 -delete || :' EXIT;", "tar -C /v --numeric-owner --same-owner -p -xf -;", TREE_SCRIPT],
+      { stdin: file, checkExtract: checkWrite, collect: false }, true);
+    return result.sha256;
   }
 
   async remove(source: VolumeSource): Promise<void> {
@@ -209,8 +254,8 @@ export class DockerVolumeEngine implements FullBackupVolumeEngine {
       return;
     }
     // A managed directory is owned by whoever wrote into it: empty and remove it as root.
-    try { await run(this.helper({ kind: "bind", hostPath: source.hostPath }, false, ["find", "/v", "-mindepth", "1", "-delete"])); } catch { /* best effort */ }
-    try { await run(this.helper({ kind: "bind", hostPath: parentOf(source.hostPath) }, false, ["rmdir", `/v/${baseOf(source.hostPath)}`])); } catch { /* already gone */ }
+    try { await this.helper({ kind: "bind", hostPath: source.hostPath }, false, ["find", "/v", "-mindepth", "1", "-delete"]); } catch { /* best effort */ }
+    try { await this.helper({ kind: "bind", hostPath: parentOf(source.hostPath) }, false, ["rmdir", `/v/${baseOf(source.hostPath)}`]); } catch { /* already gone */ }
   }
 
 }

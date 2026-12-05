@@ -12,6 +12,8 @@ A job on the instance being copied. Projects are copied **one at a time** under 
 
 Scheduled full backups keep services online. Stackport rejects tar warnings about changing files and extracts each staged tar into a temporary directory on the backup filesystem, with free-space checks during extraction. The extracted tree must match the source digests taken before and after capture. Restore checks the imported volume against the recorded digest. Online files can still reflect different moments, so recovery pauses these projects for application review. After local archive verification, the scheduled worker can upload the encrypted archive to B2.
 
+Full backups copy instance and project data and seal the archive in a subprocess. The server records progress, owns project locks, and returns stopped projects to their prior state after cancellation or a restart. Cancel a running manual backup from Settings → Backup. The Docker volume helpers are named and labeled so cancellation can remove the helpers for one operation, and startup removes abandoned helpers for the installation.
+
 Stackport records the IDs of the running containers and restarts those same containers after copying. Their existing images and environment are preserved, and services that were already stopped stay stopped. The project's original pause flag is restored even when a container fails to restart. A failed recovery stops the backup and keeps its recovery record for the monitor to retry under the project's action slot. A new backup and deletion of that record are refused until recovery succeeds.
 
 ## Restoring it (`src/modules/backup/fullRestore.ts`)
@@ -39,3 +41,5 @@ Certificates, containers and images, deploy history, logs and TCP exposures are 
 `npm run test:backup:docker` checks the generated configuration through real nginx (a 2 MiB upload, ordinary-route limits, and an over-limit declaration), then exports and imports a real Docker named volume, checking its data, tree digest, ownership and mode. It uses disposable containers, networks and volumes, publishes no host ports, and requires the locally available images `stackport:ci` and `nginx:1.30.7-alpine`. It does not exercise the detached host CLI/chroot, public DNS/TLS issuance, or a full migration between two VPSs; those still need staging verification.
 
 `npm run test:backup:scheduled:docker` creates a scheduled full backup of a running PostgreSQL database, restores it into a fresh Stackport database, then checks a recovered row in PostgreSQL. It uses disposable containers and volumes and needs the local images `stackport:ci` and `postgres:17-alpine`.
+
+`node --import tsx --import ./tests/setup.ts scripts/e2e/backup-helper-cleanup.cjs` checks helper timeouts, rejected reads and writes, interrupted extraction, and restart cleanup against real Docker using a disposable Linux temp directory.

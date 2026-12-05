@@ -5,7 +5,7 @@ import fs from "fs";
 import path from "path";
 import { Readable } from "stream";
 import { currentVolumeRoots, managedVolumesRoot } from "../src/modules/deployments/compose/managedVolumes";
-import { backupsDir, deleteFullBackup, fullBackupFile, fullDeps, getFullBackup, reconcileFullBackups, startFullBackup } from "../src/modules/backup/fullBackup";
+import { backupsDir, cancelFullBackup, deleteFullBackup, fullBackupFile, fullDeps, getFullBackup, reconcileFullBackups, startFullBackup, stopFullBackups } from "../src/modules/backup/fullBackup";
 import { cancelRestore, confirmFull, finishProjects, inspectFull, readPlan, receiveUpload, restoreDeps, restoreStatus } from "../src/modules/backup/fullRestore";
 import type { FullBackupVolumeEngine, VolumeSource } from "../src/modules/backup/volumeEngine";
 import { listProjectEnvFiles, sealEnvVariables } from "../src/modules/projects/envFiles";
@@ -141,6 +141,24 @@ test("a scheduled full backup rejects a staged volume mismatch even when the liv
     assert.equal(fs.existsSync(scheduledBackupFile("full", job.id)), false);
     assert.deepEqual([...docker.running], [composeName]);
   } finally { await worker.stop(); }
+});
+
+test("cancelling a full backup stops its subprocess, clears staging, and permits retries", async () => {
+  const { getDatabase } = await import("../src/config/database");
+  const db = getDatabase();
+  const started = await startFullBackup(PASS, db);
+  assert.equal(cancelFullBackup(started.id), true);
+  await stopFullBackups();
+  assert.equal(getFullBackup(started.id, db)?.state, "failed");
+  assert.equal(fullBackupFile(started.id, db), null);
+  assert.equal(fs.existsSync(path.join(backupsDir(), `.full-${started.id}`)), false);
+  const retry = await startFullBackup(PASS, db);
+  const completed = await until(() => {
+    const progress = getFullBackup(retry.id, db);
+    return progress?.state !== "running" ? progress : null;
+  }, "the retry");
+  assert.equal(completed.state, "done", completed.error ?? "");
+  await stopFullBackups();
 });
 
 test("a full backup stops each project only while it is copied, and restores on another instance with its data, route, branch and commit", async () => {

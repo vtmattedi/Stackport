@@ -726,6 +726,7 @@ export const api = {
   getFullBackup: (id: string) => request<FullBackupView>(`/backup/full/${id}`),
   startFullBackup: (passphrase: string) => request<FullBackupView>("/backup/full", { method: "POST", body: JSON.stringify({ passphrase }) }),
   deleteFullBackup: (id: string) => request<{ ok: boolean }>(`/backup/full/${id}`, { method: "DELETE" }),
+  cancelFullBackup: (id: string) => request<{ ok: boolean }>(`/backup/full/${id}/cancel`, { method: "POST" }),
   fullBackupDownloadUrl: (id: string) => `/api/backup/full/${id}/download`,
   getScheduledBackups: () => request<ScheduledBackupStatus>("/backup/scheduled"),
   updateBackupSchedule: (settings: BackupScheduleUpdate) =>
