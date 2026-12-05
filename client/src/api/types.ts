@@ -1,5 +1,11 @@
 export type DeployTrigger = "poller" | "webhook" | "manual";
 
+export interface ProjectClassification {
+  purpose: string | null;
+  environment: string | null;
+  tags: string[];
+}
+
 export interface ProjectWebhookState {
   installedOnGithub: boolean;
   /** waiting: no signed delivery yet · verified: last delivery handled · failing: the safety check found a push the hook missed */
@@ -35,6 +41,8 @@ export interface Project {
   branchShareEnv?: boolean;
   branchComment?: boolean;
   groupName: string | null;
+  classification?: ProjectClassification | null;
+  importPending?: boolean;
   id: number;
   name: string;
   internalPort: number | null;
@@ -1153,7 +1161,14 @@ export interface HardwareData {
   history: HardwareHistoryPoint[];
 }
 
-export interface ProjectResourceSample {
+export interface ProjectMemoryDenominators {
+  memHostPercent: number | null;
+  memConfiguredLimitMb: number | null;
+  memConfiguredUsedMb: number | null;
+  memLimitScope: "all" | "some" | "none" | null;
+}
+
+export interface ProjectResourceSample extends ProjectMemoryDenominators {
   cpuPercent: number;
   memUsedMb: number;
   memLimitMb: number;
@@ -1170,6 +1185,7 @@ export interface ProjectResourceHistoryPoint {
   memAvg: number;
   memMax: number;
   memUsedMb: number;
+  memUsedMaxMb: number;
   netRxMb: number | null;
   netTxMb: number | null;
 }
@@ -1200,7 +1216,7 @@ export interface ProjectResourceData {
   };
 }
 
-export interface ProjectResourceSummaryItem {
+export interface ProjectResourceSummaryItem extends ProjectMemoryDenominators {
   projectId: number;
   name: string;
   cpuPercent: number | null;
@@ -1444,6 +1460,7 @@ export interface PeerStatusReport {
 }
 export type LocalStatusProject = PeerStatusReport["projects"][number] & {
   group: string | null;
+  classification?: ProjectClassification | null;
   health: "ok" | "failing" | "unknown" | "none";
   lastCheckedAt: string | null;
   traffic: { windowS: number; requests: number; serverErrors: number; errorRatePct: number | null; p95Ms: number | null } | null;

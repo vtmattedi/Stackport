@@ -72,8 +72,10 @@ export function ProjectCertificates({ projectId }: { projectId: number }) {
   }
 
   return (
-    <ExpandableCard icon={<Lock size={16} />} title="Project certificates">
+    <ExpandableCard icon={<Lock size={16} />} title="Project certificates" defaultOpen
+      summary={suggestions.length > 0 ? `${suggestions.length} restored to review` : `${bindings.length} managed`}>
       <div className={styles.ingressList}>
+        <Hint>Mount Stackport-managed certificates into services that terminate TLS, such as a mail server.</Hint>
         {suggestions.map((suggestion) => (
           <div className={styles.ingressRow} key={suggestion.hostname}>
             <Hint>Restored certificate suggestion for {suggestion.hostname}. Review before deploying this project.</Hint>
@@ -124,7 +126,7 @@ export function ProjectCertificates({ projectId }: { projectId: number }) {
             <Stack gap={3}>
               {consumers.map((consumer, index) => (
                 <div className="grid items-end gap-3 rounded-md border border-[var(--border)] p-3 sm:grid-cols-[1fr_1.6fr_7rem]" key={index}>
-                  <Field label="Compose service" htmlFor={`certificate-service-${index}`}>
+                  <Field label="Compose service" htmlFor={`certificate-service-${index}`} className="min-w-0">
                     <Input id={`certificate-service-${index}`} placeholder="mail" required disabled={busy} value={consumer.service} onChange={(event) => change(index, { service: event.target.value })} />
                   </Field>
                   <Field label="Mount path" htmlFor={`certificate-target-${index}`}>

@@ -1,5 +1,6 @@
 import { Link } from "react-router-dom";
 import { Activity, Radar } from "lucide-react";
+import { SubShellSectionHeader } from "../../components/SubShell";
 import {
   AreaChart, Area, BarChart, Bar, CartesianGrid, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer,
 } from "recharts";
@@ -25,6 +26,7 @@ export default function OverviewSection() {
   const tickFormatter = traffic.data?.granularity === "day" ? formatDay : formatHourBucket;
 
   return <>
+    <SubShellSectionHeader title="Historical overview" icon={Activity} description="Requests, errors, latency and deploys for the selected period." />
     {(traffic.error || traffic.data?.available === false) && <Notice tone="bad">Request history is unavailable.</Notice>}
     {deploys.error && <Notice tone="bad">Deployment history could not be loaded.</Notice>}
     <CoverageNote coverage={traffic.data?.coverage} hours={hours} periodLabel={periodLabel} />

@@ -5,6 +5,9 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
+const { createServer } = require('node:http');
+const { once } = require('node:events');
+const { WebSocket, WebSocketServer } = require('ws');
 const { setTimeout: delay } = require('node:timers/promises');
 const { closeDatabase, initializeDatabase, getDatabase } = require('../../src/config/database.ts');
 const { config } = require('../../src/config/env.ts');
@@ -26,6 +29,43 @@ const helper = new DockerVolumeEngine('stackport:ci');
 const postgres = 'postgres:17-alpine';
 const passphrase = 'disposable archive recovery fixture';
 const volumes = [];
+
+async function watchControlPlane() {
+  const server = createServer((_request, response) => response.end('ready'));
+  const sockets = new WebSocketServer({ server });
+  sockets.on('connection', (socket) => socket.on('message', (message) => socket.send(message)));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const base = `127.0.0.1:${server.address().port}`;
+  const socket = new WebSocket(`ws://${base}`);
+  await once(socket, 'open');
+  const controller = new AbortController();
+  let count = 0;
+  const running = (async () => {
+    while (!controller.signal.aborted) {
+      const echo = once(socket, 'message', { signal: AbortSignal.timeout(2500) });
+      socket.send('heartbeat');
+      const [response, [message]] = await Promise.all([fetch(`http://${base}`, { signal: AbortSignal.timeout(2500) }), echo]);
+      assert.equal(await response.text(), 'ready');
+      assert.equal(String(message), 'heartbeat');
+      count++;
+      await delay(75);
+    }
+  })().then(() => null, (error) => error);
+  return async () => {
+    controller.abort();
+    const error = await running;
+    socket.terminate();
+    const closed = once(sockets, 'close');
+    sockets.close();
+    await closed;
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    if (error) throw error;
+    assert.ok(count > 1, 'the control plane answered repeatedly during the backup');
+    console.log(`Control plane answered ${count} HTTP and WebSocket probes during backup.`);
+  };
+}
 
 function docker(args) {
   const result = spawnSync('docker', args, { encoding: 'utf8', timeout: 30_000 });
@@ -76,13 +116,16 @@ function query(name, sql) {
     fullDeps.engine = async () => helper;
     saveBackupSettings(source, { passphrase }, Date.now());
     const run = queueBackupNow(source, 'full', Date.now());
+    const finishProbes = await watchControlPlane();
     worker.start();
-    await until(() => {
-      const state = backupRun(source, run.id);
-      if (state.archive_state === 'failed') throw new Error(state.archive_error);
-      worker.wake();
-      return state.archive_state === 'done';
-    }, 'a verified scheduled full backup');
+    try {
+      await until(() => {
+        const state = backupRun(source, run.id);
+        if (state.archive_state === 'failed') throw new Error(state.archive_error);
+        worker.wake();
+        return state.archive_state === 'done';
+      }, 'a verified scheduled full backup');
+    } finally { await finishProbes(); }
     await worker.stop();
     await until(() => postgresAcceptsConnections(sourceName), 'source recovery');
     assert.deepEqual(await helper.runningContainerIds(sourceCompose), [originalContainerId]);

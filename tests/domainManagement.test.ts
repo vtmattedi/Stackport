@@ -138,8 +138,9 @@ test("a DNS write token can request a change but only the local admin can approv
   });
   const prefix = `/zones/${zone.id}/records`;
   const change = { operation: "replace", name: "mail", type: "A", ttl: 3600, values: ["192.0.2.2"] };
-  const preview = await (await call(`${prefix}/preview`, writer.token, change)).json() as { confirmationId: string; previous?: unknown };
+  const preview = await (await call(`${prefix}/preview`, writer.token, change)).json() as { confirmationId: string; previous?: unknown; approveAt: string };
   assert.equal(preview.previous, undefined);
+  assert.equal(preview.approveAt, "/settings/domains?domainTab=dns");
   const approval = { confirmationId: preview.confirmationId };
   assert.equal((await call(`${prefix}/confirm`, writer.token, approval)).status, 401);
   assert.equal((await call(`${prefix}/reject`, writer.token, approval)).status, 401);

@@ -1,12 +1,16 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "crypto";
+import https from "node:https";
+import { EventEmitter } from "node:events";
 import type { AddressInfo } from "net";
 import type { Server } from "http";
 import { getDatabase, initializeDatabase } from "../src/config/database";
 import { encryptSecret } from "../src/shared/crypto";
 import { createProject } from "../src/modules/projects/operations";
 import { actionRegistry, projectRepoKey } from "../src/modules/actions/registry";
+import { enableWebhook } from "../src/modules/automation/githubWebhooks";
+import { setNginxAppConfig } from "../src/modules/ingress/nginx/appConfig";
 import app from "../src/app";
 
 const SECRET = "hook-secret";
@@ -103,6 +107,33 @@ test("a redelivered delivery id is acknowledged once", async () => {
 test("payloads larger than the app-wide JSON limit still arrive", async () => {
   const res = await deliver(push("5".repeat(40), { commits: [{ message: "x".repeat(40_000) }] }));
   assert.equal(res.status, 202);
+});
+
+test("concurrent import finalization attempts register a GitHub webhook once", async (t) => {
+  const db = getDatabase();
+  setNginxAppConfig({ enabled: true, domain: "stackport.example.com", useSsl: true });
+  const credential = db.prepare("INSERT INTO credentials (type, alias, secret_enc) VALUES ('github', 'hook fixture', ?)").run(encryptSecret("fixture"));
+  const project = createProject({ name: "Imported hooks", githubRepo: "owner/imported", githubCredentialId: Number(credential.lastInsertRowid) });
+  const request = t.mock.method(https, "request", (_url: string, _options: unknown, respond: (response: EventEmitter) => void) => {
+    const outgoing = new EventEmitter();
+    return Object.assign(outgoing, {
+      setTimeout() {},
+      write() {},
+      end() {
+        queueMicrotask(() => {
+          const response = Object.assign(new EventEmitter(), { statusCode: 201 });
+          respond(response);
+          response.emit("data", Buffer.from('{"id":123}'));
+          response.emit("end");
+        });
+      },
+    });
+  });
+  const results = await Promise.all([enableWebhook(project.id), enableWebhook(project.id)]);
+  assert.ok(results.every((result) => result.installedOnGithub));
+  assert.equal(request.mock.callCount(), 1);
+  assert.equal((await enableWebhook(project.id)).installedOnGithub, true);
+  assert.equal(request.mock.callCount(), 1);
 });
 
 test("the poller covers webhook projects whose hook is failing, at the normal interval", async () => {

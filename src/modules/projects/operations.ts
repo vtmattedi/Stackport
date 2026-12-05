@@ -8,6 +8,7 @@ import { addProjectDomain, getProjectDomain, ProjectDomainError } from "../ingre
 import { resolveBaseHostname } from "../ingress/managedDomains";
 import { resetGithubTrackingIfChanged } from "../automation/githubPolling";
 import { moveWebhookIfRepoChanged } from "../automation/githubWebhooks";
+import { encodeClassification } from "./classification";
 
 const GITHUB_REPO_RE = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/;
 
@@ -26,8 +27,14 @@ export class ProjectAdminError extends Error {
   }
 }
 
+function parseClassification(value: unknown): string | null {
+  try { return encodeClassification(value); }
+  catch { throw new ProjectAdminError(400, "Classification labels must be at most 64 characters, with up to 20 tags."); }
+}
+
 export interface CreateProjectInput {
   groupName?: unknown;
+  classification?: unknown;
   name?: unknown;
   internalPort?: unknown;
   healthCheckEndpoint?: unknown;
@@ -43,6 +50,7 @@ export interface CreateProjectInput {
 
 export interface UpdateProjectInput {
   groupName?: unknown;
+  classification?: unknown;
   name?: unknown;
   internalPort?: unknown;
   healthCheckEndpoint?: unknown;
@@ -95,6 +103,7 @@ export function createProject(input: CreateProjectInput): Project {
   const sourceType = parseSourceType(input.sourceType);
   const name = parseProjectName(input.name);
   const groupName = parseProjectGroupName(input.groupName);
+  const classification = parseClassification(input.classification);
   const internalPort = parseOptionalPortForCreate(input.internalPort);
   const healthCheckEndpoint = parseOptionalHealthEndpointForCreate(input.healthCheckEndpoint);
   const healthCheckIntervalS = parseHealthCheckInterval(input.healthCheckIntervalS, 0);
@@ -112,11 +121,11 @@ export function createProject(input: CreateProjectInput): Project {
     const result = db
       .prepare(
         `INSERT INTO projects
-        (name, group_name, internal_port, health_check_endpoint, health_check_interval_s, github_repo,
+        (name, group_name, classification_json, internal_port, health_check_endpoint, health_check_interval_s, github_repo,
          credential_id, github_credential_id, auto_deploy_branch, source_type, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(name, groupName, internalPort, healthCheckEndpoint, healthCheckIntervalS, githubRepo, credentialId, githubCredentialId, autoDeployBranch, sourceType, now, now);
+      .run(name, groupName, classification, internalPort, healthCheckEndpoint, healthCheckIntervalS, githubRepo, credentialId, githubCredentialId, autoDeployBranch, sourceType, now, now);
 
     const projectId = Number(result.lastInsertRowid);
     // The initial domain and its project must either both persist or both roll back.
@@ -142,6 +151,10 @@ export function updateProject(projectId: number, input: UpdateProjectInput, opti
 
   const name = input.name !== undefined ? parseProjectName(input.name) : existing.name;
   const groupName = input.groupName !== undefined ? parseProjectGroupName(input.groupName) : existing.group_name;
+  const classification = input.classification !== undefined ? parseClassification(input.classification) : existing.classification_json ?? null;
+  if (existing.branch_parent_id && classification !== (existing.classification_json ?? null)) {
+    throw new ProjectAdminError(409, "Branch deployments inherit classification from their parent project.");
+  }
   const internalPort = input.internalPort !== undefined
     ? parseOptionalPortForUpdate(input.internalPort)
     : existing.internal_port;
@@ -213,12 +226,15 @@ export function updateProject(projectId: number, input: UpdateProjectInput, opti
   db.transaction(() => {
     db.prepare(
       `UPDATE projects
-       SET name = ?, group_name = ?, internal_port = ?, health_check_endpoint = ?, health_check_domain_id = ?, health_check_interval_s = ?,
+       SET name = ?, group_name = ?, classification_json = ?, internal_port = ?, health_check_endpoint = ?, health_check_domain_id = ?, health_check_interval_s = ?,
            deploy_health_grace_s = ?, auto_rollback_unhealthy = ?,
            github_repo = ?, credential_id = ?, github_credential_id = ?,
            auto_deploy_branch = ?, nginx_extra_config = ?, nginx_extra_blocks = ?, updated_at = ?
        WHERE id = ?`
-    ).run(name, groupName, internalPort, healthCheckEndpoint, healthCheckDomainId, healthCheckIntervalS, deployHealthGraceS, autoRollbackUnhealthy ? 1 : 0, githubRepo, credentialId, githubCredentialId, autoDeployBranch, nginxExtraConfig, nginxExtraBlocks, now, projectId);
+    ).run(name, groupName, classification, internalPort, healthCheckEndpoint, healthCheckDomainId, healthCheckIntervalS, deployHealthGraceS, autoRollbackUnhealthy ? 1 : 0, githubRepo, credentialId, githubCredentialId, autoDeployBranch, nginxExtraConfig, nginxExtraBlocks, now, projectId);
+    if (classification !== (existing.classification_json ?? null)) {
+      db.prepare("UPDATE projects SET classification_json = ?, updated_at = ? WHERE branch_parent_id = ?").run(classification, now, projectId);
+    }
     if (groupName !== existing.group_name || githubCredentialId !== existing.github_credential_id || credentialId !== existing.credential_id) {
       db.prepare("UPDATE projects SET group_name = ?, github_credential_id = ?, credential_id = ?, updated_at = ? WHERE branch_parent_id = ?")
         .run(groupName, githubCredentialId, credentialId, now, projectId);

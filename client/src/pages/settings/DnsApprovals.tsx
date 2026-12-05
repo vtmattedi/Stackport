@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { DnsPreview } from "../../api/domainManagement";
 import { useConfirm } from "../../components/ConfirmDialog";
+import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
 import { Stack } from "../../components/ui/stack";
 import { Hint } from "../../components/ui/text";
@@ -34,11 +35,13 @@ export function DnsApprovals() {
   const approve = useApproveDnsChange();
   const [busy, setBusy] = useState(false);
   const query = useQuery({ queryKey: ["dns-approvals"], queryFn: api.listDnsApprovals, refetchInterval: 10_000 });
-  if (!query.data?.approvals.length) return null;
   return <section className="card mb-0!">
-    <div className="card-title">DNS requests awaiting approval</div>
+    <div className="card-title">DNS approvals {query.data && <span className="font-normal">({query.data.approvals.length})</span>}</div>
     <Stack gap={3}>
-      {query.data.approvals.map((request) => <div className="flex flex-wrap items-center justify-between gap-2" key={request.confirmationId}>
+      {query.isPending && <Hint>Checking for pending requests…</Hint>}
+      {query.error && <Alert variant="destructive"><AlertDescription>{query.error.message}</AlertDescription></Alert>}
+      {query.data?.approvals.length === 0 && <Hint>No DNS requests awaiting approval.</Hint>}
+      {query.data?.approvals.map((request) => <div className="flex flex-wrap items-center justify-between gap-2" key={request.confirmationId}>
         <div>
           <strong>{request.domain} · {request.change.name} {request.change.type}</strong>
           <Hint>Requested by {request.requestedBy}. Expires {new Date(request.expiresAt).toLocaleTimeString()}.</Hint>

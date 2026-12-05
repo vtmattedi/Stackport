@@ -50,7 +50,7 @@ export function BackupPassphrase({ value, onChange, repeat, label = "Archive pas
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   return <div className="grid w-full gap-2">
-    <div className="grid gap-3 sm:grid-cols-2">
+    <div className="grid items-start gap-3 sm:grid-cols-2">
       <Field label={label} htmlFor={id} hint={repeat ? "Use at least 12 characters." : undefined}>
         <SecretInput id={id} value={value} onChange={onChange} autoComplete={repeat ? "new-password" : "off"} />
       </Field>

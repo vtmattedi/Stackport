@@ -126,7 +126,7 @@ export class DnsManager {
       const confirmationId = randomUUID();
       this.confirmations.set(confirmationId, { actor, tokenId, id, domain: zone.name, version: zone.version, change: structuredClone(change), previous: structuredClone(previous), expiresAt: Date.now() + CONFIRMATION_TTL });
       return { confirmationId, domain: zone.name, ...(mayRead ? { previous } : {}), change, warning: DNS_WRITE_WARNING,
-        ...(tokenId !== null ? { status: "awaiting_admin_approval", approveAt: "/settings/domains" } : {}) };
+        ...(tokenId !== null ? { status: "awaiting_admin_approval", approveAt: "/settings/domains?domainTab=dns" } : {}) };
     } finally { release(); }
   }
 

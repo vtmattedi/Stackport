@@ -27,6 +27,8 @@ import { getPushConfig } from "./modules/notifications/push/transport";
 import { pushDeliveryWorker } from "./modules/notifications/push/worker";
 import { ensureInstanceIdentity } from "./modules/backup/instance";
 import { scheduledBackupWorker } from "./modules/backup/scheduledBackups";
+import { stopFullBackups } from "./modules/backup/fullBackup";
+import { reconcileBackupHelpers } from "./modules/backup/volumeEngine";
 import { hostingerUsageMonitor } from "./modules/domainManagement/usageMonitor";
 import { statusHub } from "./modules/status/hub";
 import { peerMonitor } from "./modules/peers/monitor";
@@ -79,7 +81,8 @@ try {
   certbotRenewalMonitor.start();
   startSelfUpdateNotifications();
   peerMonitor.start();
-  scheduledBackupWorker.start();
+  const backupStartup = reconcileBackupHelpers().catch((err: unknown) => logger.warn({ err }, "backup.helper-recovery-failed"));
+  void backupStartup.then(() => scheduledBackupWorker.start());
   hostingerUsageMonitor.start();
   statusHub.start();
 
@@ -112,7 +115,7 @@ try {
     certbotRenewalMonitor.stop();
     stopSelfUpdateNotifications();
     peerMonitor.stop();
-    const workersDrained = Promise.allSettled([pushDeliveryWorker.stop(), scheduledBackupWorker.stop(), hostingerUsageMonitor.stop()]);
+    const workersDrained = Promise.allSettled([pushDeliveryWorker.stop(), backupStartup.then(() => scheduledBackupWorker.stop()), stopFullBackups(), hostingerUsageMonitor.stop()]);
     httpServer.close(() => { void workersDrained.then(() => {
       healthChecker.stop();
       closeDatabase();
@@ -128,7 +131,7 @@ try {
 
   // Take requests only once nginx's address is known (or the lookup has had its few seconds), so the
   // first logins are not all counted as coming from nginx and the session cookie gets its Secure flag.
-  void trustedProxy.start().then(() => {
+  void Promise.all([trustedProxy.start(), backupStartup]).then(() => {
     httpServer.listen(config.port, () => {
       // eslint-disable-next-line no-console
       console.log(`[server] running on port ${config.port} (${config.nodeEnv})`);

@@ -67,6 +67,10 @@ function FullBackupCard() {
     if (!(await confirm({ title: "Delete this backup?", description: "The file is removed from this instance. A copy you downloaded is not affected.", confirmLabel: "Delete", destructive: true }))) return;
     try { await api.deleteFullBackup(id); await load(); } catch (err) { notify.error(err, "Couldn't delete the backup"); }
   }
+  async function cancel(id: string) {
+    try { await api.cancelFullBackup(id); notify.success("Cancellation requested."); await load(); }
+    catch (error) { notify.error(error, "Couldn't cancel the backup"); }
+  }
 
   return (
     <div className="card mb-0!">
@@ -90,6 +94,7 @@ function FullBackupCard() {
                   <span className="flex-1" />
                   {backup.state === "done" && backup.file && <a className="btn btn-outline btn-sm inline-flex items-center gap-1" href={api.fullBackupDownloadUrl(backup.id)} download><Download size={13} />Download</a>}
                   {backup.state !== "running" && <Button type="button" variant="ghost" size="sm" aria-label="Delete this backup" onClick={() => void remove(backup.id)}><Trash2 size={13} /></Button>}
+                  {backup.state === "running" && <Button type="button" variant="outline" size="sm" onClick={() => void cancel(backup.id)}>Cancel backup</Button>}
                 </div>
                 {backup.error && <Alert variant="destructive" className="mt-2"><TriangleAlert size={14} /><AlertDescription>{backup.error}</AlertDescription></Alert>}
                 <ol className="mt-2 list-decimal pl-5 text-xs text-[var(--dim)]">{backup.steps.map((step, index) => <li key={index}>{step.text}</li>)}</ol>
@@ -254,7 +259,7 @@ function RestoreCard({ showProviders }: { showProviders: () => void }) {
 /** Settings > Backup: scheduled archives, manual full backups, and full restores. */
 export default function BackupSection() {
   const [params, setParams] = useSearchParams();
-  const tab = params.get("backupTab") ?? "manual";
+  const tab = params.get("backupTab") ?? "automatic";
   const setTab = (value: string) => setParams((previous) => {
     const next = new URLSearchParams(previous);
     next.set("backupTab", value);
@@ -262,11 +267,11 @@ export default function BackupSection() {
   }, { replace: true });
   const showProviders = () => setTab("external");
   return (
-    <Tabs value={["manual", "automatic", "external", "restore"].includes(tab) ? tab : "manual"} onValueChange={setTab}>
+    <Tabs value={["manual", "automatic", "external", "restore"].includes(tab) ? tab : "automatic"} onValueChange={setTab}>
       <TabsList aria-label="Backup settings" className="grid! h-auto! w-full! grid-cols-2 gap-1 sm:w-fit! sm:grid-cols-4">
-        <TabsTrigger className="min-h-8" value="manual">Manual backup</TabsTrigger>
         <TabsTrigger className="min-h-8" value="automatic">Automatic backup</TabsTrigger>
         <TabsTrigger className="min-h-8" value="external">External providers</TabsTrigger>
+        <TabsTrigger className="min-h-8" value="manual">Manual backup</TabsTrigger>
         <TabsTrigger className="min-h-8" value="restore">Restore</TabsTrigger>
       </TabsList>
       <TabsContent value="manual"><FullBackupCard /></TabsContent>

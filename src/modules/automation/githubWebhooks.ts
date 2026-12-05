@@ -123,15 +123,27 @@ export interface EnableWebhookResult {
   installError: string | null;
 }
 
+// Concurrent attempts to finish the same import must share the GitHub registration.
+const enablingHooks = new Map<number, Promise<EnableWebhookResult>>();
+
 /**
  * Switches a project to webhook deploys: mints a per-project URL id and secret (once),
  * then tries to install the hook on GitHub with the project's token. If that fails the
  * project still uses the webhook, and the page shows the URL and secret for a manual install.
  */
-export async function enableWebhook(projectId: number): Promise<EnableWebhookResult> {
+export function enableWebhook(projectId: number): Promise<EnableWebhookResult> {
+  const inFlight = enablingHooks.get(projectId);
+  if (inFlight) return inFlight;
+  const result = installWebhook(projectId).finally(() => enablingHooks.delete(projectId));
+  enablingHooks.set(projectId, result);
+  return result;
+}
+
+async function installWebhook(projectId: number): Promise<EnableWebhookResult> {
   const db = getDatabase();
   const row = readRow(projectId);
   if (!row) throw new Error("Project not found");
+  if (row.import_pending === 1) throw new Error("Finish importing this project before enabling deployment automation.");
   if (!row.github_repo) throw new Error("Set a GitHub repo before using a webhook");
   const base = webhookBaseUrl();
   if (!base.url) throw new Error(base.reason ?? "Webhooks are unavailable");
@@ -207,6 +219,7 @@ export async function pingWebhook(projectId: number): Promise<void> {
 /** Re-creates the hook on GitHub (for example after it was deleted there). */
 export async function reinstallWebhook(projectId: number): Promise<EnableWebhookResult> {
   const row = readRow(projectId);
+  if (row?.import_pending === 1) throw new Error("Finish importing this project before enabling deployment automation.");
   if (row?.github_hook_id != null && row.github_repo) {
     const token = tokenForProject(rowToProject(row));
     if (token) await deleteGithubHook(row.github_repo, token, row.github_hook_id).catch(() => {});
