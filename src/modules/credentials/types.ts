@@ -1,7 +1,7 @@
 // The `secret` field is never returned from API responses — only stored encrypted.
 export interface Credential {
   id: number;
-  type: "github" | "webhook" | "api_key" | "backblaze_b2";
+  type: "github" | "webhook" | "api_key" | "backblaze_b2" | "hostinger";
   alias: string;
   username: string | null;
   headerName: string | null;
@@ -27,7 +27,7 @@ export interface CredentialRow {
 export function rowToCredential(row: CredentialRow): Credential {
   return {
     id: row.id,
-    type: row.type === "github" || row.type === "api_key" || row.type === "backblaze_b2" ? row.type : "webhook",
+    type: row.type === "github" || row.type === "api_key" || row.type === "backblaze_b2" || row.type === "hostinger" ? row.type : "webhook",
     alias: row.alias,
     username: row.username,
     headerName: row.header_name,

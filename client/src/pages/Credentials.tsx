@@ -8,13 +8,21 @@ import { formatShortDate } from "../lib/format";
 import { notify } from "../lib/notify";
 import styles from "./Credentials.module.scss";
 
-const CREDENTIAL_TYPE_OPTIONS = [
-  { value: "github", label: "GitHub" },
-  { value: "api_key", label: "API Key" },
-];
+const CREDENTIAL_TYPES = {
+  github: { label: "GitHub", alias: "github-myrepo", secret: "ghp_...", description: "GitHub token for private repo" },
+  api_key: { label: "API Key", alias: "resend-api-key", secret: "re_...", description: "Resend API key" },
+  hostinger: { label: "Hostinger", alias: "hostinger-api", secret: "Hostinger API token", description: "Hostinger domains and VPS" },
+};
+type CreatableCredentialType = keyof typeof CREDENTIAL_TYPES;
+const CREDENTIAL_TYPE_OPTIONS = Object.entries(CREDENTIAL_TYPES).map(([value, { label }]) => ({ value, label }));
+
+function isCreatableCredential(type: string): type is CreatableCredentialType {
+  return CREDENTIAL_TYPE_OPTIONS.some(({ value }) => value === type);
+}
 
 function typeLabel(type: string): string {
-  return type === "github" ? "GitHub" : type === "api_key" ? "API Key" : type === "backblaze_b2" ? "Backblaze B2" : "Webhook";
+  if (isCreatableCredential(type)) return CREDENTIAL_TYPES[type].label;
+  return type === "backblaze_b2" ? "Backblaze B2" : "Webhook";
 }
 
 export default function Credentials() {
@@ -22,7 +30,7 @@ export default function Credentials() {
   const [credentials, setCredentials] = useState<Credential[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const [credentialType, setCredentialType] = useState<"github" | "api_key">("github");
+  const [credentialType, setCredentialType] = useState<CreatableCredentialType>("github");
   const [alias, setAlias] = useState("");
   const [username, setUsername] = useState("");
   const [secret, setSecret] = useState("");
@@ -31,11 +39,12 @@ export default function Credentials() {
   const [addError, setAddError] = useState("");
   const [adding, setAdding] = useState(false);
   const [savingDefaultId, setSavingDefaultId] = useState<number | null>(null);
+  const credentialDetails = CREDENTIAL_TYPES[credentialType];
 
   const load = useCallback(async () => {
     try {
       const items = await api.listCredentials();
-      setCredentials(items.filter((item) => item.type === "github" || item.type === "api_key" || item.type === "backblaze_b2"));
+      setCredentials(items.filter((item) => isCreatableCredential(item.type) || item.type === "backblaze_b2"));
     } finally {
       setLoading(false);
     }
@@ -75,8 +84,12 @@ export default function Credentials() {
       destructive: true,
     });
     if (!ok) return;
-    await api.deleteCredential(id);
-    await load();
+    try {
+      await api.deleteCredential(id);
+      await load();
+    } catch (err) {
+      notify.error(err, "Failed to delete credential");
+    }
   }
 
   async function handleToggleDefault(credential: Credential) {
@@ -109,7 +122,7 @@ export default function Credentials() {
             <label>Type</label>
             <AppSelect
               value={credentialType}
-              onValueChange={(value) => setCredentialType((value as "github" | "api_key") || "github")}
+              onValueChange={(value) => { if (isCreatableCredential(value)) setCredentialType(value); }}
               options={CREDENTIAL_TYPE_OPTIONS}
             />
           </div>
@@ -117,7 +130,7 @@ export default function Credentials() {
             <label>Alias <span className="hint">(a–z, 0–9, _ -)</span></label>
             <input
               type="text"
-              placeholder={credentialType === "github" ? "github-myrepo" : "resend-api-key"}
+              placeholder={credentialDetails.alias}
               value={alias}
               onChange={(e) => setAlias(e.target.value)}
               required
@@ -136,11 +149,11 @@ export default function Credentials() {
             </div>
           )}
           <div className="field">
-            <label>{credentialType === "github" ? "Token" : "API Key"}</label>
+            <label>{credentialType === "api_key" ? "API Key" : "Token"}</label>
             <div className={styles.secretInput}>
               <input
                 type={showSecret ? "text" : "password"}
-                placeholder={credentialType === "github" ? "ghp_..." : "re_..."}
+                placeholder={credentialDetails.secret}
                 value={secret}
                 onChange={(e) => setSecret(e.target.value)}
                 required
@@ -167,7 +180,7 @@ export default function Credentials() {
             <label>Description <span className="hint">(optional)</span></label>
             <input
               type="text"
-              placeholder={credentialType === "github" ? "GitHub token for private repo" : "Resend API key"}
+              placeholder={credentialDetails.description}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />

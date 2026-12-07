@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { skipToken, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { api } from "../../api/client";
+import { api, ApiError } from "../../api/client";
 import { AppSelect } from "../../components/AppSelect";
 import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Badge } from "../../components/ui/badge";
@@ -10,23 +10,27 @@ import { Field, CheckRow } from "../../components/ui/field";
 import { Stack } from "../../components/ui/stack";
 import { Switch } from "../../components/ui/switch";
 import { Hint } from "../../components/ui/text";
-import type { HostingerSettings } from "../../api/domainManagement";
+import type { HostingerConfiguration, HostingerSettings } from "../../api/domainManagement";
 import { notify } from "../../lib/notify";
 
-export function HostingerPanel({ settings, reload }: { settings: HostingerSettings; reload: () => Promise<unknown> }) {
-  const [enabled, setEnabled] = useState(settings.enabled);
-  const [credentialId, setCredentialId] = useState(settings.credentialId);
-  const [vps, setVps] = useState(String(settings.vpsId ?? ""));
+export function HostingerPanel({ settings, reload, onSaved }: {
+  settings: HostingerSettings;
+  reload: () => Promise<unknown>;
+  onSaved: (settings: HostingerSettings) => Promise<void>;
+}) {
+  const [draft, setDraft] = useState<HostingerConfiguration | null>(null);
   const [busy, setBusy] = useState(false);
+  const { enabled, credentialId, vpsId, revision } = draft ?? settings;
+  const stale = revision !== settings.revision;
+  const vps = String(vpsId ?? "");
   const credentials = useQuery({ queryKey: ["credentials"], queryFn: api.listCredentials });
   const servers = useQuery({
     queryKey: ["hostinger-vps", credentialId],
-    queryFn: () => api.listHostingerVps(credentialId!),
-    enabled: credentialId !== null,
+    queryFn: credentialId === null ? skipToken : () => api.listHostingerVps(credentialId),
+    enabled: false,
     retry: false,
-    refetchOnWindowFocus: false,
   });
-  const apiKeys = (credentials.data ?? []).filter((credential) => credential.type === "api_key");
+  const apiKeys = (credentials.data ?? []).filter((credential) => credential.type === "hostinger");
   const vpsOptions = (servers.data?.servers ?? []).map(({ id, hostname }) => ({
     value: String(id), label: hostname ? `${hostname} (${id})` : `VPS ${id}`,
   }));
@@ -38,6 +42,25 @@ export function HostingerPanel({ settings, reload }: { settings: HostingerSettin
   const used = usage ? usage.incomingBytes + usage.outgoingBytes : 0;
   const percentage = usage && coverage ? used * 100 / usage.allowanceBytes : 0;
   const gb = (bytes: number) => (bytes / 1e9).toLocaleString(undefined, { maximumFractionDigits: 2 });
+
+  function edit(changes: Partial<Omit<HostingerConfiguration, "revision">>) {
+    setDraft({ enabled, credentialId, vpsId, revision, ...changes });
+  }
+
+  async function save() {
+    if (!draft || stale || busy) return;
+    await run(async () => {
+      try {
+        const saved = await api.saveHostinger(draft);
+        await onSaved(saved);
+        setDraft(null);
+        notify.success("Hostinger integration saved.");
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 409) await reload();
+        throw error;
+      }
+    });
+  }
 
   async function run(work: () => Promise<unknown>) {
     setBusy(true);
@@ -51,40 +74,38 @@ export function HostingerPanel({ settings, reload }: { settings: HostingerSettin
       <div className="card-title">Hostinger integration <Badge variant="outline">{settings.enabled ? "Enabled" : "Disabled"}</Badge></div>
       <form onSubmit={(event) => {
         event.preventDefault();
-        void run(async () => {
-          await api.saveHostinger({ enabled, credentialId, vpsId: vps ? Number(vps) : null });
-          await reload();
-          notify.success("Hostinger integration saved.");
-        });
+        void save();
       }}>
         <Stack gap={3}>
-          <CheckRow control={<Switch checked={enabled} onCheckedChange={setEnabled} disabled={busy} />} title="Enable Hostinger integration" />
+          {stale && <Alert variant="destructive"><AlertDescription>Hostinger settings changed while you were editing.</AlertDescription></Alert>}
+          <CheckRow control={<Switch checked={enabled} onCheckedChange={(enabled) => edit({ enabled })} disabled={busy || stale} />} title="Enable Hostinger integration" />
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="API token" htmlFor="hostinger-token" error={credentials.error?.message}
-              hint={<Link className="ext-link" to="/settings/credentials">Manage API keys in Credentials</Link>}>
-              <AppSelect id="hostinger-token" disabled={busy || credentials.isPending} value={String(credentialId ?? "")}
+              hint={<Link className="ext-link" to="/settings/credentials">Manage Hostinger tokens in Credentials</Link>}>
+              <AppSelect id="hostinger-token" disabled={busy || stale || credentials.isPending} value={String(credentialId ?? "")}
                 options={[
-                  { value: "", label: "Select a saved API key" },
+                  { value: "", label: "Select a saved Hostinger token" },
                   ...apiKeys.map(({ id, alias }) => ({ value: String(id), label: alias })),
                 ]}
                 onValueChange={(value) => {
                   const id = value ? Number(value) : null;
-                  setCredentialId(id);
-                  setVps(id === settings.credentialId ? String(settings.vpsId ?? "") : "");
+                  edit({ credentialId: id, vpsId: id === settings.credentialId ? settings.vpsId : null });
                 }} />
             </Field>
             <Field label="VPS" htmlFor="hostinger-vps" optional error={servers.error?.message}
               hint={servers.data?.servers.length === 0 ? "Hostinger returned no VPS instances." : "Select a VPS to monitor monthly traffic."}>
               <div className="flex flex-wrap gap-2">
-                <AppSelect id="hostinger-vps" disabled={busy || credentialId === null} value={vps}
-                  options={[{ value: "", label: "No VPS selected" }, ...vpsOptions]} onValueChange={setVps} />
-                <Button type="button" variant="outline" disabled={busy || credentialId === null || servers.isFetching}
-                  onClick={() => void servers.refetch()}>{servers.isFetching ? "Loading VPS list…" : "Refresh VPS list"}</Button>
+                <AppSelect id="hostinger-vps" disabled={busy || stale || credentialId === null} value={vps}
+                  options={[{ value: "", label: "No VPS selected" }, ...vpsOptions]}
+                  onValueChange={(value) => edit({ vpsId: value ? Number(value) : null })} />
+                <Button type="button" variant="outline" disabled={busy || stale || credentialId === null || servers.isFetching}
+                  onClick={() => void servers.refetch()}>{servers.isFetching ? "Loading VPS list…" : servers.isFetched ? "Refresh VPS list" : "Fetch VPS list"}</Button>
               </div>
             </Field>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" disabled={busy || (enabled && credentialId === null)}>Save integration</Button>
+            <Button type="submit" disabled={busy || stale || !draft || (enabled && credentialId === null)}>Save integration</Button>
+            {stale && <Button type="button" variant="outline" onClick={() => setDraft(null)}>Load current settings</Button>}
           </div>
         </Stack>
       </form>

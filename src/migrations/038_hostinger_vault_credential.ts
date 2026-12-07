@@ -17,9 +17,9 @@ const migration: Migration = {
     let alias = "hostinger-api";
     for (let suffix = 2; aliasExists.get(alias); suffix++) alias = `hostinger-api-${suffix}`;
 
-    const credential = db.prepare("INSERT INTO credentials (type, alias, secret_enc) VALUES ('api_key', ?, ?)")
+    const credential = db.prepare("INSERT INTO credentials (type, alias, secret_enc) VALUES ('hostinger', ?, ?)")
       .run(alias, legacy.token_enc);
-    db.prepare("UPDATE hostinger_settings SET credential_id = ?, token_enc = NULL WHERE id = 1")
+    db.prepare("UPDATE hostinger_settings SET credential_id = ? WHERE id = 1")
       .run(credential.lastInsertRowid);
   },
 };

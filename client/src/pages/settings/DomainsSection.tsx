@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { AlertCircle, Globe, Loader, Star, Trash2 } from "lucide-react";
 import { api, ApiError } from "../../api/client";
+import type { HostingerSettings } from "../../api/domainManagement";
 import type { HostnameOverview, ManagedDomain } from "../../api/types";
 import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
@@ -27,7 +28,15 @@ export default function DomainsSection() {
   const [params, setParams] = useSearchParams();
   const requestedTab = params.get("domainTab");
   const tab = requestedTab === "dns" || requestedTab === "hostinger" ? requestedTab : "domains";
-  const hostinger = useQuery({ queryKey: ["hostinger-settings"], queryFn: api.getHostinger, refetchInterval: 60_000 });
+  const queries = useQueryClient();
+  const hostingerKey = ["hostinger-settings"];
+  const hostinger = useQuery({ queryKey: hostingerKey, queryFn: api.getHostinger, refetchInterval: 60_000 });
+
+  async function storeHostingerSettings(settings: HostingerSettings) {
+    await queries.cancelQueries({ queryKey: hostingerKey });
+    queries.setQueryData<HostingerSettings>(hostingerKey, (current) =>
+      current && current.revision > settings.revision ? current : settings);
+  }
 
   function setTab(value: string) {
     setParams((previous) => {
@@ -54,7 +63,7 @@ export default function DomainsSection() {
           : !hostinger.error && <Hint>Loading DNS settings…</Hint>}
       </TabsContent>
       <TabsContent value="hostinger">
-        {hostinger.data ? <HostingerPanel settings={hostinger.data} reload={hostinger.refetch} />
+        {hostinger.data ? <HostingerPanel settings={hostinger.data} reload={hostinger.refetch} onSaved={storeHostingerSettings} />
           : !hostinger.error && <Hint>Loading Hostinger settings…</Hint>}
       </TabsContent>
     </Tabs>

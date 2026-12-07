@@ -40,8 +40,8 @@ router.put("/hostinger", requireAuth, (req, res) => {
   auditLog(actor(req), "hostinger.configure", "hostinger", "ok", { enabled: config.enabled, vpsId: config.vpsId });
   res.json(config);
 });
-router.get("/hostinger/vps", requireAuth, async (req, res) => {
-  const credentialId = idSchema.parse(req.query.credentialId);
+router.post("/hostinger/vps", requireAuth, async (req, res) => {
+  const { credentialId } = z.object({ credentialId: z.number().int().positive() }).parse(req.body);
   res.set("Cache-Control", "no-store").json({ servers: await hostingerFromCredential(credentialId).listVps() });
 });
 router.post("/hostinger/refresh", requireAuth, async (_req, res) => {

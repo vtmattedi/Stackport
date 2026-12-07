@@ -1,4 +1,4 @@
-import type { DnsApproval, DnsChange, DnsPreview, DnsRecord, DnsZone, DomainSearchResult, HostingerSettings, HostingerVps, VerificationResult } from "./domainManagement";
+import type { DnsApproval, DnsChange, DnsPreview, DnsRecord, DnsZone, DomainSearchResult, HostingerConfiguration, HostingerSettings, HostingerVps, VerificationResult } from "./domainManagement";
 import type {
   AuditLogQuery,
   RevisionPreview,
@@ -318,9 +318,10 @@ function buildQuery(params: object): string {
 
 export const api = {
   getHostinger: () => request<HostingerSettings>("/domain-management/hostinger"),
-  saveHostinger: (settings: { enabled: boolean; credentialId: number | null; vpsId: number | null }) =>
+  saveHostinger: (settings: HostingerConfiguration) =>
     request<HostingerSettings>("/domain-management/hostinger", { method: "PUT", body: JSON.stringify(settings) }),
-  listHostingerVps: (credentialId: number) => request<{ servers: HostingerVps[] }>(`/domain-management/hostinger/vps?credentialId=${credentialId}`),
+  listHostingerVps: (credentialId: number) =>
+    request<{ servers: HostingerVps[] }>("/domain-management/hostinger/vps", { method: "POST", body: JSON.stringify({ credentialId }) }),
   refreshHostinger: () => request<HostingerSettings>("/domain-management/hostinger/refresh", { method: "POST" }),
   listDnsZones: () => request<{ zones: DnsZone[] }>("/domain-management/zones"),
   setDnsZone: (id: number, enabled: boolean) => request<{ zones: DnsZone[] }>(`/domain-management/zones/${id}`, { method: "PUT", body: JSON.stringify({ enabled }) }),
@@ -529,7 +530,7 @@ export const api = {
 
   // Credentials
   listCredentials: () => request<Credential[]>("/credentials"),
-  createCredential: (data: { type: "github" | "webhook" | "api_key" | "backblaze_b2"; alias: string; username?: string; headerName?: string; secret: string; description?: string }) =>
+  createCredential: (data: { type: "github" | "webhook" | "api_key" | "backblaze_b2" | "hostinger"; alias: string; username?: string; headerName?: string; secret: string; description?: string }) =>
     request<Credential>("/credentials", { method: "POST", body: JSON.stringify(data) }),
   setDefaultCredential: (id: number) =>
     request<Credential>(`/credentials/${id}/default`, { method: "POST" }),
