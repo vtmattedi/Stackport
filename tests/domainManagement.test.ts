@@ -13,11 +13,15 @@ import { addManagedDomain } from "../src/modules/ingress/managedDomains";
 import { setDnsZone } from "../src/modules/domainManagement/manager";
 import { getHostingerSettings, setHostingerSettings } from "../src/modules/domainManagement/settings";
 import { HostingerUsageMonitor } from "../src/modules/domainManagement/usageMonitor";
+import { encryptSecret } from "../src/shared/crypto";
 
 let server: Server;
 let base: string;
+let providerCredentialId: number;
 before(async () => {
   initializeDatabase();
+  providerCredentialId = Number(getDatabase().prepare("INSERT INTO credentials (type, alias, secret_enc) VALUES ('hostinger', 'hostinger-test', ?)")
+    .run(encryptSecret("provider-fixture")).lastInsertRowid);
   server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/domain-management`;
@@ -25,6 +29,69 @@ before(async () => {
 after(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
   closeDatabase();
+});
+
+test("Hostinger lists VPSs from a selected vault key before enabling domain search", async (t) => {
+  const admin = issueAuthToken("hostinger-admin");
+  const headers = { Authorization: `Bearer ${admin}`, "Content-Type": "application/json" };
+  const search = () => fetch(`${base}/search`, { method: "POST", headers, body: JSON.stringify({ domain: "example", tlds: ["com"] }) });
+  const save = (settings: object) => fetch(`${base}/hostinger`, { method: "PUT", headers, body: JSON.stringify(settings) });
+  const listVps = (credentialId: number, signedIn = true) => fetch(`${base}/hostinger/vps`, {
+    method: "POST", headers: signedIn ? headers : { "Content-Type": "application/json" }, body: JSON.stringify({ credentialId }),
+  });
+  const credentialBase = base.replace(/domain-management$/, "credentials");
+  const addCredential = (type: string, alias: string, secret: string) => fetch(credentialBase, {
+    method: "POST", headers, body: JSON.stringify({ type, alias, secret }),
+  });
+  const originalFetch = globalThis.fetch;
+  const providerRequests: { url: string; authorization: string | null }[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
+    if (!url.startsWith("https://developers.hostinger.com/")) return originalFetch(url, init);
+    providerRequests.push({ url, authorization: new Headers(init?.headers).get("Authorization") });
+    if (url.endsWith("/api/vps/v1/virtual-machines")) return Response.json([{ id: 1234, hostname: "test-vps.example", bandwidth: 100 }]);
+    return Response.json([{ domain: "example.com", is_available: true, is_premium: false }]);
+  });
+
+  const generic = await addCredential("api_key", "resend-test", "unrelated-secret");
+  assert.equal(generic.status, 201);
+  const { id: genericId } = await generic.json() as { id: number };
+  const hostinger = await addCredential("hostinger", "hostinger-vps-test", "provider-fixture");
+  assert.equal(hostinger.status, 201);
+  const credential = await hostinger.json() as { id: number; type: string };
+  assert.equal(credential.type, "hostinger");
+  assert.doesNotMatch(JSON.stringify(credential), /provider-fixture|secret_enc/);
+  const { revision } = getHostingerSettings();
+  assert.equal((await listVps(credential.id, false)).status, 401);
+  assert.equal((await search()).status, 409);
+  assert.equal((await save({ enabled: true, credentialId: null, vpsId: null, revision, token: "raw-token" })).status, 400);
+  assert.equal((await listVps(genericId)).status, 400);
+  assert.equal((await save({ enabled: true, credentialId: genericId, vpsId: null, revision })).status, 400);
+  assert.deepEqual(providerRequests, []);
+  const vps = await listVps(credential.id);
+  assert.equal(vps.status, 200);
+  assert.deepEqual(await vps.json(), { servers: [{ id: 1234, hostname: "test-vps.example" }] });
+
+  const enabled = await save({ enabled: true, credentialId: credential.id, vpsId: 1234, revision });
+  assert.equal(enabled.status, 200);
+  const settings = await enabled.json() as ReturnType<typeof getHostingerSettings>;
+  assert.equal(settings.credentialId, credential.id);
+  assert.equal(settings.vpsId, 1234);
+  assert.equal(settings.revision, revision + 1);
+  assert.doesNotMatch(JSON.stringify(settings), /provider-fixture|secret_enc/);
+  assert.equal(getDatabase().prepare(`SELECT h.token_enc = c.secret_enc FROM hostinger_settings h
+    JOIN credentials c ON c.id = h.credential_id`).pluck().get(), 1);
+  const credentialUrl = `${credentialBase}/${credential.id}`;
+  assert.equal((await fetch(credentialUrl, { method: "DELETE", headers })).status, 409);
+  assert.deepEqual(await (await search()).json(), { results: [{ domain: "example.com", is_available: true, is_premium: false }] });
+  assert.deepEqual(providerRequests, [
+    { url: "https://developers.hostinger.com/api/vps/v1/virtual-machines", authorization: "Bearer provider-fixture" },
+    { url: "https://developers.hostinger.com/api/domains/v1/availability", authorization: "Bearer provider-fixture" },
+  ]);
+  assert.equal((await save({ enabled: false, credentialId: null, vpsId: null, revision: settings.revision })).status, 200);
+  assert.equal((await save({ enabled: true, credentialId: credential.id, vpsId: 4321, revision: settings.revision })).status, 409);
+  assert.equal(getHostingerSettings().credentialId, null);
+  assert.equal(getHostingerSettings().vpsId, null);
+  assert.equal((await search()).status, 409);
 });
 
 test("Hostinger updates or deletes exactly one record set", async () => {
@@ -120,7 +187,7 @@ test("DNS preview limits precede provider reads and preserve local administrator
 });
 
 test("a DNS write token can request a change but only the local admin can approve it", async (t) => {
-  setHostingerSettings({ enabled: true, token: "provider-fixture", vpsId: null });
+  setHostingerSettings({ enabled: true, credentialId: providerCredentialId, vpsId: null, revision: getHostingerSettings().revision });
   const zone = addManagedDomain("approval.example.com");
   setDnsZone(zone.id, true);
   const admin = issueAuthToken("dns-admin");
@@ -172,7 +239,7 @@ test("DNS HTTP permissions are independent and general project write access gran
 
 test("quota thresholds are persisted once per VPS and month, and failed samples retain the last observation", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-04T12:00:00Z") });
-  setHostingerSettings({ enabled: true, token: "provider-fixture", vpsId: 1234 });
+  setHostingerSettings({ enabled: true, credentialId: providerCredentialId, vpsId: 1234, revision: getHostingerSettings().revision });
   const start = Date.parse("2026-12-01T00:00:00Z") / 1000;
   const covered = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [start + i * 12 * 3600, i === 0 ? 45_000_000 : 0]));
   let incoming = covered;

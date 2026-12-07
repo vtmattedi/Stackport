@@ -101,6 +101,66 @@ test("a fresh database ends at the latest migration", () => {
   closeDatabase();
 });
 
+test("Hostinger keeps the latest token across upgrade, rollback and re-upgrade", () => {
+  const current = initializeDatabase();
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "stackport-migration038-"));
+  const fixture = path.join(scratch, "legacy.sqlite");
+  fs.writeFileSync(fixture, current.serialize());
+  const legacy = new Database(fixture);
+  try {
+    legacy.exec("DROP TRIGGER hostinger_legacy_token_update; ALTER TABLE hostinger_settings DROP COLUMN credential_id");
+    legacy.pragma("user_version = 37");
+    legacy.prepare("INSERT INTO credentials (type, alias, secret_enc) VALUES ('api_key', 'hostinger-api', 'unrelated-key')").run();
+    legacy.prepare("UPDATE hostinger_settings SET enabled = 1, vps_id = 1234, token_enc = 'legacy-ciphertext' WHERE id = 1").run();
+    runMigrations(legacy);
+    runMigrations(legacy);
+    const currentHostinger = legacy.prepare(`SELECT h.enabled, h.vps_id, h.token_enc, c.type, c.alias, c.secret_enc
+      FROM hostinger_settings h LEFT JOIN credentials c ON c.id = h.credential_id`);
+    assert.deepEqual(currentHostinger.get(), {
+      enabled: 1, vps_id: 1234, token_enc: "legacy-ciphertext", type: "hostinger", alias: "hostinger-api-2", secret_enc: "legacy-ciphertext",
+    });
+    const previousVersion = MIGRATIONS.filter(({ id }) => id <= 37);
+    runMigrations(legacy, previousVersion);
+    const legacySave = legacy.prepare(`UPDATE hostinger_settings SET enabled = ?, token_enc = ?, vps_id = ?,
+      usage_json = NULL, usage_error = NULL, revision = revision + 1 WHERE id = 1`);
+    legacySave.run(1, "replacement-ciphertext", 4321);
+    runMigrations(legacy);
+    const replacement = currentHostinger.get() as { token_enc: string; secret_enc: string; enabled: number; vps_id: number; type: string };
+    assert.equal(replacement.token_enc, "replacement-ciphertext");
+    assert.equal(replacement.secret_enc, "replacement-ciphertext");
+    assert.equal(replacement.vps_id, 4321);
+    assert.equal(replacement.enabled, 1);
+    assert.equal(replacement.type, "hostinger");
+
+    legacySave.run(0, null, null);
+    assert.deepEqual(currentHostinger.get(), { enabled: 0, vps_id: null, token_enc: null, secret_enc: null, type: null, alias: null });
+    assert.equal(legacy.prepare("SELECT count(*) FROM credentials WHERE type = 'api_key'").pluck().get(), 1);
+    assert.equal(legacy.prepare("SELECT count(*) FROM credentials WHERE type = 'hostinger'").pluck().get(), 2);
+  } finally {
+    legacy.close();
+    closeDatabase();
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test("migration 039 preserves the token last entered after rollback from the original 038", () => {
+  const db = initializeDatabase();
+  try {
+    db.exec("DROP TRIGGER hostinger_legacy_token_update");
+    db.pragma("user_version = 38");
+    const generic = db.prepare("INSERT INTO credentials (type, alias, secret_enc) VALUES ('api_key', 'hostinger-preview', 'preview-ciphertext')").run();
+    db.prepare("UPDATE hostinger_settings SET enabled = 1, credential_id = ?, token_enc = 'rollback-ciphertext' WHERE id = 1").run(generic.lastInsertRowid);
+    runMigrations(db);
+    assert.deepEqual(db.prepare(`SELECT c.type, c.secret_enc, h.token_enc FROM hostinger_settings h
+      JOIN credentials c ON c.id = h.credential_id`).get(), {
+      type: "hostinger", secret_enc: "rollback-ciphertext", token_enc: "rollback-ciphertext",
+    });
+    assert.equal(db.prepare("SELECT type FROM credentials WHERE id = ?").pluck().get(generic.lastInsertRowid), "api_key");
+  } finally {
+    closeDatabase();
+  }
+});
+
 test("migration ids are unique and increasing", () => {
   const ids = MIGRATIONS.map((m) => m.id);
   assert.deepEqual(ids, [...ids].sort((a, b) => a - b));

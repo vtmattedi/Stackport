@@ -7,6 +7,7 @@ const availability = z.array(z.object({ domain: z.string().nullable(), is_availa
 const traffic = z.object({ unit: z.literal("bytes"), usage: z.record(z.string(), z.number().nonnegative()) });
 const metrics = z.object({ incoming_traffic: traffic.nullable(), outgoing_traffic: traffic.nullable() });
 const server = z.object({ bandwidth: z.number().positive(), hostname: z.string() });
+const virtualMachines = z.array(z.object({ id: z.number().int().positive(), hostname: z.string().nullish() }));
 
 export class Hostinger implements DnsProvider {
   constructor(private readonly token: string, private readonly fetcher: typeof fetch = fetch) {}
@@ -54,6 +55,10 @@ export class Hostinger implements DnsProvider {
   }
 
   vps(id: number): Promise<z.infer<typeof server>> { return this.request(`/api/vps/v1/virtual-machines/${id}`, server); }
+
+  listVps(): Promise<z.infer<typeof virtualMachines>> {
+    return this.request("/api/vps/v1/virtual-machines", virtualMachines);
+  }
 
   usage(id: number, from: Date, to: Date): Promise<z.infer<typeof metrics>> {
     const query = new URLSearchParams({ date_from: from.toISOString(), date_to: to.toISOString() });

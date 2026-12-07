@@ -30,7 +30,7 @@ router.post("/", requireAuth, (req: Request, res: Response): void => {
     return;
   }
 
-  const credentialType = type === "github" || type === "webhook" || type === "api_key" || type === "backblaze_b2" ? type : null;
+  const credentialType = type === "github" || type === "webhook" || type === "api_key" || type === "backblaze_b2" || type === "hostinger" ? type : null;
   if (!credentialType) {
     res.status(400).json({ error: "Unsupported credential type" });
     return;
@@ -119,6 +119,10 @@ router.delete("/:id", requireAuth, (req: Request<{ id: string }>, res: Response)
   if (!row) { res.status(404).json({ error: "Credential not found" }); return; }
   if (row.type === "backblaze_b2" && db.prepare("SELECT 1 FROM scheduled_backup_settings WHERE b2_credential_id = ?").get(id)) {
     res.status(409).json({ error: "Disconnect or replace this backup provider credential before deleting it." });
+    return;
+  }
+  if (row.type === "hostinger" && db.prepare("SELECT 1 FROM hostinger_settings WHERE credential_id = ?").get(id)) {
+    res.status(409).json({ error: "Disconnect or replace this credential in the Hostinger integration before deleting it." });
     return;
   }
 
