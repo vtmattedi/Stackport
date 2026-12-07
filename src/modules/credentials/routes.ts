@@ -121,6 +121,10 @@ router.delete("/:id", requireAuth, (req: Request<{ id: string }>, res: Response)
     res.status(409).json({ error: "Disconnect or replace this backup provider credential before deleting it." });
     return;
   }
+  if (row.type === "api_key" && db.prepare("SELECT 1 FROM hostinger_settings WHERE credential_id = ?").get(id)) {
+    res.status(409).json({ error: "Disconnect or replace this credential in the Hostinger integration before deleting it." });
+    return;
+  }
 
   // Detach any projects using this credential before deletion
   db.prepare("UPDATE projects SET credential_id = NULL WHERE credential_id = ?").run(id);

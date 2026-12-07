@@ -101,6 +101,31 @@ test("a fresh database ends at the latest migration", () => {
   closeDatabase();
 });
 
+test("migration 038 moves an existing Hostinger token into the vault and preserves the integration settings", () => {
+  const current = initializeDatabase();
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "stackport-migration038-"));
+  const fixture = path.join(scratch, "legacy.sqlite");
+  fs.writeFileSync(fixture, current.serialize());
+  const legacy = new Database(fixture);
+  try {
+    legacy.exec("ALTER TABLE hostinger_settings DROP COLUMN credential_id");
+    legacy.pragma("user_version = 37");
+    legacy.prepare("INSERT INTO credentials (type, alias, secret_enc) VALUES ('api_key', 'hostinger-api', 'unrelated-key')").run();
+    legacy.prepare("UPDATE hostinger_settings SET enabled = 1, vps_id = 1234, token_enc = 'legacy-ciphertext' WHERE id = 1").run();
+    runMigrations(legacy);
+    runMigrations(legacy);
+    assert.deepEqual(legacy.prepare(`SELECT h.enabled, h.vps_id, h.token_enc, c.alias, c.type, c.secret_enc
+      FROM hostinger_settings h JOIN credentials c ON c.id = h.credential_id`).get(), {
+      enabled: 1, vps_id: 1234, token_enc: null, alias: "hostinger-api-2", type: "api_key", secret_enc: "legacy-ciphertext",
+    });
+    assert.equal(legacy.prepare("SELECT count(*) FROM credentials WHERE type = 'api_key'").pluck().get(), 2);
+  } finally {
+    legacy.close();
+    closeDatabase();
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
 test("migration ids are unique and increasing", () => {
   const ids = MIGRATIONS.map((m) => m.id);
   assert.deepEqual(ids, [...ids].sort((a, b) => a - b));

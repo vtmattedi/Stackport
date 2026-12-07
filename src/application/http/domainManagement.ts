@@ -3,7 +3,7 @@ import { z } from "zod";
 import { requireAuth } from "../../modules/identity/middleware/session";
 import { requireApiToken } from "../../modules/identity/middleware/apiToken";
 import { getManagedDomain, LABEL_RE } from "../../modules/ingress/managedDomains";
-import { activeHostinger, getHostingerSettings, hostingerSettingsSchema, setHostingerSettings } from "../../modules/domainManagement/settings";
+import { activeHostinger, getHostingerSettings, hostingerFromCredential, hostingerSettingsSchema, setHostingerSettings } from "../../modules/domainManagement/settings";
 import { dnsManager, listDnsZones, setDnsZone } from "../../modules/domainManagement/manager";
 import { dnsChangeSchema, DomainManagementError } from "../../modules/domainManagement/provider";
 import { auditLog } from "../../shared/logger";
@@ -39,6 +39,10 @@ router.put("/hostinger", requireAuth, (req, res) => {
   const config = setHostingerSettings(hostingerSettingsSchema.parse(req.body));
   auditLog(actor(req), "hostinger.configure", "hostinger", "ok", { enabled: config.enabled, vpsId: config.vpsId });
   res.json(config);
+});
+router.get("/hostinger/vps", requireAuth, async (req, res) => {
+  const credentialId = idSchema.parse(req.query.credentialId);
+  res.set("Cache-Control", "no-store").json({ servers: await hostingerFromCredential(credentialId).listVps() });
 });
 router.post("/hostinger/refresh", requireAuth, async (_req, res) => {
   await hostingerUsageMonitor.refresh();

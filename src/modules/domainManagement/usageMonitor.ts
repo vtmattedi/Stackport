@@ -25,10 +25,10 @@ function coveredTraffic(usage: Record<string, number> | undefined, start: Date, 
 
 async function collect(): Promise<void> {
   const settings = hostingerSettingsRow();
-  if (!settings.enabled || !settings.token_enc || !settings.vps_id) return;
+  if (!settings.enabled || !settings.secret_enc || !settings.vps_id) return;
   const vpsId = settings.vps_id;
   try {
-    const { client } = activeHostinger();
+    const { client } = activeHostinger(settings);
     const now = new Date();
     const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
     const [server, metrics] = await Promise.all([client.vps(vpsId), client.usage(vpsId, start, now)]);

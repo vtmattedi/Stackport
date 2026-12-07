@@ -1,4 +1,4 @@
-import type { DnsApproval, DnsChange, DnsPreview, DnsRecord, DnsZone, DomainSearchResult, HostingerSettings, VerificationResult } from "./domainManagement";
+import type { DnsApproval, DnsChange, DnsPreview, DnsRecord, DnsZone, DomainSearchResult, HostingerSettings, HostingerVps, VerificationResult } from "./domainManagement";
 import type {
   AuditLogQuery,
   RevisionPreview,
@@ -318,8 +318,9 @@ function buildQuery(params: object): string {
 
 export const api = {
   getHostinger: () => request<HostingerSettings>("/domain-management/hostinger"),
-  saveHostinger: (settings: { enabled: boolean; token?: string | null; vpsId: number | null }) =>
+  saveHostinger: (settings: { enabled: boolean; credentialId: number | null; vpsId: number | null }) =>
     request<HostingerSettings>("/domain-management/hostinger", { method: "PUT", body: JSON.stringify(settings) }),
+  listHostingerVps: (credentialId: number) => request<{ servers: HostingerVps[] }>(`/domain-management/hostinger/vps?credentialId=${credentialId}`),
   refreshHostinger: () => request<HostingerSettings>("/domain-management/hostinger/refresh", { method: "POST" }),
   listDnsZones: () => request<{ zones: DnsZone[] }>("/domain-management/zones"),
   setDnsZone: (id: number, enabled: boolean) => request<{ zones: DnsZone[] }>(`/domain-management/zones/${id}`, { method: "PUT", body: JSON.stringify({ enabled }) }),

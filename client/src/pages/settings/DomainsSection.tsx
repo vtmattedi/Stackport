@@ -12,6 +12,7 @@ import { Hint, Prose } from "../../components/ui/text";
 import { notify } from "../../lib/notify";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { HostingerPanel } from "./HostingerPanel";
+import { DomainAvailability } from "./DomainAvailability";
 import { DnsManagement } from "./DnsManagement";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../components/ui/tabs";
 
@@ -45,7 +46,7 @@ export default function DomainsSection() {
         <TabsTrigger className="min-h-8" value="hostinger">Hostinger</TabsTrigger>
       </TabsList>
       <TabsContent value="domains">
-        <ManagedDomainsView showDns={() => setTab("dns")} />
+        <ManagedDomainsView showDns={() => setTab("dns")} hostingerEnabled={hostinger.data?.enabled ?? false} />
       </TabsContent>
       {tab !== "domains" && hostinger.error && <Alert variant="destructive"><AlertDescription>{hostinger.error.message}</AlertDescription></Alert>}
       <TabsContent value="dns">
@@ -60,7 +61,7 @@ export default function DomainsSection() {
   );
 }
 
-function ManagedDomainsView({ showDns }: { showDns: () => void }) {
+function ManagedDomainsView({ showDns, hostingerEnabled }: { showDns: () => void; hostingerEnabled: boolean }) {
   const [domains, setDomains] = useState<ManagedDomain[] | null>(null);
   const [hostnames, setHostnames] = useState<HostnameOverview[]>([]);
   const [error, setError] = useState("");
@@ -90,6 +91,7 @@ function ManagedDomainsView({ showDns }: { showDns: () => void }) {
   return (
     <Stack gap={4}>
       <StackportAddress />
+      {hostingerEnabled && <DomainAvailability />}
       {error ? <Alert variant="destructive"><AlertCircle size={14} /><AlertDescription>{error}</AlertDescription></Alert> : !domains
         ? <Hint>Loading domains…</Hint> : <>
           <div className="card mb-0!">
