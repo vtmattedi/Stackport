@@ -1,166 +1,141 @@
+import { useEffect, useState } from "react";
 import { Cpu, Loader, RefreshCw } from "lucide-react";
-import {
-  LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
-} from "recharts";
+import { useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
-import type { HardwareData } from "../api/types";
-import { useChannelData } from "../context/SocketContext";
+import type { HardwareData, HardwareHistoryPoint } from "../api/types";
+import { AppSelect } from "../components/AppSelect";
+import { ResourceHistoryChart, type ResourceSeries } from "../components/ResourceHistoryChart";
 import { SubShellSectionHeader } from "../components/SubShell";
+import { TimeAgo } from "../components/TimeAgo";
+import { Button } from "../components/ui/button";
+import { Hint } from "../components/ui/text";
+import { useChannelData } from "../context/SocketContext";
+import { formatMemory, formatPercentTick } from "../lib/charts";
 import { formatBytes, formatRate, formatUptime } from "../lib/format";
-import { cn } from "../lib/utils";
-import { CHART_GRID_COLOR as GRID_COLOR, CHART_TICK as TICK, CHART_TOOLTIP_STYLE as TOOLTIP_STYLE, formatChartTick as formatTick, formatMb, formatPercentValue } from "../lib/charts";
-import hardwareStyles from "./Hardware.module.scss";
+import { sampleIsStale } from "../lib/homeStatus";
+import styles from "./Hardware.module.scss";
+import { HostingerTraffic } from "./system/HostingerTraffic";
 
-/** Shown where a metric needs one of the host mounts the current Compose file lacks. */
-const MOUNT_HINT = "Not available until Stackport is updated";
+type Metric = "cpu" | "memory" | "disk" | "network";
 
-/** Live and historical usage of the machine Stackport runs on (Host > Hardware). */
+const METRICS: Record<Metric, {
+  label: string;
+  title: string;
+  series: ResourceSeries<HardwareHistoryPoint>[];
+  format: (value: number) => string;
+  domain?: [number, number];
+}> = {
+  cpu: {
+    label: "CPU", title: "CPU usage", format: formatPercentTick, domain: [0, 100],
+    series: [{ key: "cpuAvg", label: "Average", color: "#818cf8" }, { key: "cpuMax", label: "Peak", color: "#f0b429" }],
+  },
+  memory: {
+    label: "Memory", title: "Host memory used", format: formatPercentTick, domain: [0, 100],
+    series: [{ key: "memAvg", label: "Average", color: "#3fb950" }, { key: "memMax", label: "Peak", color: "#f85149" }],
+  },
+  disk: {
+    label: "Disk", title: "Disk space used", format: formatPercentTick, domain: [0, 100],
+    series: [{ key: "diskUsedPct", label: "Used", color: "#a371f7" }],
+  },
+  network: {
+    label: "Network", title: "Network throughput", format: formatRate,
+    series: [{ key: "netRxBps", label: "Received", color: "#818cf8" }, { key: "netTxBps", label: "Sent", color: "#f0b429" }],
+  },
+};
+
+const METRIC_OPTIONS = Object.entries(METRICS).map(([value, { label }]) => ({ value, label }));
+const MOUNT_HINT = "Host data mount unavailable";
+
 export function HardwareSection() {
-  const { data, connected, refresh } = useChannelData<HardwareData>("hardware", {
+  const [params] = useSearchParams();
+  const showTrafficFirst = params.get("view") === "vps-traffic";
+  const { data, connected, refresh, loading, fetching, error } = useChannelData<HardwareData>("hardware", {
     fallback: () => api.getHardware(24),
   });
-
-  const latest = data?.latest ?? null;
-  const disk = data?.disk ?? null;
+  const [metric, setMetric] = useState<Metric>("cpu");
+  const [now, setNow] = useState(Date.now);
+  const plot = METRICS[metric];
+  const latest = data?.latest;
+  const disk = data?.disk;
   const diskPct = disk && disk.totalBytes > 0 ? 100 * (1 - disk.freeBytes / disk.totalBytes) : null;
+  const stale = latest && sampleIsStale(latest.sampledAt, now);
+  const rx = latest?.netRxBps;
+  const tx = latest?.netTxBps;
+
+  useEffect(() => {
+    const clock = window.setInterval(() => setNow(Date.now()), 5_000);
+    return () => window.clearInterval(clock);
+  }, []);
+
+  useEffect(() => {
+    if (connected) return;
+    const poll = window.setInterval(refresh, 30_000);
+    return () => window.clearInterval(poll);
+  }, [connected, refresh]);
 
   return (
     <>
-      <SubShellSectionHeader
-        title="Hardware"
-        icon={Cpu}
-        description="Live usage of the machine Stackport runs on."
-        actions={
-          <button className={cn("btn btn-ghost btn-sm", hardwareStyles.refreshBtn)} onClick={refresh} disabled={!data}>
-            {data ? <RefreshCw size={13} /> : <Loader size={13} className="spin" />}
-            Refresh
-          </button>
-        }
-      />
+      <SubShellSectionHeader title="Hardware" icon={Cpu}
+        description={data ? <>{data.hostname} · {data.cpuCount} cores · up {formatUptime(data.uptimeS)}</> : undefined}
+        actions={<Button type="button" variant="outline" size="sm" onClick={refresh} disabled={fetching}>
+          {fetching ? <Loader size={13} className="spin" /> : <RefreshCw size={13} />} Refresh
+        </Button>} />
 
-      <div className={hardwareStyles.statGrid}>
-        <div className={hardwareStyles.statCard}>
-          <div className={hardwareStyles.statLabel}>CPU usage</div>
-          <div className={hardwareStyles.statValue}>{latest ? `${latest.cpuPercent.toFixed(1)}%` : "—"}</div>
-          <div className={hardwareStyles.statSub}>{data ? `${data.cpuCount} cores` : ""}</div>
-        </div>
-        <div className={hardwareStyles.statCard}>
-          <div className={hardwareStyles.statLabel}>Memory usage</div>
-          <div className={hardwareStyles.statValue}>{latest ? `${latest.memPercent.toFixed(1)}%` : "—"}</div>
-          <div className={hardwareStyles.statSub}>
-            {latest ? `${formatMb(latest.memUsedMb)} / ${formatMb(latest.memTotalMb)}` : ""}
-          </div>
-        </div>
-        <div className={hardwareStyles.statCard}>
-          <div className={hardwareStyles.statLabel}>Disk usage</div>
-          <div className={hardwareStyles.statValue}>{disk ? `${diskPct!.toFixed(1)}%` : "—"}</div>
-          <div className={hardwareStyles.statSub} title={disk?.path ?? undefined}>
-            {disk ? `${formatBytes(disk.freeBytes)} free of ${formatBytes(disk.totalBytes)}` : data ? MOUNT_HINT : ""}
-          </div>
-        </div>
-        <div className={hardwareStyles.statCard}>
-          <div className={hardwareStyles.statLabel}>Network</div>
-          <div className={hardwareStyles.statValue} style={{ fontSize: 16 }}>
-            {latest?.netRxBps != null && latest.netTxBps != null
-              ? <>↓ {formatRate(latest.netRxBps)} <span className={hardwareStyles.statSub}>·</span> ↑ {formatRate(latest.netTxBps)}</>
-              : "—"}
-          </div>
-          <div className={hardwareStyles.statSub}>{latest && latest.netRxBps == null ? MOUNT_HINT : "in / out, last 15 s"}</div>
-        </div>
-        <div className={hardwareStyles.statCard}>
-          <div className={hardwareStyles.statLabel}>Load average (1m)</div>
-          <div className={hardwareStyles.statValue}>{latest ? latest.load1.toFixed(2) : "—"}</div>
-        </div>
-        <div className={hardwareStyles.statCard}>
-          <div className={hardwareStyles.statLabel}>Status</div>
-          <div className={hardwareStyles.statValue} style={{ fontSize: 16, display: "flex", alignItems: "center" }}>
-            <span className={cn(hardwareStyles.liveDot, connected && hardwareStyles.liveDotOn)} />
-            {connected ? "Live" : "Polling"}
-          </div>
-          <div className={hardwareStyles.statSub}>{data ? `${data.hostname} · up ${formatUptime(data.uptimeS)}` : ""}</div>
-        </div>
+      {showTrafficFirst && <HostingerTraffic linked />}
+      <div className={styles.sampleStatus} role="status">
+        {latest ? (
+          <>
+            <span>{stale ? "Stale sample" : connected ? "Live" : "Polling"} · <TimeAgo ts={latest.sampledAt} /></span>
+            <span>1-min load {latest.load1.toFixed(2)}</span>
+          </>
+        ) : <span>{loading ? "Loading hardware samples…" : error ? "Could not load hardware samples." : "No hardware samples yet."}</span>}
+        {latest && error && <span>Refresh failed. Showing the last sample.</span>}
       </div>
-
-      <div className={hardwareStyles.chartsGrid}>
-        <div className="card">
-          <div className="card-title">CPU % (5-min avg, last 24h)</div>
-          <div className={hardwareStyles.chartWrap}>
-            <ResponsiveContainer width="100%" height={220}>
-              <LineChart data={data?.history ?? []} margin={{ top: 4, right: 4, left: -24, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke={GRID_COLOR} vertical={false} />
-                <XAxis dataKey="ts" tick={TICK} tickFormatter={formatTick} minTickGap={40} />
-                <YAxis tick={TICK} domain={[0, 100]} width={32} />
-                <Tooltip
-                  contentStyle={TOOLTIP_STYLE}
-                  labelFormatter={formatTick}
-                  formatter={formatPercentValue}
-                />
-                <Line type="monotone" dataKey="cpuAvg" name="CPU avg" stroke="#6366f1" dot={false} strokeWidth={2} />
-                <Line type="monotone" dataKey="cpuMax" name="CPU max" stroke="#f0b429" dot={false} strokeWidth={1.5} />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
+      <dl className={styles.statGrid} aria-label="Current hardware usage">
+        <div className={styles.statCard}>
+          <dt>CPU used</dt>
+          <dd className={styles.statValue}>{latest ? formatPercentTick(latest.cpuPercent) : "—"}</dd>
         </div>
-
-        <div className="card">
-          <div className="card-title">Memory % (5-min avg, last 24h)</div>
-          <div className={hardwareStyles.chartWrap}>
-            <ResponsiveContainer width="100%" height={220}>
-              <LineChart data={data?.history ?? []} margin={{ top: 4, right: 4, left: -24, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke={GRID_COLOR} vertical={false} />
-                <XAxis dataKey="ts" tick={TICK} tickFormatter={formatTick} minTickGap={40} />
-                <YAxis tick={TICK} domain={[0, 100]} width={32} />
-                <Tooltip
-                  contentStyle={TOOLTIP_STYLE}
-                  labelFormatter={formatTick}
-                  formatter={formatPercentValue}
-                />
-                <Line type="monotone" dataKey="memAvg" name="Memory avg" stroke="#3fb950" dot={false} strokeWidth={2} />
-                <Line type="monotone" dataKey="memMax" name="Memory max" stroke="#f85149" dot={false} strokeWidth={1.5} />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
+        <div className={styles.statCard}>
+          <dt>Memory used</dt>
+          <dd className={styles.statValue}>{latest ? formatMemory(latest.memUsedMb) : "—"}</dd>
+          {latest && <dd className={styles.statSub}>{formatPercentTick(latest.memPercent)} of {formatMemory(latest.memTotalMb)}</dd>}
         </div>
-
-        <div className="card">
-          <div className="card-title">Network (5-min avg, last 24h)</div>
-          <div className={hardwareStyles.chartWrap}>
-            <ResponsiveContainer width="100%" height={220}>
-              <LineChart data={data?.history ?? []} margin={{ top: 4, right: 4, left: 8, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke={GRID_COLOR} vertical={false} />
-                <XAxis dataKey="ts" tick={TICK} tickFormatter={formatTick} minTickGap={40} />
-                <YAxis tick={TICK} width={68} tickFormatter={(v: number) => formatRate(v)} />
-                <Tooltip
-                  contentStyle={TOOLTIP_STYLE}
-                  labelFormatter={formatTick}
-                  formatter={(value: unknown) => (typeof value === "number" ? formatRate(value) : "—")}
-                />
-                <Line type="monotone" dataKey="netRxBps" name="In" stroke="#6366f1" dot={false} strokeWidth={2} connectNulls={false} />
-                <Line type="monotone" dataKey="netTxBps" name="Out" stroke="#f0b429" dot={false} strokeWidth={1.5} connectNulls={false} />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
+        <div className={styles.statCard}>
+          <dt>Disk used</dt>
+          <dd className={styles.statValue}>{diskPct === null ? "—" : formatPercentTick(diskPct)}</dd>
+          {disk ? <dd className={styles.statSub}>{formatBytes(disk.freeBytes)} free of {formatBytes(disk.totalBytes)}</dd>
+            : data && <dd className={styles.statSub}>{MOUNT_HINT}</dd>}
         </div>
-
-        <div className="card">
-          <div className="card-title">Disk used % (5-min avg, last 24h)</div>
-          <div className={hardwareStyles.chartWrap}>
-            <ResponsiveContainer width="100%" height={220}>
-              <LineChart data={data?.history ?? []} margin={{ top: 4, right: 4, left: -24, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke={GRID_COLOR} vertical={false} />
-                <XAxis dataKey="ts" tick={TICK} tickFormatter={formatTick} minTickGap={40} />
-                <YAxis tick={TICK} domain={[0, 100]} width={32} />
-                <Tooltip
-                  contentStyle={TOOLTIP_STYLE}
-                  labelFormatter={formatTick}
-                  formatter={formatPercentValue}
-                />
-                <Line type="monotone" dataKey="diskUsedPct" name="Disk used" stroke="#a371f7" dot={false} strokeWidth={2} connectNulls={false} />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
+        <div className={styles.statCard}>
+          <dt>Network</dt>
+          {rx == null && tx == null ? <>
+            <dd className={styles.statValue}>—</dd>
+            {latest && <dd className={styles.statSub}>{MOUNT_HINT}</dd>}
+          </> : <dd className={styles.statRates}>
+            <span>In <strong>{rx == null ? "—" : formatRate(rx)}</strong></span>
+            <span>Out <strong>{tx == null ? "—" : formatRate(tx)}</strong></span>
+          </dd>}
         </div>
-      </div>
+      </dl>
+
+      <section className="card" aria-labelledby="hardware-history">
+        <div className={styles.historyHead}>
+          <div>
+            <h3 id="hardware-history" className="card-title">History</h3>
+            <Hint>5-minute samples over the last 24 hours</Hint>
+          </div>
+          <label className={styles.metricSelect} htmlFor="hardware-metric">
+            <span className="sr-only">History metric</span>
+            <AppSelect id="hardware-metric" value={metric} onValueChange={(value) => setMetric(value as Metric)} options={METRIC_OPTIONS} />
+          </label>
+        </div>
+        {loading && !data ? <Hint>Loading history…</Hint> :
+          error && !data ? <Hint>History unavailable. Refresh to try again.</Hint> :
+          <ResourceHistoryChart {...plot} history={data?.history ?? []} height={228}
+            emptyText={metric === "network" || metric === "disk" ? "No samples for this metric in the last 24 hours." : "No history samples yet."} />}
+      </section>
+      {!showTrafficFirst && <HostingerTraffic />}
     </>
   );
 }

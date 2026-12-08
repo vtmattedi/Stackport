@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type { DnsZone, VerificationResult } from "../../api/domainManagement";
@@ -13,9 +14,8 @@ import { DnsRecordsPanel } from "./DnsRecordsPanel";
 
 const zoneQueryKey = ["dns-zones"] as const;
 
-export function DnsManagement({ providerEnabled, showProvider, showDomains }: {
+export function DnsManagement({ providerEnabled, showDomains }: {
   providerEnabled: boolean;
-  showProvider: () => void;
   showDomains: () => void;
 }) {
   const queries = useQueryClient();
@@ -38,7 +38,7 @@ export function DnsManagement({ providerEnabled, showProvider, showDomains }: {
       <Stack gap={3}>
         {!providerEnabled ? <>
           <Hint>Enable the Hostinger integration to verify domains, manage records and review DNS changes requested by API or MCP tokens.</Hint>
-          <div><Button type="button" variant="outline" onClick={showProvider}>Set up Hostinger</Button></div>
+          <div><Button asChild variant="outline"><Link to="/settings/hostinger">Set up Hostinger</Link></Button></div>
         </> : <>
           <Hint>Enable DNS management per domain. Stackport requires an administrator to review each record change.</Hint>
           {zones.error && <Alert variant="destructive"><AlertDescription>{zones.error.message}</AlertDescription></Alert>}

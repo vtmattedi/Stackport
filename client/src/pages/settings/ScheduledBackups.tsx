@@ -123,7 +123,7 @@ function ScheduleForm({ schedule, configured, busy, save, reload }: {
   );
 }
 
-function RunHistory({ runs, reload }: { runs: ScheduledBackupRun[]; reload: () => Promise<unknown> }) {
+export function ScheduledBackupHistory({ runs, reload }: { runs: ScheduledBackupRun[]; reload: () => Promise<unknown> }) {
   const [retrying, setRetrying] = useState<string | null>(null);
   async function retry(id: string) {
     setRetrying(id);
@@ -152,7 +152,7 @@ function RunHistory({ runs, reload }: { runs: ScheduledBackupRun[]; reload: () =
   );
 }
 
-export function ScheduledBackups({ showProviders }: { showProviders: () => void }) {
+export function ScheduledBackups() {
   const status = useQuery({ queryKey: ["backup", "scheduled"], queryFn: api.getScheduledBackups, refetchInterval: 5_000 });
   async function save(changes: BackupScheduleUpdate) {
     const settings = await api.updateBackupSchedule(changes);
@@ -163,35 +163,21 @@ export function ScheduledBackups({ showProviders }: { showProviders: () => void 
     {status.error ? <Alert variant="destructive"><AlertDescription>{status.error.message}</AlertDescription></Alert> : <Loader className="spin" size={16} aria-label="Loading backup settings" />}
   </section>;
 
-  const { settings, runs, latest, recoveringProjects } = status.data;
+  const { settings, runs, recoveringProjects } = status.data;
   const busy = recoveringProjects || runs.some((run) => run.archiveState === "queued" || run.archiveState === "running");
   return <>
     <section className="card">
       <div className="card-title"><CalendarClock size={13} />Scheduled backups</div>
       <Stack gap={4}>
-        <PassphraseForm configured={settings.passphraseConfigured} save={save} />
-        <h3 className="text-sm font-semibold">Backup schedules</h3>
+        {recoveringProjects && <Alert variant="destructive"><AlertDescription>Stackport is recovering projects stopped during a backup. New backups wait for recovery.</AlertDescription></Alert>}
+        {!settings.passphraseConfigured && <Hint><a className="ext-link" href="#backup-encryption">Set an archive passphrase</a> to enable a schedule or run a scheduled backup now.</Hint>}
         <div className="grid items-start gap-3 xl:grid-cols-2">
           {settings.schedules.map((schedule) => <ScheduleForm key={schedule.scope} schedule={schedule} configured={settings.passphraseConfigured} busy={busy} save={save} reload={status.refetch} />)}
         </div>
-      </Stack>
-    </section>
-    <section className="card">
-      <div className="card-title">Backup destinations and history</div>
-      <Stack gap={4}>
-        <Stack gap={2}>
-          <Hint>{settings.b2?.enabled ? "Verified local archives are uploaded to Backblaze B2 automatically." : "Archives stay local. Enable an external destination to upload after verification."}</Hint>
-          <div><Button type="button" variant="outline" size="sm" onClick={showProviders}>Configure external backups</Button></div>
-        </Stack>
-        {recoveringProjects && <Alert variant="destructive"><AlertDescription>Stackport is still recovering projects stopped by a full backup. New backups wait for recovery.</AlertDescription></Alert>}
-        <div className="grid gap-2 sm:grid-cols-2">
-          {latest.map((entry) => <div key={entry.scope} className="text-sm">
-            <strong>{scopeLabel[entry.scope]}</strong>
-            <div>Latest local copy <span className="muted-text">{date(entry.localAt)}</span></div>
-            <div>Last verified B2 upload <span className="muted-text">{date(entry.uploadedAt)}</span></div>
-          </div>)}
-        </div>
-        <RunHistory runs={runs} reload={status.refetch} />
+        <details id="backup-encryption" className="rounded border border-border p-3" open={!settings.passphraseConfigured}>
+          <summary className="cursor-pointer text-sm font-semibold">Archive encryption</summary>
+          <div className="mt-3"><PassphraseForm configured={settings.passphraseConfigured} save={save} /></div>
+        </details>
       </Stack>
     </section>
   </>;

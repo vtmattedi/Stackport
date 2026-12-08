@@ -32,12 +32,12 @@ import { EnvManagerDialog } from "../EnvManagerDialog";
 import { GitHubTokenSelect } from "../GitHubTokenSelect";
 import { GithubRepositoryField } from "./GithubRepositoryField";
 import { useGithubRepositories } from "./useGithubRepositories";
-import { ProjectGroupField } from "../ProjectGroupField";
-import { ProjectClassificationFields } from "../ProjectClassificationFields";
-import { classificationDraft, classificationValue, emptyClassification, type ClassificationDraft } from "../../lib/projectClassification";
+import { ProjectOrganizationFields } from "../ProjectClassificationFields";
+import { classificationDraft, classificationValue, emptyClassification, organizationPatch, type ClassificationDraft } from "../../lib/projectClassification";
 import { ProjectIngressSelect } from "../ProjectIngressSelect";
 import { Field } from "../ui/field";
 import { Input } from "../ui/input";
+import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import styles from "./NewProjectWizard.module.scss";
@@ -154,6 +154,23 @@ const INITIAL: WizardState = {
 };
 
 type Patch = Partial<WizardState> | ((state: WizardState) => Partial<WizardState>);
+type SavedConfiguration = Pick<WizardState, "branch" | "composeFile" | "trigger" | "domainLabel" | "domainBaseId" | "ingress" | "useSsl">;
+
+function draftKey(project: Project) {
+  return `project-setup:${project.id}:${project.createdAt}`;
+}
+
+function readDraftConfiguration(project: Project): Partial<SavedConfiguration> {
+  try {
+    const raw = sessionStorage.getItem(draftKey(project));
+    const draft: SavedConfiguration | null = raw ? JSON.parse(raw) : null;
+    if (draft && typeof draft.branch === "string" && typeof draft.composeFile === "string" &&
+      typeof draft.domainLabel === "string" && typeof draft.ingress === "string" && typeof draft.useSsl === "boolean" &&
+      (draft.domainBaseId === null || Number.isSafeInteger(draft.domainBaseId)) &&
+      TRIGGER_OPTIONS.some(({ value }) => value === draft.trigger)) return draft;
+  } catch { /* Setup can continue without browser storage. */ }
+  return {};
+}
 
 function reducer(state: WizardState, patch: Patch): WizardState {
   return { ...state, ...(typeof patch === "function" ? patch(state) : patch) };
@@ -254,14 +271,21 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
   const confirm = useConfirm();
   const { refreshProjects, startProjectAction, issueProjectDomainSsl } = useSystem();
   const [state, set] = useReducer(reducer, INITIAL);
+  const [savingOrganization, setSavingOrganization] = useState(false);
+  const [organizationFeedback, setOrganizationFeedback] = useState<{ error: boolean; message: string } | null>(null);
+  const organizationForm = useRef<HTMLFormElement>(null);
+  const heading = useRef<HTMLDivElement>(null);
   const runIdRef = useRef(0);
   const logTargetRef = useRef<"fetch" | "deploy">("fetch");
   // A ref, not state: the SSL step reads it in the same run that the domain step set it.
   const routedDomainRef = useRef<{ id: number; key: string; sslActionId?: string } | null>(null);
   const { project, source } = state;
+  const { stage, branch, composeFile, trigger, domainLabel, domainBaseId, ingress, useSsl } = state;
   const github = useGithubRepositories();
+  const sourceChosen = useRef(false);
   const sourceChoice: "app" | "token" | "upload" = source === "upload" ? "upload" : state.authMode === "app" ? "app" : "token";
   function pickSource(choice: "app" | "token" | "upload") {
+    sourceChosen.current = true;
     if (choice === "upload") set({ source: "upload", error: "" });
     else if (choice === "app") set({ source: "github", authMode: "app", error: "" });
     else set({ source: "github", authMode: "token", appRepo: null, error: "" });
@@ -271,8 +295,16 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
   useEffect(() => {
     if (startedOnApp.current || github.loading) return;
     startedOnApp.current = true;
-    if (github.appReady) set((s) => (s.project || s.repo || s.source !== "github" ? {} : { authMode: "app" }));
+    if (github.appReady && !sourceChosen.current && !resumeProject) set((s) => (s.project || s.repo || s.source !== "github" ? {} : { authMode: "app" }));
   }, [github.loading, github.appReady]);
+  useEffect(() => { heading.current?.focus(); }, [state.stage]);
+  useEffect(() => {
+    if (stage !== "configure" || !project?.importPending) return;
+    try {
+      const draft: SavedConfiguration = { branch, composeFile, trigger, domainLabel, domainBaseId, ingress, useSsl };
+      sessionStorage.setItem(draftKey(project), JSON.stringify(draft));
+    } catch { /* Setup can continue without browser storage. */ }
+  }, [stage, project, branch, composeFile, trigger, domainLabel, domainBaseId, ingress, useSsl]);
   // A new project can only be routed to a base domain or a subdomain of one, so the hostname is picked from those.
   const [baseDomains, setBaseDomains] = useState<ManagedDomain[] | null>(null);
   const [baseDomainsFailed, setBaseDomainsFailed] = useState(false);
@@ -286,8 +318,27 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
     return () => { live = false; };
   }, [baseDomainsTry]);
 
-  const busy = state.fetchStatus === "running" || state.loadingBranches || Object.values(state.steps).includes("running");
+  const busy = savingOrganization || state.fetchStatus === "running" || state.loadingBranches || Object.values(state.steps).includes("running");
   const isGithub = source === "github";
+  const organization = project && !project.branchParentId ? organizationPatch(project, state.groupName, state.classification) : {};
+  const organizationChanged = Object.keys(organization).length > 0;
+
+  async function saveOrganization(event: React.FormEvent) {
+    event.preventDefault();
+    if (!project || !organizationChanged || busy) return;
+    setSavingOrganization(true);
+    setOrganizationFeedback(null);
+    try {
+      const updated = await api.updateProject(project.id, organization);
+      set({ project: updated, groupName: updated.groupName ?? "", classification: classificationDraft(updated.classification) });
+      setOrganizationFeedback({ error: false, message: "Organization saved." });
+      refreshProjects();
+    } catch (error) {
+      setOrganizationFeedback({ error: true, message: errorMessage(error, "Could not save organization.") });
+    } finally {
+      setSavingOrganization(false);
+    }
+  }
 
   useEffect(() => {
     if (!resumeProject) return;
@@ -300,6 +351,10 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
       groupName: resumeProject.groupName ?? "",
       classification: classificationDraft(resumeProject.classification),
       repo: resumeProject.githubRepo ?? "",
+      authMode: resumeProject.githubAuthMode === "app" ? "app" : "token",
+      appRepo: resumeProject.githubInstallationId && resumeProject.githubRepositoryId
+        ? { installationId: resumeProject.githubInstallationId, repositoryId: resumeProject.githubRepositoryId }
+        : null,
       credentialId: resumeProject.githubCredentialId,
     });
     if (resumeProject.composeFile) void enterConfigure(resumeProject.id, resumedSource);
@@ -330,7 +385,7 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
       set({ error: "Choose a docker-compose.yml file first." });
       return;
     }
-    if (source === "github" && state.authMode === "app" && !state.appRepo) {
+    if (!project && source === "github" && state.authMode === "app" && !state.appRepo) {
       set({ error: "Choose a repository." });
       return;
     }
@@ -420,11 +475,19 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
       return [null, [], { branches: [], autoDeployBranch: null }, null, null] as const;
     });
     if (!fresh) return;
+    const draft = resumeProject ? readDraftConfiguration(fresh) : {};
+    const savedRoute = resumeProject?.importPending
+      ? fresh.domains?.find((route) => route.managedDomainId && route.label)
+      : undefined;
+    const preferredCompose = draft.composeFile && fresh.availableComposeFiles.includes(draft.composeFile)
+      ? draft.composeFile : fresh.composeFile ?? fresh.availableComposeFiles[0] ?? "";
     // Without a branch list (rate limit, token scope) fall back to a typed name; "main" is the common default.
     const branch = fresh.autoDeployBranch ?? branchData.autoDeployBranch ?? (projectSource === "github" ? "main" : "");
     set({
       stage: "configure",
       project: fresh,
+      groupName: fresh.groupName ?? "",
+      classification: classificationDraft(fresh.classification),
       envFiles,
       branches: branchData.branches,
       branchesError: "error" in branchData ? branchData.error : "",
@@ -434,10 +497,17 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
       // domain); a resumed project keeps whatever trigger it already has.
       trigger: !resumeProject && projectSource === "github" ? (webhook?.available && fresh.githubAuthMode !== "app" ? "webhook" : "poller") : fresh.deployTrigger,
       webhookAvailable: !!webhook?.available && fresh.githubAuthMode !== "app",
-      composeFile: fresh.composeFile ?? fresh.availableComposeFiles[0] ?? "",
       sslReady: !!(system?.certbot?.available && system.certbot.emailConfigured),
+      ...(savedRoute ? {
+        domainBaseId: savedRoute.managedDomainId,
+        domainLabel: savedRoute.label ?? "",
+        ingress: savedRoute.service && savedRoute.containerPort ? `${savedRoute.service}:${savedRoute.containerPort}` : "",
+        useSsl: savedRoute.useSsl,
+      } : {}),
+      ...draft,
+      composeFile: preferredCompose,
     });
-    void loadEnvRefs(projectId, fresh.composeFile ?? undefined);
+    void loadEnvRefs(projectId, preferredCompose || undefined);
   }
 
   async function loadEnvRefs(projectId: number, composeFile?: string) {
@@ -503,6 +573,7 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
   ];
 
   function startDeploy() {
+    if (organizationForm.current && !organizationForm.current.reportValidity()) return;
     set({ stage: "deploy", steps: IDLE_STEPS, deployLog: "", error: "", finished: false });
     void runDeploy(deploySteps[0].id);
   }
@@ -531,6 +602,7 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
       set((s) => ({ steps: { ...s.steps, [id]: "success" } }));
     }
     set({ project: current, finished: true });
+    clearDraft(current);
     refreshProjects();
     notify.success(`${current.name} is deployed.`);
   }
@@ -544,7 +616,8 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
       }
       case "settings": {
         let updated = current;
-        if (isGithub) updated = await api.updateProject(current.id, { autoDeployBranch: state.branch || null });
+        const patch = current.branchParentId ? {} : organizationPatch(current, state.groupName, state.classification);
+        if (isGithub || Object.keys(patch).length) updated = await api.updateProject(current.id, { ...patch, ...(isGithub ? { autoDeployBranch: state.branch || null } : {}) });
         if (state.composeFile && state.composeFile !== updated.composeFile) updated = await api.setProjectComposeFile(current.id, state.composeFile);
         set({ project: updated });
         return { ok: true, project: updated, log: "Settings saved." };
@@ -557,6 +630,12 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
         if (!chosenBase) return { ok: false, error: "Choose a base domain for the hostname." };
         const key = `${domain}|${state.ingress}|${state.useSsl}`;
         if (routedDomainRef.current?.key === key) return { ok: true, log: `${domain} is already routed.` };
+        const existing = current.domains?.find((route) => route.managedDomainId === chosenBase.id && route.label === label
+          && route.service === ingressService && route.containerPort === Number(ingressPort) && route.useSsl === state.useSsl);
+        if (existing) {
+          routedDomainRef.current = { id: existing.id, key };
+          return { ok: true, log: `${domain} is already routed.` };
+        }
         // Retrying after the domain or route changed in Configure: replace the one this wizard added.
         if (routedDomainRef.current) await api.removeProjectDomain(current.id, routedDomainRef.current.id).catch(() => undefined);
         const added = await api.addManagedProjectDomain(current.id, { managedDomainId: chosenBase.id, label, service: ingressService, containerPort: Number(ingressPort), allowHttp: !state.useSsl });
@@ -599,7 +678,7 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
           ? "Setup isn't finished. Discard stops its containers and removes the project. Keep leaves it so you can finish setup later."
           : "Setup isn't finished. Discard removes the project. Keep leaves it in your list with a Finish setup button.",
         confirmLabel: "Discard project",
-        cancelLabel: "Keep it",
+        cancelLabel: "Keep draft",
         destructive: true,
       });
       onClose();
@@ -621,10 +700,15 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
     }
     try {
       await api.deleteProject(target.id);
+      clearDraft(target);
       notify.success(`${target.name} discarded.`);
     } catch (err) {
       notify.error(err, `Couldn't discard ${target.name}`);
     }
+  }
+
+  function clearDraft(target: Project) {
+    try { sessionStorage.removeItem(draftKey(target)); } catch { /* Browser storage is optional. */ }
   }
 
   function addAnother() {
@@ -648,54 +732,59 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
   };
   const sourceLocked = !!project || state.fetchStatus === "running";
   const sourceFilesLocked = state.fetchStatus === "running";
+  const sourceAction = state.fetchStatus === "running" ? isGithub ? "Fetching repository…" : "Checking files…"
+    : project ? isGithub ? "Fetch repository" : "Upload draft files"
+      : isGithub ? "Save draft and fetch" : "Save draft and upload";
 
   return (
     <>
       <div className="modal-backdrop" role="presentation" onMouseDown={() => void requestClose()}>
-        <div className="modal-panel project-wizard-modal" role="dialog" aria-modal="true" aria-label="Add new project" onMouseDown={(event) => event.stopPropagation()}>
+        <div className="modal-panel project-wizard-modal" role="dialog" aria-modal="true" aria-labelledby="new-project-title"
+          onMouseDown={(event) => event.stopPropagation()} onKeyDown={(event) => {
+            if (event.key === "Escape" && !event.defaultPrevented) {
+              event.stopPropagation();
+              void requestClose();
+            }
+          }}>
           <div className="wizard-header">
-            <div>
-              <div className="card-title" style={{ marginBottom: 4 }}><Plus size={12} />{resumeProject ? `Finish setting up ${resumeProject.name}` : "Add new project"}</div>
-              <div className="muted-text">Pick a source, configure it, then deploy once.</div>
+            <div ref={heading} tabIndex={-1} className="min-w-0 wrap-anywhere outline-none">
+              <div id="new-project-title" className="card-title mb-1!"><Plus size={12} />{resumeProject ? `Finish setting up ${resumeProject.name}` : "Add new project"}</div>
+              <div className="muted-text">Choose source files, configure the project, and deploy.</div>
             </div>
-            <button type="button" className="btn-icon" onClick={() => void requestClose()} disabled={busy} aria-label="Close">
+            <Button type="button" size="icon" variant="ghost" className="touch-icon" onClick={() => void requestClose()} disabled={busy} aria-label="Close">
               <X size={16} />
-            </button>
+            </Button>
           </div>
 
           <WizardTimeline stage={state.stage} statusByStage={statusByStage} />
-          {state.error && <div className="alert alert-error">{state.error}</div>}
+          {state.error && <div className="alert alert-error" role="alert">{state.error}</div>}
 
           {state.stage === "source" && (
             <WizardScreen
-              title="Where does it come from?"
-              description="StackPort fetches the files and checks them. Nothing starts until you deploy."
+              title="Project source"
+              description="Choose how Stackport gets the Compose files. Deploy starts the containers after configuration."
               icon={isGithub ? <GitBranch size={16} /> : <Upload size={16} />}
             >
               <form onSubmit={(event) => void submitSource(event)} className="wizard-form grid gap-5">
-                <div className={styles.sourceChoices} role="radiogroup" aria-label="Project source">
+                <fieldset className={styles.sourceChoices}>
+                  <legend className="sr-only">Source type</legend>
                   {([
-                    { id: "app", icon: <GitBranch size={16} />, title: "GitHub repository", text: github.appReady ? "Pick one of your repositories. Short-lived tokens, no password to paste." : github.loading ? "Checking the GitHub App…" : "Not set up yet: connect the GitHub App in Settings > GitHub.", disabled: !github.appReady },
-                    { id: "token", icon: <GitBranch size={16} />, title: "GitHub link or token", text: "Type owner/repo. Add a token for a private repository.", disabled: false },
-                    { id: "upload", icon: <Upload size={16} />, title: "Upload files", text: "A docker-compose.yml and any files it needs.", disabled: false },
+                    { id: "app", icon: <GitBranch size={16} />, title: "GitHub App", text: github.appReady ? "Pick a connected repository." : github.loading ? "Checking the GitHub App…" : "Connect the App in Settings to pick a repository.", disabled: !github.appReady },
+                    { id: "token", icon: <GitBranch size={16} />, title: "GitHub link or token", text: "Enter a repository link or owner/repo.", disabled: false },
+                    { id: "upload", icon: <Upload size={16} />, title: "Upload files", text: "Choose a Compose file from this device.", disabled: false },
                   ] as const).map((choice) => (
-                    <button
-                      key={choice.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={sourceChoice === choice.id}
-                      className={cn(styles.sourceChoice, sourceChoice === choice.id && styles.sourceChoiceActive)}
-                      onClick={() => pickSource(choice.id)}
-                      disabled={sourceLocked || choice.disabled}
-                    >
+                    <label key={choice.id} className={cn(styles.sourceChoice, sourceChoice === choice.id && styles.sourceChoiceActive)}>
+                      <input type="radio" name="project-source" className="sr-only" checked={sourceChoice === choice.id}
+                        aria-label={choice.title} aria-describedby={`project-source-${choice.id}-help`}
+                        disabled={sourceLocked || choice.disabled} onChange={() => pickSource(choice.id)} />
                       <span className={styles.sourceChoiceIcon}>{choice.icon}</span>
                       <span>
                         <strong>{choice.title}</strong>
-                        <span>{choice.text}</span>
+                        <span id={`project-source-${choice.id}-help`}>{choice.text}</span>
                       </span>
-                    </button>
+                    </label>
                   ))}
-                </div>
+                </fieldset>
 
                 {sourceChoice === "app" && (
                   <GithubRepositoryField
@@ -718,15 +807,16 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
                         onChange={(e) => set((s) => ({ repo: e.target.value, name: s.nameEdited ? s.name : nameFromRepo(e.target.value) }))}
                         disabled={sourceFilesLocked}
                         required
-                        autoFocus
                       />
                     </Field>
-                    <Field label="GitHub token" hint="Only for private repositories">
+                    <Field label="GitHub token" htmlFor="wizard-github-token" hint="Only for private repositories">
                       <GitHubTokenSelect
+                        id="wizard-github-token"
                         credentials={credentials}
                         value={state.credentialId}
                         onValueChange={(credentialId) => set({ credentialId })}
                         disabled={sourceFilesLocked}
+                        autoSelectDefault={!resumeProject}
                       />
                     </Field>
                   </div>
@@ -734,8 +824,8 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
 
                 {sourceChoice === "upload" && (
                   <>
-                    <Field label={<><FileText size={12} className="self-center" />docker-compose.yml</>} hint={state.composeUpload ? `${state.composeUpload.name} (${Math.ceil(state.composeUpload.size / 1024)} KB)` : undefined}>
-                      <input type="file" accept=".yml,.yaml" disabled={sourceFilesLocked} onChange={(e) => set({ composeUpload: e.target.files?.[0] ?? null })} />
+                    <Field label="Compose file" htmlFor="wizard-compose-upload" hint={state.composeUpload ? `${state.composeUpload.name} (${Math.ceil(state.composeUpload.size / 1024)} KB)` : undefined}>
+                      <Input id="wizard-compose-upload" type="file" accept=".yml,.yaml" disabled={sourceFilesLocked} onChange={(e) => set({ composeUpload: e.target.files?.[0] ?? null })} />
                     </Field>
                     <Field label="Support files" optional hint="Configs, Dockerfiles and anything else the Compose file refers to.">
                       <div className="grid gap-2">
@@ -778,13 +868,18 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
                   </>
                 )}
 
-                <div className="grid gap-4 sm:grid-cols-2">
+                <div className="grid max-w-md gap-3">
                   <Field label="Name" htmlFor="wizard-name" hint={sourceChoice !== "upload" ? "Filled in from the repository; change it if you like." : undefined}>
                     <Input id="wizard-name" type="text" placeholder="My API" value={state.name} onChange={(e) => set({ name: e.target.value, nameEdited: true })} disabled={sourceLocked} required />
                   </Field>
-                  <ProjectGroupField value={state.groupName} onValueChange={(groupName) => set({ groupName })} projects={projects} disabled={sourceLocked} />
-                  <ProjectClassificationFields value={state.classification} onChange={(classification) => set({ classification })} disabled={sourceLocked} />
                 </div>
+                {!sourceLocked && <details className={styles.organize} onInvalidCapture={(event) => { event.currentTarget.open = true; }}>
+                  <summary>Organization <span className="muted-text">(optional)</span></summary>
+                  <div className="pt-3">
+                    <ProjectOrganizationFields group={state.groupName} onGroupChange={(groupName) => set({ groupName })}
+                      classification={state.classification} onClassificationChange={(classification) => set({ classification })} projects={projects} />
+                  </div>
+                </details>}
 
                 {(state.fetchStatus !== "idle" || state.fetchLog) && (
                   <pre className={cn("output-block wizard-output", state.fetchStatus === "failed" && "output-stderr")}>
@@ -792,12 +887,12 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
                   </pre>
                 )}
 
-                <div className="wizard-actions">
-                  <button type="button" className="btn btn-ghost" onClick={() => void requestClose()} disabled={busy}>Cancel</button>
-                  <button type="submit" className="btn btn-primary" disabled={busy}>
+                <div className={cn("wizard-actions", styles.sourceActions)}>
+                  <Button type="button" variant="outline" onClick={() => void requestClose()} disabled={busy}>{project ? "Close" : "Cancel"}</Button>
+                  <Button type="submit" disabled={busy}>
                     {state.fetchStatus === "running" ? <Loader size={14} className="spin" /> : state.fetchStatus === "failed" ? <RefreshCw size={14} /> : <ArrowRight size={14} />}
-                    {state.fetchStatus === "running" ? (isGithub ? "Fetching..." : "Checking files...") : state.fetchStatus === "failed" ? "Retry" : "Continue"}
-                  </button>
+                    {sourceAction}
+                  </Button>
                 </div>
               </form>
             </WizardScreen>
@@ -873,6 +968,19 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
                   </div>
                 )}
               </Section>
+
+              {!project.branchParentId && <details className={styles.organize} onInvalidCapture={(event) => { event.currentTarget.open = true; }}>
+                <summary>Organization <span className="muted-text">(optional)</span></summary>
+                <form ref={organizationForm} className="grid gap-3 pt-3" onSubmit={(event) => void saveOrganization(event)}>
+                  <ProjectOrganizationFields group={state.groupName} onGroupChange={(groupName) => set({ groupName })}
+                    classification={state.classification} onClassificationChange={(classification) => set({ classification })} projects={projects} disabled={busy} />
+                  <div className="form-actions">
+                    <Button type="submit" variant="outline" size="sm" disabled={busy || !organizationChanged}>Save organization</Button>
+                  </div>
+                  {organizationFeedback && <p className={organizationFeedback.error ? "text-sm text-destructive" : "muted-text"}
+                    role={organizationFeedback.error ? "alert" : "status"}>{organizationFeedback.message}</p>}
+                </form>
+              </details>}
 
               <Section
                 title="Environment"
@@ -955,7 +1063,7 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
                   <Switch checked={!!domain && !state.useSsl} onCheckedChange={(allowHttp) => set({ useSsl: !allowHttp })} disabled={!domain || busy} />
                   <span>
                     <span><Lock size={12} />Allow non-secure HTTP</span>
-                    <span>{!domain ? "Set a domain to choose how it is served" : !state.useSsl ? "Serve this hostname over plain HTTP" : !state.sslReady ? "Set a certificate email in Host > Certbot before deploying" : "Stackport issues a certificate and redirects HTTP to HTTPS"}</span>
+                    <span>{!domain ? "Set a domain to choose how it is served" : !state.useSsl ? "Serve this hostname over plain HTTP" : !state.sslReady ? "Set an account email in Host > Certificates before deploying" : "Stackport issues a certificate and redirects HTTP to HTTPS"}</span>
                   </span>
                 </label>
               </Section>

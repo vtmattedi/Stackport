@@ -18,11 +18,12 @@ function isRestorable(rev: ProjectDeploymentRevision, active: ProjectDeploymentR
 
 /** Everything about past deploys in one place: what ran (and what started it), and the
  *  revisions Roll back can restore. */
-export function DeploymentsCard({ deploys, revisions, loading, rollingBack, onRollback }: {
+export function DeploymentsCard({ deploys, revisions, loading, rollingBack, disabled, onRollback }: {
   deploys: ProjectDeploy[];
   revisions: ProjectDeploymentRevision[];
   loading: boolean;
   rollingBack: boolean;
+  disabled: boolean;
   /** No target: the server's default (newest earlier revision not rolled back from). */
   onRollback: (target?: ProjectDeploymentRevision) => void;
 }) {
@@ -43,7 +44,7 @@ export function DeploymentsCard({ deploys, revisions, loading, rollingBack, onRo
           variant="outline"
           size="xs"
           onClick={() => onRollback()}
-          disabled={rollingBack || !canRollBack}
+          disabled={disabled || !canRollBack}
           title={canRollBack
             ? "Restore the newest earlier revision you haven't rolled back from, then redeploy"
             : "Needs an earlier successful revision to go back to. Use Restore on a revision to pick one explicitly"}
@@ -98,7 +99,7 @@ export function DeploymentsCard({ deploys, revisions, loading, rollingBack, onRo
                     variant="ghost"
                     size="xs"
                     onClick={() => onRollback(rev)}
-                    disabled={rollingBack}
+                    disabled={disabled}
                     aria-label={`Restore revision ${rev.commitSha?.slice(0, 7)}`}
                   >
                     Restore

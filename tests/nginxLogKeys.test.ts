@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseNginxContent, periodKeyOf } from "../src/modules/observability/routes/metrics";
+import { extractNginxEntries, parseNginxContent, periodKeyOf } from "../src/modules/observability/routes/metrics";
 
 function line(method: string, requestPath: string): string {
   const when = new Date().toUTCString();
@@ -25,4 +25,22 @@ test("only the real periods are accepted, not names every object inherits", () =
   assert.equal(periodKeyOf("7d"), "7d");
   assert.equal(periodKeyOf("30d"), "30d");
   for (const bad of ["constructor", "__proto__", "toString", "1y", undefined, ["7d"]]) assert.equal(periodKeyOf(bad), "24h");
+});
+
+test("console exclusion precedes summary aggregation and the recent sample limit", () => {
+  const log = [
+    `${line("GET", "/assets/select.js")} "site.example.test" 0.02`,
+    `${line("GET", "/api/overview")} "CONSOLE.example.test" 0.01`,
+    `${line("GET", "/api/actions/running")} "console.example.test" 0.01`,
+  ].join("\n");
+  const excluded = "console.example.test";
+  const aggregate = parseNginxContent(log, false, 24, new Set(), false, excluded);
+  assert.equal(aggregate.totalRequests, 1);
+  assert.deepEqual(aggregate.domains.map((row) => row.host), ["site.example.test"]);
+  const sample = extractNginxEntries(log, false, 24, new Set(), false, undefined, 1, excluded);
+  assert.deepEqual(sample.entries.map((entry) => entry.path), ["/assets/select.js"]);
+  assert.equal(sample.truncated, false);
+  const consoleOnly = extractNginxEntries(log, false, 24, new Set(), false, excluded, 2);
+  assert.equal(consoleOnly.entries.length, 2);
+  assert.equal(parseNginxContent(log, false, 24, new Set(), false).totalRequests, 3);
 });

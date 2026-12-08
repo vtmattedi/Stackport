@@ -1,5 +1,7 @@
 # Home dashboard layout
 
-At 1920×1080, a bounded canvas places the readiness overview and host meters alongside active conditions. Running actions occupy space only when there is something to show. Groups use a responsive grid with a compact status distribution. At mobile widths, the overview and groups stack in reading order. Group details expand in place without changing the scroll context or introducing a table.
+Home reports the local instance. When conditions are active, the list precedes the summary and links to the relevant project or host view. Running actions appear while there are actions to review. At 1920×1080, project cards share a responsive grid. At 384 CSS px, the cards stack and expand in place.
 
-A central readiness count with a segmented bar fits both widths and leaves room for explicit counts. A donut would use more height and require a legend on mobile, so group cards use the same segments with readable counts and show the affected projects first. In a stale snapshot the visible readiness count is unconfirmed and the segments and labels reflect that state.
+The project overview offers Group, Purpose, and Environment with a compact readiness bar and counts on each card. Filtered scope shows how many projects match. Host data, overall readiness, actions, and authorized alerts use the full local snapshot. A collapsed card still shows its affected count. Open in Projects carries the card's facet and any active filters, including missing values.
+
+Readiness becomes Unconfirmed when the runtime sample is stale. Organization changes can move a project between cards while the runtime sample retains its original age. The browser remembers Home's grouping, and a Projects link applies its grouping and filters ahead of saved view preferences.

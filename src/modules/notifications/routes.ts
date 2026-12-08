@@ -145,10 +145,15 @@ router.post("/test", async (_req, res) => {
   }
 });
 
-router.get("/logs", (_req, res) => {
+router.get("/logs", (req, res) => {
+  const channel = req.query["channel"];
+  if (channel !== undefined && channel !== "email" && channel !== "web_push") {
+    res.status(400).json({ error: "Choose email or web_push as the delivery channel." });
+    return;
+  }
   const rows = getDatabase()
-    .prepare("SELECT * FROM notification_logs ORDER BY julianday(sent_at) DESC, id DESC LIMIT 50")
-    .all() as { id: number; event_type: string; channel: string; recipient: string; subject: string;
+    .prepare("SELECT * FROM notification_logs WHERE ? IS NULL OR channel = ? ORDER BY julianday(sent_at) DESC, id DESC LIMIT 50")
+    .all(channel ?? null, channel ?? null) as { id: number; event_type: string; channel: string; recipient: string; subject: string;
       result: string; error_message: string | null; project_name: string | null; sent_at: string }[];
   res.json(rows.map((row) => ({ id: row.id, eventType: row.event_type, channel: row.channel,
     recipient: row.recipient, subject: row.subject, result: row.result, errorMessage: row.error_message,

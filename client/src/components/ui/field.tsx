@@ -5,7 +5,7 @@ import { Hint } from "./text"
 
 /**
  * A label, its control, and what to say about it. `hint` explains; `error` replaces the hint when something is wrong.
- * Pass the control's id as `htmlFor` so clicking the label focuses it.
+ * Pass the control's id as `htmlFor`. A hint or error is available at `${htmlFor}-help`.
  */
 function Field({ label, hint, error, htmlFor, optional, className, children }: {
   label: React.ReactNode
@@ -17,13 +17,14 @@ function Field({ label, hint, error, htmlFor, optional, className, children }: {
   children: React.ReactNode
 }) {
   return (
-    <div data-slot="field" className={cn("grid min-w-0 gap-1.5", className)}>
-      <label htmlFor={htmlFor} className="flex items-baseline gap-1.5 text-xs font-medium text-[var(--dim)]">
+    <div data-slot="field" className={cn("grid min-w-0 content-start gap-1.5", className)}>
+      <label htmlFor={htmlFor} className="flex flex-wrap items-baseline gap-x-1.5 text-xs font-medium text-[var(--dim)]">
         {label}
         {optional && <span className="font-normal opacity-80">(optional)</span>}
       </label>
       {children}
-      {error ? <Hint className="text-destructive">{error}</Hint> : hint ? <Hint>{hint}</Hint> : null}
+      {error ? <Hint id={htmlFor && `${htmlFor}-help`} role="alert" className="text-destructive">{error}</Hint>
+        : hint ? <Hint id={htmlFor && `${htmlFor}-help`}>{hint}</Hint> : null}
     </div>
   )
 }
@@ -37,7 +38,7 @@ function CheckRow({ control, title, hint, htmlFor, className }: {
   className?: string
 }) {
   return (
-    <label htmlFor={htmlFor} className={cn("flex cursor-pointer items-start gap-2.5 text-[13px] leading-snug", className)}>
+    <label htmlFor={htmlFor} className={cn("flex min-h-11 cursor-pointer items-start gap-2.5 text-[13px] leading-snug md:min-h-0", className)}>
       <span className="mt-0.5 flex shrink-0">{control}</span>
       <span className="grid gap-0.5">
         <span>{title}</span>

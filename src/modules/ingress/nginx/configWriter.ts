@@ -798,10 +798,14 @@ async function restoreBackup(backupPath: string | null): Promise<boolean> {
  *  reload can flip active/inactive either way. */
 let pendingApply: Promise<unknown> = Promise.resolve();
 
+function queueNginxOperation<T>(operation: () => Promise<T>): Promise<T> {
+  const result = pendingApply.then(operation).finally(invalidateNginxActiveStatus);
+  pendingApply = result.catch(() => undefined);
+  return result;
+}
+
 export function writeNginxConfig(): Promise<NginxApplyResult> {
-  const applied = pendingApply.then(writeNginxConfigImpl).finally(invalidateNginxActiveStatus);
-  pendingApply = applied.catch(() => undefined);
-  return applied;
+  return queueNginxOperation(writeNginxConfigImpl);
 }
 
 async function writeNginxConfigImpl(): Promise<NginxApplyResult> {
@@ -893,6 +897,24 @@ export async function testNginxConfig(): Promise<{ ok: boolean; output: string }
 
 export async function reloadNginx(): Promise<NginxApplyResult> {
   return writeNginxConfig();
+}
+
+/** Validate and reload the installed config under the same lock as an apply. */
+export function reloadCurrentNginxConfig(): Promise<{ ok: boolean; validationOk: boolean; output: string }> {
+  return queueNginxOperation(async () => {
+    const target = paths().target;
+    if (!(await fileExists(target))) return { ok: false, validationOk: false, output: `No generated config found at ${target}` };
+    const validation = await validateCurrentFile();
+    const validationOutput = (validation.stderr || validation.stdout).trim();
+    if (!validation.ok) return { ok: false, validationOk: false, output: validationOutput || "Nginx validation failed." };
+    const reload = await restartNginx();
+    const reloadOutput = (reload.stderr || reload.stdout).trim();
+    return {
+      ok: reload.ok,
+      validationOk: true,
+      output: [validationOutput, reloadOutput || (reload.ok ? "Nginx reloaded." : "Nginx reload failed.")].filter(Boolean).join("\n"),
+    };
+  });
 }
 
 export async function getNginxLayerStatus(): Promise<NginxLayerStatus> {

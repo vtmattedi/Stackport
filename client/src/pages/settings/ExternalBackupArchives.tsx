@@ -7,9 +7,9 @@ import { Button } from "../../components/ui/button";
 import { Stack } from "../../components/ui/stack";
 import { Hint } from "../../components/ui/text";
 
-export function ExternalBackupArchives({ provider, location, revision, refreshConnection, busy = false, onCheck, canCheck = false }: {
+export function ExternalBackupArchives({ provider, location, revision, refreshConnection, busy = false, onSelect }: {
   provider: string; location: string; revision: string; refreshConnection: () => Promise<unknown>;
-  busy?: boolean; onCheck?: (key: string, revision: string) => void; canCheck?: boolean;
+  busy?: boolean; onSelect?: (key: string, revision: string) => void;
 }) {
   const [objects, setObjects] = useState<RemoteBackupObject[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -47,8 +47,8 @@ export function ExternalBackupArchives({ provider, location, revision, refreshCo
     {objects?.map((object) => <div key={object.key} className="flex flex-wrap items-center gap-2 rounded border border-[var(--border)] p-2 text-sm">
       <span className="min-w-0 break-all">{object.key}</span>
       {object.modifiedAt && <Hint>{new Date(object.modifiedAt).toLocaleString()}</Hint>}
-      {onCheck && <Button type="button" variant="outline" size="sm" disabled={busy || !canCheck} onClick={() => onCheck(object.key, revision)}>Check backup</Button>}
-      <Button asChild variant="ghost" size="sm"><a href={api.externalBackupDownloadUrl(provider, object.key, revision)} download><Download size={14} />Download</a></Button>
+      {onSelect && <Button type="button" variant="outline" disabled={busy} onClick={() => onSelect(object.key, revision)}>Select backup</Button>}
+      <Button asChild variant="ghost"><a href={api.externalBackupDownloadUrl(provider, object.key, revision)} download><Download size={14} />Download</a></Button>
     </div>)}
     {cursor && <div><Button type="button" variant="outline" size="sm" disabled={listing || busy} onClick={() => void list(cursor)}>Load more</Button></div>}
   </Stack>;

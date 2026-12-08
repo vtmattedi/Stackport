@@ -1,8 +1,7 @@
-// The select and its refresh button are one control: they never wrap apart,
-// even inside rows that wrap (Domains & ports).
+// Keep the select and refresh button together on narrow screens.
 .root {
   flex: 1;
-  min-width: 220px;
+  min-width: 0;
   display: grid;
   gap: 4px;
 }

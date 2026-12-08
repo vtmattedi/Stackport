@@ -13,6 +13,7 @@ export interface AuditEntry {
 }
 
 export interface AuditQuery {
+  q?: string;
   actor?: string;
   action?: string;
   target?: string;
@@ -153,9 +154,11 @@ export function queryAuditEntries(query: AuditQuery = {}): AuditResult {
   const page = Math.max(query.page ?? 1, 1);
   const fromTime = parseTime(query.from);
   const toTime = parseTime(query.to);
+  const terms = (query.q ?? "").toLowerCase().split(/\s+/).filter(Boolean);
   const filtered = store.filter((entry) => {
     const entryTime = Date.parse(entry.ts);
-    return includesFilter(entry.actor, query.actor) &&
+    return terms.every((term) => [entry.actor, entry.action, entry.target].some((field) => includesFilter(field, term))) &&
+      includesFilter(entry.actor, query.actor) &&
       includesFilter(entry.action, query.action) &&
       includesFilter(entry.target, query.target) &&
       (fromTime === null || (Number.isFinite(entryTime) && entryTime >= fromTime)) &&

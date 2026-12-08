@@ -16,6 +16,7 @@ function getPositiveInteger(value: unknown): number | undefined {
 
 router.get("/", requireAuth, (req: Request, res: Response): void => {
   res.json(queryAuditEntries({
+    q: getQueryString(req.query["q"]),
     actor: getQueryString(req.query["actor"]),
     action: getQueryString(req.query["action"]),
     target: getQueryString(req.query["target"]),

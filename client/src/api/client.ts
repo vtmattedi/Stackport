@@ -5,6 +5,8 @@ import type {
   ComposePolicyResult,
   AuditLogResult,
   Project,
+  OrganizationBatchInput,
+  OrganizationBatchResult,
   DeployTrigger,
   DeployTriggerResult,
   ProjectWebhookInfo,
@@ -21,6 +23,7 @@ import type {
   ProjectRepoFolderScanResult,
   ProjectEnvFile,
   Credential,
+  VaultCredential,
   SystemData,
   ComposeActionResult,
   DockerContainerLogsResult,
@@ -360,6 +363,7 @@ export const api = {
   renameRepoFolder: (projectId: number, folder: string) =>
     request<{ ok: boolean; message: string }>("/projects/repo-folder-scan/rename", { method: "POST", body: JSON.stringify({ projectId, folder }), headers: { "Content-Type": "application/json" } }),
   getProject: (id: number) => request<Project>(`/projects/${id}`),
+  updateOrganizationBatch: (input: OrganizationBatchInput) => request<OrganizationBatchResult>("/projects/organization/batch", { method: "POST", body: JSON.stringify(input) }),
   /** `githubApp` creates the project from a repository the GitHub App can use, bound by id, with no token. */
   createProject: (data: Omit<Partial<Project>, "id" | "createdAt" | "updatedAt" | "lastStatus" | "lastResponseMs" | "lastCheckedAt"> & { deferDefaultHostname?: boolean; githubApp?: { installationId: number; repositoryId: number } }) =>
     request<Project>("/projects", { method: "POST", body: JSON.stringify(data) }),
@@ -483,8 +487,8 @@ export const api = {
   },
   clearProjectActionLogs: (projectId: number) =>
     request<{ deleted: number }>(`/projects/${projectId}/action-logs`, { method: "DELETE" }),
-  cancelProjectAction: (projectId: number) =>
-    request<{ ok: boolean }>(`/projects/${projectId}/actions/cancel`, { method: "POST" }),
+  cancelProjectAction: (projectId: number, actionId: string) =>
+    request<{ ok: boolean }>(`/projects/${projectId}/actions/cancel`, { method: "POST", body: JSON.stringify({ actionId }) }),
   listBranchDeployments: (projectId: number) =>
     request<(Project & { domains: ProjectDomain[] })[]>(`/projects/${projectId}/branch-deployments`),
   createBranchDeployment: (projectId: number, input: { branch: string; env: "shared" | "separate"; commentOnPullRequest: boolean }) =>
@@ -530,6 +534,7 @@ export const api = {
 
   // Credentials
   listCredentials: () => request<Credential[]>("/credentials"),
+  listVaultCredentials: () => request<VaultCredential[]>("/credentials?include=usage"),
   createCredential: (data: { type: "github" | "webhook" | "api_key" | "backblaze_b2" | "hostinger"; alias: string; username?: string; headerName?: string; secret: string; description?: string }) =>
     request<Credential>("/credentials", { method: "POST", body: JSON.stringify(data) }),
   setDefaultCredential: (id: number) =>
@@ -560,7 +565,8 @@ export const api = {
     request<{ entries: GithubScanEntry[]; truncated: boolean; warning: string }>("/github-app/import/scan", { method: "POST", body: JSON.stringify({ installationId }) }),
   importGithubRepositories: (installationId: number, repositoryIds: number[]) =>
     request<{ outcomes: GithubImportOutcome[] }>("/github-app/import", { method: "POST", body: JSON.stringify({ installationId, repositoryIds }) }),
-  getGithubDeliveries: () => request<{ deliveries: GithubDelivery[] }>("/github-app/deliveries"),
+  getGithubDeliveries: (binding?: { installationId: number; repositoryId: number }) =>
+    request<{ deliveries: GithubDelivery[] }>(`/github-app/deliveries${buildQuery(binding ?? {})}`),
   replayGithubDelivery: (deliveryId: string) =>
     request<{ status: string; deliveries: GithubDelivery[] }>(`/github-app/deliveries/${encodeURIComponent(deliveryId)}/replay`, { method: "POST" }),
   getGithubRepositories: () =>
@@ -568,7 +574,7 @@ export const api = {
   inspectGithubRepository: (installationId: number, repositoryId: number, branch: string) =>
     request<GithubRepositoryInspection>(`/github-app/repositories/${repositoryId}/inspect?installationId=${installationId}&branch=${encodeURIComponent(branch)}`),
   setProjectGithubAuth: (projectId: number, input: { mode: "app" | "token"; installationId?: number; repositoryId?: number }) =>
-    request<{ githubAuthMode: "app" | null }>(`/projects/${projectId}/github-auth`, { method: "PUT", body: JSON.stringify(input) }),
+    request<{ githubAuthMode: "app" | null; githubInstallationId?: number; githubRepositoryId?: number }>(`/projects/${projectId}/github-auth`, { method: "PUT", body: JSON.stringify(input) }),
   renameProjectHostname: (projectId: number, domainId: number, input: { domain?: string; managedDomainId?: number; label?: string; canonical?: "apex" | "www"; allowHttp: boolean }) =>
     requestActionStart(`/projects/${projectId}/domains/${domainId}/rename`, { method: "POST", body: JSON.stringify({ ...input, background: true }) }),
   getManagedDomains: () => request<{ domains: ManagedDomain[] }>("/domains"),
@@ -593,8 +599,8 @@ export const api = {
   getProjectIngressHealth: (projectId: number) => request<IngressHealth>(`/projects/${projectId}/ingress-health`),
   getNetworkHeadroom: () => request<NetworkHeadroom>("/system/network-headroom"),
   getNetworks: () => request<NetworkOverview>("/system/networks"),
-  removeNetworks: (names: string[]) =>
-    request<{ results: NetworkRemoval[] }>("/system/networks/remove", { method: "POST", body: JSON.stringify({ names }) }),
+  removeNetworks: (names: string[], expectedNetworkIds?: string[]) =>
+    request<{ results: NetworkRemoval[] }>("/system/networks/remove", { method: "POST", body: JSON.stringify({ names, expectedNetworkIds }) }),
   getPower: () => request<{ state: PowerState; preflight: PowerPreflight }>("/system/power"),
   rebootHost: (input: { delayMinutes: number; confirm: string; interruptActions: boolean }) =>
     request<{ state: PowerState; preflight: PowerPreflight }>("/system/power/reboot", { method: "POST", body: JSON.stringify(input) }),
@@ -608,7 +614,7 @@ export const api = {
   getDockerStorageThresholds: () => request<DockerStorageThresholds>("/system/docker/storage-thresholds"),
   updateDockerStorageThresholds: (thresholds: DockerStorageThresholds) =>
     request<DockerStorageThresholds>("/system/docker/storage-thresholds", { method: "PUT", body: JSON.stringify(thresholds) }),
-  reloadNginx: () => request<{ ok: boolean; output: string }>("/system/nginx/reload", { method: "POST" }),
+  reloadNginx: () => request<{ ok: boolean; output: string; validationOk?: boolean }>("/system/nginx/reload", { method: "POST", body: JSON.stringify({ current: true }) }),
   applyNginx: () => requestActionStart("/system/nginx/apply"),
   updateNginxAppConfig: (data: { enabled: boolean; domain: string; allowHttp: boolean }) =>
     requestActionStart("/system/nginx/app", { method: "PUT", body: JSON.stringify(data) }),
@@ -657,7 +663,8 @@ export const api = {
     toAddress?: string;
   }) => request<NotificationConfig>("/notifications", { method: "PUT", body: JSON.stringify(data) }),
   testNotification: () => request<{ ok: boolean }>("/notifications/test", { method: "POST" }),
-  getNotificationLogs: () => request<NotificationLogEntry[]>("/notifications/logs"),
+  getNotificationLogs: (channel?: NotificationLogEntry["channel"]) =>
+    request<NotificationLogEntry[]>(`/notifications/logs${channel ? `?${new URLSearchParams({ channel })}` : ""}`),
   getPushConfig: () => request<PushConfig>("/notifications/push/config"),
   getPushStatus: () => request<PushStatus>("/notifications/push/status"),
   resolvePushBrowser: (data: PushSubscriptionJSON) => request<PushBrowser | null>("/notifications/push/subscriptions/resolve", { method: "POST", body: JSON.stringify(data) }),
@@ -673,9 +680,9 @@ export const api = {
 
   // Metrics
   getMetrics: (days?: number, projectIds?: number[], hours?: number) => request<MetricsData>(`/metrics${buildQuery({ days: days ?? "", hours: hours ?? "", projects: projectIds?.join(",") ?? "" })}`),
-  getNginxMetrics: (params?: { period?: string; excludeServerIp?: boolean; excludeHealthChecks?: boolean }) =>
+  getNginxMetrics: (params?: { period?: string; excludeServerIp?: boolean; excludeHealthChecks?: boolean; excludeHost?: string }) =>
     request<NginxMetrics>(`/metrics/nginx${buildQuery(params ?? {})}`),
-  getNginxLogEntries: (params?: { period?: string; excludeServerIp?: boolean; excludeHealthChecks?: boolean; host?: string; limit?: number }) =>
+  getNginxLogEntries: (params?: { period?: string; excludeServerIp?: boolean; excludeHealthChecks?: boolean; excludeHost?: string; host?: string; limit?: number }) =>
     request<NginxLogEntriesResult>(`/metrics/nginx/requests${buildQuery(params ?? {})}`),
   clearNginxLogs: () => request<{ ok: boolean }>("/metrics/nginx/clear", { method: "POST" }),
 

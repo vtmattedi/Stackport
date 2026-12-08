@@ -150,7 +150,7 @@ const Login: FC = () => {
 
         {mode === "login" && (
           <>
-            <p className={styles.loginSub}>Use your administrator account.</p>
+            <p className={styles.loginSub}>Administrator access · <strong>{window.location.host}</strong></p>
             {error && <div className="alert alert-error">{error}</div>}
             {notice && <div className="alert alert-success">{notice}</div>}
             <form onSubmit={handleSubmit}>

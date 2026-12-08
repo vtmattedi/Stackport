@@ -2,7 +2,7 @@ import { logger } from "../../../shared/logger";
 import type { EncryptionTask, MigrationJob, MigrationMode } from "./types";
 import { reencryptSecretsMigration } from "./reencryptSecrets";
 
-/** The maintenance tasks an admin runs from Settings > Encryption. Order is the order shown on the page. */
+/** Maintenance tasks shown under Account > Key rotation, in display order. */
 export const ENCRYPTION_TASKS: EncryptionTask[] = [reencryptSecretsMigration];
 
 const idle = (): MigrationJob => ({ state: "idle", mode: null, startedAt: null, finishedAt: null, report: null, error: null });

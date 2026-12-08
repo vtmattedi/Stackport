@@ -3,6 +3,7 @@ import { Squircle, Info, Loader } from "lucide-react";
 import { CHART_TOOLTIP_STYLE } from "../../lib/charts";
 import { cn } from "../../lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../components/ui/tooltip";
+import { TimeAgo } from "../../components/TimeAgo";
 import styles from "./Insights.module.scss";
 import type { LogCoverage } from "../../api/types";
 
@@ -66,6 +67,13 @@ export function formatHourBucket(ts: React.ReactNode): string {
 export function formatClock(iso: string): string {
   const d = new Date(iso);
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
+}
+
+export function TrafficFreshness({ fetchedAt, latest }: { fetchedAt: number | null; latest?: string }) {
+  if (!fetchedAt) return null;
+  return <p className={styles.metaLine}>
+    Loaded <TimeAgo ts={new Date(fetchedAt).toISOString()} />{latest && <> · latest sampled request <TimeAgo ts={latest} /></>}
+  </p>;
 }
 
 // ── Chart chrome ─────────────────────────────────────────────────────────

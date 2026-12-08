@@ -99,18 +99,17 @@ export default function MaintenanceSection() {
   }
 
   return (
-        <div className="card">
-          <div className="card-title">
-            <FolderSearch size={12} />Repo Folder Scan
+        <section className="card" aria-labelledby="repo-folders-heading">
+          <h3 id="repo-folders-heading" className="card-title"><FolderSearch size={12} />Deploy folders</h3>
+          <div className="form-actions mb-3">
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              style={{ marginLeft: "auto" }}
               onClick={() => void handleRepoScan()}
               disabled={scanning}
             >
               {scanning ? <Loader size={13} className="spin" /> : <FolderSearch size={13} />}
-              Scan repos
+              Scan deploy folders
             </button>
           </div>
           {scanError && <div className="alert alert-error">{scanError}</div>}
@@ -131,7 +130,7 @@ export default function MaintenanceSection() {
                 <div>
                   <div className="card-title" style={{ marginBottom: 8 }}>Projects missing expected folder</div>
                   <div className="table-wrap">
-                    <table>
+                    <table role="table" className="record-table">
                       <thead>
                         <tr>
                           <th>Project</th>
@@ -143,8 +142,8 @@ export default function MaintenanceSection() {
                         {repoScan.missingProjectFolders.map((item) => (
                           <tr key={item.projectId}>
                             <td><Link className="ext-link" to={`/projects/${item.projectId}`}>{item.name}</Link></td>
-                            <td>{item.githubRepo ? <span className="mono">{item.githubRepo}</span> : <span className="muted-text">Not set</span>}</td>
-                            <td><span className="mono">{item.expectedFolder}</span></td>
+                            <td data-label="Repository">{item.githubRepo ? <span className="mono wrap-anywhere">{item.githubRepo}</span> : <span className="muted-text">Not set</span>}</td>
+                            <td data-label="Expected folder"><span className="mono wrap-anywhere">{item.expectedFolder}</span></td>
                           </tr>
                         ))}
                       </tbody>
@@ -156,7 +155,7 @@ export default function MaintenanceSection() {
                 <div>
                   <div className="card-title" style={{ marginBottom: 8 }}>Folders without a project</div>
                   <div className="table-wrap">
-                    <table>
+                    <table role="table" className="record-table">
                       <thead>
                         <tr>
                           <th>Folder</th>
@@ -169,8 +168,8 @@ export default function MaintenanceSection() {
                         {repoScan.orphanFolders.map((item) => (
                           <tr key={item.path}>
                             <td><span className="mono">{item.folder}</span></td>
-                            <td>{folderStatusLabel(item.status)}</td>
-                            <td><span className="mono">{item.path}</span></td>
+                            <td data-label="Status">{folderStatusLabel(item.status)}</td>
+                            <td data-label="Path"><span className="mono wrap-anywhere">{item.path}</span></td>
                             <td>
                               <button
                                 type="button"
@@ -180,7 +179,7 @@ export default function MaintenanceSection() {
                                 onClick={() => void handleCleanupOrphanFolder(item.path, item.folder, item.hasCompose)}
                               >
                                 {cleaningFolder === item.path ? <Loader size={12} className="spin" /> : <Eraser size={12} />}
-                                Clean up
+                                Review deletion
                               </button>
                             </td>
                           </tr>
@@ -194,7 +193,7 @@ export default function MaintenanceSection() {
                 <div>
                   <div className="card-title" style={{ marginBottom: 8 }}>Folder name mismatches</div>
                   <div className="table-wrap">
-                    <table>
+                    <table role="table" className="record-table">
                       <thead>
                         <tr>
                           <th>Folder</th>
@@ -207,8 +206,8 @@ export default function MaintenanceSection() {
                         {repoScan.nameMismatches.map((item) => (
                           <tr key={item.path}>
                             <td><span className="mono">{item.folder}</span></td>
-                            <td>{item.projectId ? <Link className="ext-link" to={`/projects/${item.projectId}`}>{item.projectName}</Link> : <span className="muted-text">Not found</span>}</td>
-                            <td><span className="mono">{item.expectedFolder}</span></td>
+                            <td data-label="Project">{item.projectId ? <Link className="ext-link" to={`/projects/${item.projectId}`}>{item.projectName}</Link> : <span className="muted-text">Not found</span>}</td>
+                            <td data-label="Expected folder"><span className="mono wrap-anywhere">{item.expectedFolder}</span></td>
                             <td>
                               {item.projectId && item.expectedFolder && (
                                 <button
@@ -219,7 +218,7 @@ export default function MaintenanceSection() {
                                   onClick={() => void handleRenameMismatchFolder(item.projectId as number, item.folder, item.expectedFolder as string)}
                                 >
                                   {renamingFolder === item.folder ? <Loader size={12} className="spin" /> : <RefreshCw size={12} />}
-                                  Fix
+                                  Review rename
                                 </button>
                               )}
                             </td>
@@ -234,6 +233,6 @@ export default function MaintenanceSection() {
           ) : (
             <div className="muted-text">Scan the deploy root for folders that do not line up with saved projects.</div>
           )}
-        </div>
+        </section>
   );
 }

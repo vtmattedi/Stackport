@@ -54,7 +54,11 @@ export function AppSelect({
   return (
     <Select
       value={toRadixValue(value)}
-      onValueChange={(nextValue) => onValueChange?.(fromRadixValue(nextValue))}
+      onValueChange={(nextValue) => {
+        // Radix's hidden form select can emit an empty value while async options mount.
+        // An intentional empty selection always uses EMPTY_VALUE.
+        if (nextValue) onValueChange?.(fromRadixValue(nextValue));
+      }}
       disabled={disabled}
     >
       <SelectTrigger id={id} size={size} className={cn("app-select-trigger", triggerClassName, className)}>

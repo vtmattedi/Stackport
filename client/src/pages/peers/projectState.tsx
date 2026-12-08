@@ -11,5 +11,5 @@ const STATE: Record<RemoteProjectState, { label: string; variant: "default" | "s
 
 export function ProjectStateBadge({ state }: { state: RemoteProjectState | undefined }) {
   const entry = state ? STATE[state] : undefined;
-  return entry ? <Badge variant={entry.variant}>{entry.label}</Badge> : <Badge variant="outline">Unknown</Badge>;
+  return entry ? <Badge variant={entry.variant}>{entry.label}</Badge> : <Badge variant="outline">Unconfirmed</Badge>;
 }

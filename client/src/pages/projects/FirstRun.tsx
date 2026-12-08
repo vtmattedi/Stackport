@@ -8,8 +8,7 @@ import { Hint, Prose } from "../../components/ui/text";
 
 interface Readiness { domain: boolean; github: boolean }
 
-/** What an empty Projects page says instead of "No projects yet": the few things that make the first project go smoothly, each with
- *  whether it is already done. Only the base domain is needed; the GitHub App is the easy way to pick a repository. */
+/** Setup links for the first project, with their current status. */
 export function FirstRun({ onAdd }: { onAdd: () => void }) {
   const [ready, setReady] = useState<Readiness | null>(null);
 
@@ -29,14 +28,12 @@ export function FirstRun({ onAdd }: { onAdd: () => void }) {
     {
       done: ready?.domain ?? false,
       title: "Add a base domain",
-      text: <>A project is routed to a base domain you point at this server, or a subdomain of one. <Link className="ext-link" to="/settings/domains">Settings &gt; Domains</Link></>,
-      needed: true,
+      text: <>Set up a base domain when the project needs a public hostname. <Link className="ext-link" to="/settings/domains">Open Domains</Link></>,
     },
     {
       done: ready?.github ?? false,
       title: "Connect GitHub",
-      text: <>Lets you pick a repository from a list, with short-lived tokens. You can skip it and use a token or upload files. <Link className="ext-link" to="/settings/github">Settings &gt; GitHub</Link></>,
-      needed: false,
+      text: <>Pick a repository with the GitHub App, use a repository link, or upload files. <Link className="ext-link" to="/settings/github">Open source control settings</Link></>,
     },
   ];
 
@@ -51,7 +48,7 @@ export function FirstRun({ onAdd }: { onAdd: () => void }) {
           <li key={step.title} className="flex items-start gap-3">
             <span className={step.done ? "mt-0.5 text-[var(--success)]" : "mt-0.5 text-[var(--dim)]"}>{step.done ? <CheckCircle size={16} /> : <Circle size={16} />}</span>
             <div className="grid gap-0.5">
-              <span className="text-[13px] font-medium">{step.title}{!step.needed && <span className="ml-2 text-xs font-normal text-[var(--dim)]">optional</span>}</span>
+              <span className="text-[13px] font-medium">{step.title}<span className="ml-2 text-xs font-normal text-[var(--dim)]">optional</span></span>
               <Hint>{step.text}</Hint>
             </div>
           </li>

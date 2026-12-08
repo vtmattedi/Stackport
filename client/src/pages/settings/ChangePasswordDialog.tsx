@@ -6,7 +6,7 @@ import { notify } from "../../lib/notify";
 import { cn } from "../../lib/utils";
 import styles from "../Settings.module.scss";
 
-/** Modal form for the admin password, opened from Settings > General. */
+/** Modal form for the admin password, opened from Settings > Account. */
 export function ChangePasswordDialog({ onClose }: { onClose: () => void }) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
@@ -64,9 +64,10 @@ export function ChangePasswordDialog({ onClose }: { onClose: () => void }) {
 
         <div className={styles.settingsForm}>
           <div className="field">
-            <label>Current password</label>
+            <label htmlFor="current-admin-password">Current password</label>
             <div className={styles.inputWithIcon}>
               <input
+                id="current-admin-password"
                 type={showCurrent ? "text" : "password"}
                 value={current}
                 onChange={(e) => setCurrent(e.target.value)}
@@ -81,9 +82,10 @@ export function ChangePasswordDialog({ onClose }: { onClose: () => void }) {
           </div>
 
           <div className="field">
-            <label>New password</label>
+            <label htmlFor="new-admin-password">New password</label>
             <div className={styles.inputWithIcon}>
               <input
+                id="new-admin-password"
                 type={showNext ? "text" : "password"}
                 value={next}
                 onChange={(e) => setNext(e.target.value)}
@@ -97,8 +99,9 @@ export function ChangePasswordDialog({ onClose }: { onClose: () => void }) {
           </div>
 
           <div className="field">
-            <label>Confirm new password</label>
+            <label htmlFor="confirm-admin-password">Confirm new password</label>
             <input
+              id="confirm-admin-password"
               type="password"
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}

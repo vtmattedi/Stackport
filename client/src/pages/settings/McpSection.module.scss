@@ -1,18 +1,22 @@
-/* Create-token form: one row that wraps, instead of full-width stacked fields. */
 .create-form {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 12px;
-  margin-top: 12px;
 }
 .create-name { flex: 1 1 260px; min-width: 0; }
 
-.explorer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 12px 0; }
+.explorer-bar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; }
 .explorer-search { flex: 1 1 240px; min-width: 0; }
 .filters { display: flex; flex-wrap: wrap; gap: 6px; }
-.filter { font-size: 12px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--dim); cursor: pointer; }
+.choice-label { flex-basis: 100%; font-size: 12px; font-weight: 500; color: var(--dim); }
+.filter { font-size: 12px; min-height: 34px; padding: 4px 12px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--dim); cursor: pointer; }
 .filter[aria-pressed="true"] { color: var(--text, inherit); border-color: var(--accent, currentColor); background: rgba(99, 102, 241, 0.12); }
+.filter:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+@media (max-width: 767px) {
+  .filter { min-height: 44px; }
+}
 
 .tools { display: grid; gap: 8px; }
 .params { width: 100%; border-collapse: collapse; font-size: 13px; }

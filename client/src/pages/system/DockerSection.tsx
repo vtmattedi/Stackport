@@ -1,16 +1,16 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Box, ChevronDown, ChevronRight, FileText, Hammer, Layers, Loader, Play, Radio, Square, SquareTerminal } from "lucide-react";
 import { api, ApiError } from "../../api/client";
 import type { ComposeStack, ContainerInfo, Project } from "../../api/types";
 import { ListFilter } from "../../components/ListFilter";
+import { useConfirm } from "../../components/ConfirmDialog";
 import { ServiceError } from "../../components/ServiceError";
 import { StatusChip } from "../../components/StatusChip";
 import { SubShellSectionHeader } from "../../components/SubShell";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
 import { Stack } from "../../components/ui/stack";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "../../components/ui/tabs";
 import { Hint } from "../../components/ui/text";
 import { useSystem } from "../../context/SystemContext";
@@ -60,7 +60,7 @@ function StateBadge({ state }: { state: string }) {
   return <span className={cn(styles.stateDot, tone)} title={state} />;
 }
 
-function ContainerTable({ containers }: { containers: ContainerInfo[] }) {
+function ContainerList({ containers }: { containers: ContainerInfo[] }) {
   const [loadingLogsId, setLoadingLogsId] = useState<string | null>(null);
   const [logsResult, setLogsResult] = useState<{ container: ContainerInfo; lines: number; ok: boolean; output: string } | null>(null);
   const [shellContainer, setShellContainer] = useState<ContainerInfo | null>(null);
@@ -82,53 +82,39 @@ function ContainerTable({ containers }: { containers: ContainerInfo[] }) {
   if (containers.length === 0) return <div className={styles.compactEmpty}>No containers.</div>;
   return (
     <>
-      <Table className={styles.containerTable}>
-        <TableHeader>
-          <TableRow>
-            <TableHead>State</TableHead>
-            <TableHead>Service / Name</TableHead>
-            <TableHead>Image</TableHead>
-            <TableHead>Status</TableHead>
-            <TableHead>CPU%</TableHead>
-            <TableHead>Mem</TableHead>
-            <TableHead>Mem%</TableHead>
-            <TableHead>Ports</TableHead>
-            <TableHead className={styles.actionsHead}>Actions</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
+      <ul className={styles.containerList} aria-label="Containers">
           {containers.map((c) => (
-            <TableRow key={c.id} className={cn(c.state !== "running" && styles.dimmedRow)}>
-              <TableCell>
-                <StateBadge state={c.state} />
-                <span className="mono" style={{ fontSize: "0.9em" }}>{c.state}</span>
-              </TableCell>
-              <TableCell>
-                <span className="mono">{c.service ?? c.name}</span>
-                {c.service && <span style={{ color: "var(--dim)", fontSize: "0.8em", marginLeft: 4 }}>({c.name})</span>}
-              </TableCell>
-              <TableCell className="mono">{c.image}</TableCell>
-              <TableCell>{c.status}</TableCell>
-              <TableCell className="mono">{c.stats?.cpu ?? "—"}</TableCell>
-              <TableCell className="mono">{c.stats?.mem ?? "—"}</TableCell>
-              <TableCell className="mono">{c.stats?.memPerc ?? "—"}</TableCell>
-              <TableCell className={cn("mono", styles.portsCell)}>{c.ports || "—"}</TableCell>
-              <TableCell>
-                <Button type="button" variant="ghost" size="icon-xs" onClick={() => void viewLogs(c)} disabled={loadingLogsId !== null} title={`View ${c.name} logs`} aria-label={`View ${c.name} logs`}>
-                  {loadingLogsId === c.id ? <Loader size={12} className="spin" /> : <FileText size={12} />}
+            <li key={c.id} className={styles.containerRecord}>
+              <div>
+                <h4 className="mono text-sm font-semibold">{c.service ?? c.name}</h4>
+                <div className={styles.containerStatus}><StateBadge state={c.state} />{c.status || c.state}</div>
+                {c.healthCheckIgnored && <Hint>Excluded from project health</Hint>}
+              </div>
+              <div className="form-actions" aria-label={`Tools for ${c.name}`} role="group">
+                <Button type="button" variant="outline" size="sm" onClick={() => void viewLogs(c)} disabled={loadingLogsId !== null} aria-label={`View ${c.name} logs`}>
+                  {loadingLogsId === c.id ? <Loader size={12} className="spin" /> : <FileText size={12} />} Logs
                 </Button>
-                <Button type="button" variant="ghost" size="icon-xs" onClick={() => setShellContainer(c)} disabled={c.state !== "running"}
-                  title={c.state === "running" ? `Open shell in ${c.name}` : "Container must be running to open a shell"} aria-label={`Open shell in ${c.name}`}>
-                  <SquareTerminal size={12} />
+                <Button type="button" variant="outline" size="sm" onClick={() => setLogStreamContainer(c)} aria-label={`Live logs for ${c.name}`}>
+                  <Radio size={12} /> Live logs
                 </Button>
-                <Button type="button" variant="ghost" size="icon-xs" onClick={() => setLogStreamContainer(c)} title={`Live logs for ${c.name}`} aria-label={`Live logs for ${c.name}`}>
-                  <Radio size={12} />
+                <Button type="button" variant="outline" size="sm" onClick={() => setShellContainer(c)} disabled={c.state !== "running"}
+                  title={c.state === "running" ? undefined : "Start the container to open a shell"} aria-label={`Open shell in ${c.name}`}>
+                  <SquareTerminal size={12} /> Shell
                 </Button>
-              </TableCell>
-            </TableRow>
+              </div>
+              <details className={styles.containerDetails}>
+                <summary>Container details</summary>
+                <dl>
+                  {c.service && <div><dt>Name</dt><dd className="mono">{c.name}</dd></div>}
+                  <div><dt>Image</dt><dd className="mono">{c.image}</dd></div>
+                  <div><dt>CPU</dt><dd>{c.stats?.cpu ?? "Unavailable"}</dd></div>
+                  <div><dt>Memory</dt><dd>{c.stats?.mem ?? "Unavailable"}{c.stats?.memPerc ? ` (${c.stats.memPerc})` : ""}</dd></div>
+                  <div><dt>Ports</dt><dd className="mono">{c.ports || "None"}</dd></div>
+                </dl>
+              </details>
+            </li>
           ))}
-        </TableBody>
-      </Table>
+      </ul>
       {logsResult && (
         <div className={styles.containerLogs}>
           <div className={styles.resultHeader}>
@@ -145,13 +131,11 @@ function ContainerTable({ containers }: { containers: ContainerInfo[] }) {
   );
 }
 
-/** One Compose stack: its state on one line, its containers when opened. A Stackport project's stack links to the project (its Compose
- *  up, stop and build live there); a stack that is not a project's keeps those buttons here. */
-function StackRow({ stack, project, matched, onAction, activeOp, result, onDismissResult, open, onToggle }: {
+/** Container tools are available here. Managed stacks keep their lifecycle controls on the project page. */
+function StackRow({ stack, project, matches, onAction, activeOp, result, onDismissResult, open, onToggle }: {
   stack: ComposeStack;
   project: Project | null;
-  /** What the search matched inside a project's stack: a project's containers are shown on its own page, so the row only says which ones matched. */
-  matched: string[];
+  matches: ContainerInfo[];
   onAction: (stack: string, action: ComposeOp) => Promise<void>;
   activeOp: ComposeOp | null;
   result: Result | null;
@@ -168,24 +152,24 @@ function StackRow({ stack, project, matched, onAction, activeOp, result, onDismi
   return (
     <Card className={styles.stackCard}>
       <CardHeader className={styles.stackHeader}>
-        {!project && (
-          <Button type="button" variant="ghost" size="icon-xs" onClick={onToggle} title={open ? "Collapse" : "Expand"} aria-expanded={open} aria-label={`${open ? "Collapse" : "Expand"} ${stack.name}`}>
+        <CardTitle className={cn("mono", styles.stackTitle)}>
+          <button type="button" className={styles.stackToggle} onClick={onToggle} aria-expanded={open} aria-label={`${open ? "Collapse" : "Expand"} ${project?.name ?? stack.name}`}>
             {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-          </Button>
-        )}
-        <CardTitle className={cn("mono", styles.stackTitle)}>{project ? project.name : stack.name}</CardTitle>
+            {project?.name ?? stack.name}
+          </button>
+        </CardTitle>
         <StatusChip ok={allRunning} labels={[`${runningCount}/${totalCount} running`, anyRunning ? `${runningCount}/${totalCount} running` : "stopped"]} />
         {!project && stack.configFiles[0] && <span className={cn("mono", styles.stackPath)}>{stack.configFiles[0]}</span>}
-        <div className={cn("row-actions", styles.stackActions)}>
+        <div className={cn("form-actions", styles.stackActions)}>
           {project ? (
             <Button type="button" variant="outline" size="xs" asChild><Link to={`/projects/${project.id}`}>Open project</Link></Button>
           ) : (
             <>
               <Button type="button" variant="outline" size="xs" className={styles.successButton} onClick={() => void onAction(stack.name, "up")} disabled={busy} title="docker compose up">
-                {activeOp === "up" ? <Loader size={12} className="spin" /> : <Play size={12} />}Up
+                {activeOp === "up" ? <Loader size={12} className="spin" /> : <Play size={12} />}Start
               </Button>
               <Button type="button" variant="outline" size="xs" className={styles.dangerButton} onClick={() => void onAction(stack.name, "down")} disabled={busy} title="docker compose stop">
-                {activeOp === "down" ? <Loader size={12} className="spin" /> : <Square size={12} />}Down
+                {activeOp === "down" ? <Loader size={12} className="spin" /> : <Square size={12} />}Stop
               </Button>
               <Button type="button" variant="outline" size="xs" onClick={() => void onAction(stack.name, "build")} disabled={busy} title="docker compose build">
                 {activeOp === "build" ? <Loader size={12} className="spin" /> : <Hammer size={12} />}Build
@@ -195,8 +179,7 @@ function StackRow({ stack, project, matched, onAction, activeOp, result, onDismi
         </div>
       </CardHeader>
       {result && <CardContent className={styles.stackResult}><OutputBlock output={result.output} ok={result.ok} onDismiss={onDismissResult} /></CardContent>}
-      {project && matched.length > 0 && <CardContent className={styles.stackResult}><span className="text-xs text-[var(--dim)]">Matches <span className="mono">{matched.join(", ")}</span>. Logs, shell and Compose actions are on the project page.</span></CardContent>}
-      {!project && open && <CardContent className={styles.stackBody}><ContainerTable containers={stack.containers} /></CardContent>}
+      {open && <CardContent className={styles.stackBody}><ContainerList containers={matches.length ? matches : stack.containers} /></CardContent>}
     </Card>
   );
 }
@@ -204,11 +187,14 @@ function StackRow({ stack, project, matched, onAction, activeOp, result, onDismi
 /** Host > Docker: what runs (Stackport's projects first, then everything else on the machine), and, on its own tab, disk use and cleanup. */
 export function DockerSection() {
   const { system: data, projects, refreshSystem: refresh } = useSystem();
+  const confirm = useConfirm();
+  const [params, setParams] = useSearchParams();
   const docker = data?.docker;
-  const [tab, setTab] = useState<"containers" | "disk">("containers");
+  const tab = params.get("view") === "storage" ? "disk" : "containers";
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | StackState>("all");
   const [expanded, setExpanded] = useState<Record<string, boolean>>(() => readExpanded());
+  const [searchExpanded, setSearchExpanded] = useState<Record<string, boolean>>({});
   const [ops, setOps] = useState<Record<string, { op: ComposeOp | null; result: Result | null }>>({});
 
   useEffect(() => {
@@ -216,6 +202,11 @@ export function DockerSection() {
   }, [expanded]);
 
   async function composeAction(stackName: string, action: ComposeOp) {
+    if (ops[stackName]?.op) return;
+    if (action === "down" && !(await confirm({
+      title: `Stop ${stackName}?`, description: "Stops the running containers in this Compose stack.",
+      confirmLabel: "Stop stack", destructive: true,
+    }))) return;
     const toastId = notify.loading(`${stackName}: docker compose ${action}...`);
     setOps((prev) => ({ ...prev, [stackName]: { op: action, result: null } }));
     try {
@@ -244,24 +235,30 @@ export function DockerSection() {
   const mine = shownStacks.filter((stack) => projectOfStack(stack, known));
   const others = shownStacks.filter((stack) => !projectOfStack(stack, known));
   const shownStandalone = standalone.filter((c) => containerMatches(c) && (filter === 'all' || (filter === 'running' ? c.state === 'running' : filter === 'stopped' ? c.state !== 'running' : false)));
-  const stateCount = (state: StackState) => stacks.filter((stack) => stackState(stack) === state).length;
+  const stateCount = (state: StackState) => stacks.filter((stack) => stackState(stack) === state).length +
+    standalone.filter((container) => (container.state === "running" ? "running" : "stopped") === state).length;
   const allContainers = [...stacks.flatMap((stack) => stack.containers), ...standalone];
   const running = allContainers.filter((c) => c.state === "running").length;
 
-  const row = (stack: ComposeStack) => (
-    <StackRow
-      key={stack.name}
-      stack={stack}
-      project={projectOfStack(stack, known)}
-      matched={needle ? stack.containers.filter(containerMatches).map((c) => c.service ?? c.name) : []}
-      onAction={composeAction}
-      activeOp={ops[stack.name]?.op ?? null}
-      result={ops[stack.name]?.result ?? null}
-      onDismissResult={() => setOps((prev) => ({ ...prev, [stack.name]: { op: null, result: null } }))}
-      open={!!expanded[stack.name] || (!!needle && stack.containers.some(containerMatches))}
-      onToggle={() => setExpanded((prev) => ({ ...prev, [stack.name]: !prev[stack.name] }))}
-    />
-  );
+  const row = (stack: ComposeStack) => {
+    const matches = needle ? stack.containers.filter(containerMatches) : [];
+    const open = needle ? searchExpanded[stack.name] ?? (matches.length > 0 || !!expanded[stack.name]) : !!expanded[stack.name];
+    const toggle = needle ? setSearchExpanded : setExpanded;
+    return (
+      <StackRow
+        key={stack.name}
+        stack={stack}
+        project={projectOfStack(stack, known)}
+        matches={matches}
+        onAction={composeAction}
+        activeOp={ops[stack.name]?.op ?? null}
+        result={ops[stack.name]?.result ?? null}
+        onDismissResult={() => setOps((prev) => ({ ...prev, [stack.name]: { op: null, result: null } }))}
+        open={open}
+        onToggle={() => toggle((prev) => ({ ...prev, [stack.name]: !open }))}
+      />
+    );
+  };
 
   return (
     <>
@@ -282,10 +279,15 @@ export function DockerSection() {
         <ServiceError service="Docker" reason={docker.reason} />
       ) : (
         <Stack gap={4}>
-          <Tabs value={tab} onValueChange={(value) => setTab(value as "containers" | "disk")}>
+          <Tabs value={tab} onValueChange={(value) => setParams((current) => {
+            const next = new URLSearchParams(current);
+            if (value === "disk") next.set("view", "storage");
+            else next.delete("view");
+            return next;
+          })}>
             <TabsList>
               <TabsTrigger value="containers"><Layers size={12} />Containers</TabsTrigger>
-              <TabsTrigger value="disk">Disk and cleanup</TabsTrigger>
+              <TabsTrigger value="disk">Disk &amp; maintenance</TabsTrigger>
             </TabsList>
           </Tabs>
 
@@ -298,12 +300,12 @@ export function DockerSection() {
                 <ListFilter
                   label="stacks and containers"
                   query={query}
-                  onQueryChange={setQuery}
+                  onQueryChange={(value) => { setQuery(value); setSearchExpanded({}); }}
                   placeholder="Search stack, project, container, service or image"
                   value={filter}
                   onValueChange={setFilter}
                   options={[
-                    { value: "all", label: "All", count: stacks.length },
+                    { value: "all", label: "All", count: stacks.length + standalone.length },
                     { value: "running", label: "Running", count: stateCount("running") },
                     { value: "partial", label: "Partly running", count: stateCount("partial") },
                     { value: "stopped", label: "Stopped", count: stateCount("stopped") },
@@ -326,7 +328,7 @@ export function DockerSection() {
               {shownStandalone.length > 0 && (
                 <Stack gap={2}>
                   <div className={cn(styles.sectionTitle, styles.subsectionTitle)}><Layers size={12} />Standalone containers</div>
-                  <ContainerTable containers={shownStandalone} />
+                  <ContainerList containers={shownStandalone} />
                 </Stack>
               )}
             </>

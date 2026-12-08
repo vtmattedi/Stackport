@@ -1,213 +1,139 @@
-import { useEffect, useState } from "react";
-import { AlertCircle, Loader, Save, Trash2, X } from "lucide-react";
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertCircle, Loader, Save, Trash2 } from "lucide-react";
 import { api } from "../../api/client";
 import type { DockerStorageThresholds } from "../../api/types";
+import { useConfirm } from "../../components/ConfirmDialog";
+import { NumberInput } from "../../components/NumberInput";
 import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
-import { NumberInput } from "../../components/NumberInput";
-import { ServiceError } from "../../components/ServiceError";
+import { Field } from "../../components/ui/field";
+import { Hint, Prose } from "../../components/ui/text";
 import { useSystem } from "../../context/SystemContext";
-import { cn } from "../../lib/utils";
+import { formatBytes } from "../../lib/format";
 import { notify } from "../../lib/notify";
-import styles from "./StorageSection.module.scss";
+import { OutputBlock } from "../system/OutputBlock";
 
-const GB = 1024 * 1024 * 1024;
+const GIB = 1024 ** 3;
+const thresholdsKey = ["system", "docker-storage-thresholds"];
 
-function formatBytes(bytes: number | null): string {
-  if (bytes == null) return "unknown";
-  const gb = bytes / GB;
-  return gb >= 1 ? `${gb.toFixed(1)} GB` : `${(bytes / (1024 * 1024)).toFixed(0)} MB`;
-}
-
-function OutputBlock({ output, ok, onDismiss }: { output: string; ok: boolean; onDismiss: () => void }) {
-  return (
-    <div className={styles.outputShell}>
-      <Button type="button" variant="ghost" size="icon-xs" className={styles.outputDismiss} onClick={onDismiss} title="Dismiss">
-        <X size={12} />
-      </Button>
-      <pre className={cn("output-block", styles.outputBlock, !ok && "output-stderr")}>
-        {output || "(no output)"}
-      </pre>
-    </div>
-  );
-}
-
-/** Docker disk usage, build-cache pruning and the free-space thresholds that gate builds. */
 export default function StorageSection() {
+  const confirm = useConfirm();
+  const queries = useQueryClient();
   const { system, refreshSystem: refresh, pruneDockerCache } = useSystem();
-  const [pruningDocker, setPruningDocker] = useState(false);
-  const [dockerPruneResult, setDockerPruneResult] = useState<{ ok: boolean; output: string } | null>(null);
-  const [storageThresholdsDraft, setStorageThresholdsDraft] = useState<DockerStorageThresholds | null>(null);
-  const [storageThresholdsDirty, setStorageThresholdsDirty] = useState(false);
-  const [savingStorageThresholds, setSavingStorageThresholds] = useState(false);
+  const thresholds = useQuery({ queryKey: thresholdsKey, queryFn: api.getDockerStorageThresholds });
+  const [draft, setDraft] = useState<DockerStorageThresholds | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [pruning, setPruning] = useState(false);
+  const [pruneResult, setPruneResult] = useState<{ ok: boolean; output: string } | null>(null);
+  const policy = draft ?? thresholds.data;
+  const storage = system?.docker?.storage;
+  const usage = system?.docker?.diskUsage ?? [];
+  const cache = usage.find(({ type }) => type.toLowerCase() === "build cache");
 
-  const docker = system?.docker;
-  const dockerDiskUsage = docker?.diskUsage ?? [];
-  const dockerStorage = docker?.storage ?? null;
-
-  useEffect(() => {
-    api.getDockerStorageThresholds()
-      .then((result) => setStorageThresholdsDraft(result))
-      .catch(() => {});
-  }, []);
-
-  async function handleDockerPrune() {
-    setPruningDocker(true);
-    setDockerPruneResult(null);
+  async function prune() {
+    setPruning(true);
     try {
+      if (!(await confirm({
+        title: "Prune unused build cache?",
+        description: "Docker removes unused build cache. Later builds may take longer.",
+        body: <div className="grid gap-1">
+          <Hint>Current reclaimable build cache: {cache?.reclaimable ?? "Unknown"}</Hint>
+          <Hint>Scope: Docker build cache only.</Hint>
+        </div>,
+        confirmLabel: "Prune build cache", destructive: true,
+      }))) return;
+      setPruneResult(null);
       const final = await pruneDockerCache();
-      setDockerPruneResult(final ? { ok: final.ok ?? false, output: final.log } : { ok: false, output: "Prune failed" });
+      setPruneResult(final ? { ok: final.ok ?? false, output: final.log } : { ok: false, output: "Could not start pruning." });
       refresh();
     } finally {
-      setPruningDocker(false);
+      setPruning(false);
     }
   }
 
-  async function handleStorageThresholdsSave() {
-    if (!storageThresholdsDraft) return;
-    setSavingStorageThresholds(true);
+  async function savePolicy() {
+    if (!draft || saving) return;
+    setSaving(true);
     try {
-      const result = await api.updateDockerStorageThresholds(storageThresholdsDraft);
-      setStorageThresholdsDraft(result);
-      setStorageThresholdsDirty(false);
-      notify.success("Storage thresholds updated");
-    } catch (err) {
-      notify.error(err, "Failed to update storage thresholds");
+      const result = await api.updateDockerStorageThresholds(draft);
+      queries.setQueryData(thresholdsKey, result);
+      setDraft(null);
+      refresh();
+      notify.success("Storage policy saved.");
+    } catch (error) {
+      notify.error(error, "Could not save the storage policy");
     } finally {
-      setSavingStorageThresholds(false);
+      setSaving(false);
     }
   }
 
-  if (system && !docker?.available) {
-    return <ServiceError service="Docker" reason={docker?.reason} className={styles.softAlert} />;
-  }
-
-  return (
-    <div className="section-stack">
-      <div className={styles.panel}>
-        <div className={styles.panelTitle}>
-          <span>Disk usage</span>
-          <div className={cn("row-actions", styles.titleActions)}>
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              onClick={() => void handleDockerPrune()}
-              disabled={pruningDocker}
-              title="docker builder prune -a -f"
-            >
-              {pruningDocker ? <Loader size={12} className="spin" /> : <Trash2 size={12} />}
-              Prune build cache
-            </Button>
-          </div>
-        </div>
-        <div className={styles.body}>
-          {dockerDiskUsage.length === 0 ? (
-            <div className={styles.empty}>No disk usage data.</div>
-          ) : (
-            <div className={styles.dfList}>
-              <div className={cn(styles.dfRow, styles.dfHead)}>
-                <span>Type</span>
-                <span>Count (active)</span>
-                <span>Size</span>
-                <span>Reclaimable</span>
-              </div>
-              {dockerDiskUsage.map((entry) => (
-                <div key={entry.type} className={styles.dfRow}>
-                  <span>{entry.type}</span>
-                  <span>{entry.totalCount} ({entry.active})</span>
-                  <span className="mono">{entry.size}</span>
-                  <span className="mono">{entry.reclaimable}</span>
-                </div>
-              ))}
-            </div>
-          )}
-          {dockerPruneResult && (
-            <OutputBlock
-              output={dockerPruneResult.output}
-              ok={dockerPruneResult.ok}
-              onDismiss={() => setDockerPruneResult(null)}
-            />
-          )}
-        </div>
-      </div>
-
-      {dockerStorage && (
-        <div className={styles.panel}>
-          <div className={styles.panelTitle}>
-            <span>Storage pressure</span>
-          </div>
-          {dockerStorage.state !== "unknown" && (
-            <div className="muted-text" style={{ marginBottom: 8 }}>
-              {formatBytes(dockerStorage.freeBytes)} free
-              {dockerStorage.totalBytes != null && ` of ${formatBytes(dockerStorage.totalBytes)}`}
-              {" — "}
-              <strong
-                style={{
-                  color: dockerStorage.state === "critical"
-                    ? "var(--danger)"
-                    : dockerStorage.state === "warning"
-                      ? "var(--brand)"
-                      : undefined,
-                }}
-              >
-                {dockerStorage.state}
-              </strong>
-            </div>
-          )}
-          {dockerStorage.state === "critical" && (
-            <Alert className={styles.softAlert}>
-              <AlertCircle size={14} />
-              <AlertDescription>
-                New builds are blocked until space is freed — an automatic build-cache cleanup runs first, and
-                the build only proceeds if that frees up enough room.
-              </AlertDescription>
-            </Alert>
-          )}
-          {storageThresholdsDraft && (
-            <div className="row-actions" style={{ alignItems: "flex-end", flexWrap: "wrap", gap: 12, marginTop: 8 }}>
-              <div className="field" style={{ maxWidth: 160 }}>
-                <label>Warning below</label>
-                <NumberInput
-                  min={0}
-                  step={0.5}
-                  suffix="GB"
-                  value={storageThresholdsDraft.warningFreeBytes / GB}
-                  onValueChange={(gb) => {
-                    setStorageThresholdsDraft({ ...storageThresholdsDraft, warningFreeBytes: Math.round((gb ?? 0) * GB) });
-                    setStorageThresholdsDirty(true);
-                  }}
-                />
-                <span className="hint">GB free</span>
-              </div>
-              <div className="field" style={{ maxWidth: 160 }}>
-                <label>Critical below</label>
-                <NumberInput
-                  min={0}
-                  step={0.5}
-                  suffix="GB"
-                  value={storageThresholdsDraft.criticalFreeBytes / GB}
-                  onValueChange={(gb) => {
-                    setStorageThresholdsDraft({ ...storageThresholdsDraft, criticalFreeBytes: Math.round((gb ?? 0) * GB) });
-                    setStorageThresholdsDirty(true);
-                  }}
-                />
-                <span className="hint">GB free</span>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                onClick={() => void handleStorageThresholdsSave()}
-                disabled={savingStorageThresholds || !storageThresholdsDirty}
-              >
-                {savingStorageThresholds ? <Loader size={12} className="spin" /> : <Save size={12} />}
-                Save
-              </Button>
-            </div>
-          )}
+  return <>
+    <section className="card" aria-labelledby="docker-disk-heading">
+      <h3 id="docker-disk-heading" className="card-title">Disk usage</h3>
+      {storage && storage.state !== "unknown" && <p className="mb-3 text-sm">
+        <strong>{storage.freeBytes == null ? "Unknown space" : formatBytes(storage.freeBytes)} free</strong>
+        {storage.totalBytes != null && " of " + formatBytes(storage.totalBytes)}
+        {" · "}{storage.state}
+      </p>}
+      {storage?.state === "critical" && <Alert variant="destructive" className="mb-3">
+        <AlertCircle size={14} /><AlertDescription>Storage is critical. New builds clear unused build cache first and proceed once enough space is available.</AlertDescription>
+      </Alert>}
+      {usage.length === 0 ? <Hint>No disk usage data.</Hint> : (
+        <div className="table-wrap">
+          <table className="record-table" role="table">
+            <thead><tr><th>Type</th><th>Total</th><th>Active</th><th>Size</th><th>Reclaimable</th></tr></thead>
+            <tbody>{usage.map((entry) => (
+              <tr key={entry.type}>
+                <td>{entry.type}</td>
+                <td data-label="Total">{entry.totalCount}</td>
+                <td data-label="Active">{entry.active}</td>
+                <td data-label="Size" className="mono">{entry.size}</td>
+                <td data-label="Reclaimable" className="mono">{entry.reclaimable}</td>
+              </tr>
+            ))}</tbody>
+          </table>
         </div>
       )}
-    </div>
-  );
+    </section>
+
+    <section className="card" aria-labelledby="storage-policy-heading">
+      <h3 id="storage-policy-heading" className="card-title">Storage policy</h3>
+      {thresholds.error && !policy ? <div className="form-actions">
+        <Hint>Could not load storage thresholds.</Hint>
+        <Button type="button" size="sm" variant="outline" onClick={() => void thresholds.refetch()}>Retry</Button>
+      </div> : !policy ? <Hint role="status">Loading storage thresholds…</Hint> : (
+        <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); void savePolicy(); }}>
+          <Prose>Stackport warns below the warning threshold and tries to reclaim build cache below the critical threshold.</Prose>
+          <div className="form-fields">
+            <Field label="Warn below" htmlFor="storage-warn" hint={policy.warningFreePct + "% free also triggers a warning."}>
+              <NumberInput id="storage-warn" min={0} step={0.5} suffix="GiB" value={policy.warningFreeBytes / GIB}
+                disabled={saving} onValueChange={(value) => setDraft({ ...policy, warningFreeBytes: Math.round((value ?? 0) * GIB) })} />
+            </Field>
+            <Field label="Critical below" htmlFor="storage-critical" hint={policy.criticalFreePct + "% free also triggers cleanup."}>
+              <NumberInput id="storage-critical" min={0} step={0.5} suffix="GiB" value={policy.criticalFreeBytes / GIB}
+                disabled={saving} onValueChange={(value) => setDraft({ ...policy, criticalFreeBytes: Math.round((value ?? 0) * GIB) })} />
+            </Field>
+          </div>
+          <div className="form-actions">
+            <Button type="submit" size="sm" disabled={saving || !draft}>
+              {saving ? <Loader size={13} className="spin" /> : <Save size={13} />} Save storage policy
+            </Button>
+            {draft && <Button type="button" size="sm" variant="outline" disabled={saving} onClick={() => setDraft(null)}>Reset changes</Button>}
+          </div>
+        </form>
+      )}
+    </section>
+
+    <section className="card" aria-labelledby="docker-cleanup-heading">
+      <h3 id="docker-cleanup-heading" className="card-title">Build cache cleanup</h3>
+      <Prose>Review the reclaimable cache before removing unused build data.</Prose>
+      <div className="form-actions mt-3">
+        <Button type="button" variant="outline" size="sm" disabled={pruning} onClick={() => void prune()}>
+          {pruning ? <Loader size={13} className="spin" /> : <Trash2 size={13} />} Review build cache cleanup
+        </Button>
+      </div>
+      {pruneResult && <OutputBlock output={pruneResult.output} ok={pruneResult.ok} onDismiss={() => setPruneResult(null)} />}
+    </section>
+  </>;
 }

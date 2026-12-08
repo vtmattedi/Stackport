@@ -16,6 +16,7 @@ const NONE_VALUE = "__stackport_no_github_token__";
 const ADD_VALUE = "__stackport_add_github_token__";
 
 interface GitHubTokenSelectProps {
+  id?: string;
   credentials: Credential[];
   value: number | null;
   onValueChange: (value: number | null) => void;
@@ -39,6 +40,7 @@ function sortedGitHubCredentials(credentials: Credential[]): Credential[] {
 }
 
 export function GitHubTokenSelect({
+  id,
   credentials,
   value,
   onValueChange,
@@ -71,13 +73,13 @@ export function GitHubTokenSelect({
       onValueChange={(nextValue) => {
         setHasUserSelected(true);
         if (nextValue === ADD_VALUE) {
-          navigate("/settings/credentials");
+          navigate("/settings/credentials?add=github");
           return;
         }
         onValueChange(nextValue === NONE_VALUE ? null : Number(nextValue));
       }}
     >
-      <SelectTrigger className={cn("app-select-trigger github-token-select-trigger", className)}>
+      <SelectTrigger id={id} className={cn("app-select-trigger github-token-select-trigger", className)}>
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent position="popper" align="start">

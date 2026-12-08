@@ -494,6 +494,8 @@ export interface ImportProjectOptions {
   credentialId?: number | null;
   /** Apply the archive's raw nginx directives. Off for anything that arrives over the control channel. */
   allowRawNginx?: boolean;
+  /** Instance restore recovers access groups. Peer transfers always require a group decision on the target. */
+  accessGroup?: "preserve" | "unassigned";
   /** Accept that file ownership cannot be restored (this process is not allowed to chown). Off by default: a database refuses to start on a data directory with the wrong owner. */
   allowOwnershipLoss?: boolean;
   /** Where to stage; defaults to a directory beside the project data. */
@@ -507,7 +509,7 @@ export interface ImportProjectOptions {
 export interface ImportProjectResult {
   projectId: number;
   name: string;
-  /** The digest the importer recomputed from what it wrote: equal to the manifest's, or the import would have failed. */
+  /** The verified content digest. Target access-group assignment is checked separately. */
   digest: string;
   hostnames: SourceHostname[];
   /** The hostnames created here that served TLS on the source: a certificate is issued for each once DNS points here. */
@@ -599,7 +601,11 @@ export async function importProject(options: ImportProjectOptions): Promise<Impo
     const warnings: string[] = manifest.onlineCopy ? ["Volumes were copied online. Check application data consistency before starting the project."] : [];
     const notCarried = [...manifest.notCarried];
     if (manifest.hostnames.length > resolved.length) notCarried.push(`${manifest.hostnames.length - resolved.length} other hostname(s) of the source: ${manifest.hostnames.filter((_, i) => i >= resolved.length).map((h) => h.domain).join(", ")} (add them on this instance)`);
-    const cfg = manifest.content.config;
+    const archivedGroup = manifest.content.config["group_name"] ?? null;
+    const keepGroup = options.accessGroup === "preserve" || (options.accessGroup !== "unassigned" && manifest.source.instance?.id === ensureInstanceIdentity(db).id);
+    const groupName = keepGroup ? archivedGroup : null;
+    if (archivedGroup !== null && !keepGroup) notCarried.push("Source access group (assign a group on this instance)");
+    const cfg: Record<string, unknown> = { ...manifest.content.config, group_name: groupName };
     const now = new Date().toISOString();
     const nginx = options.allowRawNginx ? manifest.rawNginx : null;
     if (manifest.rawNginx && !nginx) notCarried.push("raw nginx directives (not applied on this import)");
@@ -662,7 +668,8 @@ export async function importProject(options: ImportProjectOptions): Promise<Impo
     if (dirs.repo) walk(dirs.repo, "files/repo", found);
     reread.dirs = found.dirs.map((d) => d.slice("files/".length));
     reread.files = found.files.map((f) => ({ name: f.name.slice("files/".length), ...sha256Of(f.source) }));
-    const digest = contentDigest(reread);
+    if (reread.config["group_name"] !== groupName) throw new ProjectArchiveError("The target access group differs from the import plan. The import was undone.", "digest-mismatch");
+    const digest = contentDigest({ ...reread, config: { ...reread.config, group_name: archivedGroup } });
     if (digest !== manifest.digest) throw new ProjectArchiveError("What was written does not match the archive (digest differs). The import was undone.", "digest-mismatch");
     // Modes and owners are applied after the digest check (the digest does not cover them) and before the import is called a success.
     const lost = applyModes(manifest, dirs, warnings, !hasManaged);

@@ -63,8 +63,8 @@
   input { border: 0; background: transparent; box-shadow: none; }
 }
 
-.search-summary { color: var(--dim); font-size: 12px; white-space: nowrap; }
-.toolbar-actions { display: flex; gap: 8px; margin-left: auto; }
+.search-summary { color: var(--dim); font-size: 12px; }
+.toolbar-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
 .hidden-file-input { display: none; }
 
 .workspace {

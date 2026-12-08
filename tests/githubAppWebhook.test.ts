@@ -381,3 +381,22 @@ test("the delivery log and replay need a login", async () => {
   assert.equal(replay.status, 200);
   assert.equal((await fetch(`${base}/api/github-app/deliveries/nope/replay`, { method: "POST", headers: { Authorization: `Bearer ${token}` } })).status, 404);
 });
+
+test("delivery scope matches both the installation and repository before applying the limit", async () => {
+  world();
+  const matched = deliver("push", push("f".repeat(40), { secretMarker: "fixture unreduced payload" })).id;
+  deliver("push", push("a".repeat(40), { repository: { id: 102, full_name: "acme/other" } }));
+  deliver("push", push("b".repeat(40), { installation: { id: 22 } }));
+  deliver("ping", { installation: { id: 11 } });
+  getDatabase().prepare("INSERT INTO github_app_deliveries (delivery_id, event, installation_id, payload_json, status) VALUES (?, 'push', 11, '{broken', 'failed')").run(newId());
+
+  const headers = { Authorization: `Bearer ${token}` };
+  const response = await fetch(`${base}/api/github-app/deliveries?installationId=11&repositoryId=101&limit=1`, { headers });
+  assert.equal(response.status, 200);
+  const json = await response.json() as { deliveries: ReturnType<typeof listDeliveries> };
+  assert.deepEqual(json.deliveries.map(({ deliveryId, repository, ref }) => ({ deliveryId, repository, ref })), [
+    { deliveryId: matched, repository: "acme/shop", ref: "refs/heads/main" },
+  ]);
+  assert.equal(JSON.stringify(json).includes("fixture unreduced payload"), false);
+  assert.equal((await fetch(`${base}/api/github-app/deliveries?installationId=11`, { headers })).status, 400);
+});

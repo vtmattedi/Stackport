@@ -1,4 +1,4 @@
-$phone: 760px;
+$section-picker: 900px;
 
 .header {
   display: flex;
@@ -7,7 +7,17 @@ $phone: 760px;
   gap: 12px;
   margin-bottom: 20px;
 
-  :global(.page-title) { margin-bottom: 0; }
+  :global(.page-title) {
+    margin-bottom: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  @media (max-width: $section-picker) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+  }
 }
 
 .header-actions {
@@ -18,13 +28,20 @@ $phone: 760px;
   margin-left: auto;
 }
 
+@media (max-width: $section-picker) {
+  .page-actions {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+}
+
 .shell {
   display: grid;
   grid-template-columns: 200px minmax(0, 1fr);
   gap: 20px;
   align-items: start;
 
-  @media (max-width: $phone) { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  @media (max-width: $section-picker) { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 }
 
 .section-nav {
@@ -34,14 +51,7 @@ $phone: 760px;
   position: sticky;
   top: 16px;
 
-  @media (max-width: $phone) {
-    position: static;
-    flex-direction: row;
-    overflow-x: auto;
-    scrollbar-width: none;
-    border-bottom: 1px solid var(--border);
-    padding-bottom: 6px;
-  }
+  @media (max-width: $section-picker) { display: none; }
 }
 
 .section-link {
@@ -71,7 +81,6 @@ $phone: 760px;
   opacity: 0.8;
 
   &:first-child { margin-top: 0; }
-  @media (max-width: $phone) { display: none; }
 }
 
 .section-label {
@@ -84,7 +93,6 @@ $phone: 760px;
   background: var(--surface);
   box-shadow: inset 2px 0 0 var(--brand);
 
-  @media (max-width: $phone) { box-shadow: inset 0 -2px 0 var(--brand); }
 }
 
 .status-ok { color: var(--success); }

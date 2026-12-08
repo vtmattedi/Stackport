@@ -1,66 +1,75 @@
+.sample-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin-bottom: 10px;
+  color: var(--dim);
+  font-size: 12px;
+}
+
 .stat-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 12px;
-  margin-bottom: 20px;
-
-  @media (max-width: 860px) { grid-template-columns: repeat(2, 1fr); }
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0 0 14px;
 }
 
 .stat-card {
-  background: var(--surface);
+  min-width: 0;
+  padding: 12px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 16px 20px;
-}
+  background: var(--surface);
+  overflow-wrap: anywhere;
 
-.stat-label {
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--dim);
-  margin-bottom: 8px;
+  dt {
+    margin-bottom: 6px;
+    color: var(--dim);
+    font-size: 12px;
+  }
+
+  dd { margin: 0; }
 }
 
 .stat-value {
-  font-size: 28px;
-  font-weight: 700;
-  line-height: 1;
+  font-size: clamp(16px, 2.6vw, 24px);
+  font-weight: 650;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
 }
 
-.stat-sub {
-  font-size: 12px;
-  color: var(--dim);
+.stat-card .stat-sub {
   margin-top: 4px;
+  color: var(--dim);
+  font-size: 12px;
 }
 
-.charts-grid {
+.stat-rates {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 20px;
+  gap: 2px;
+  font-size: 12px;
 
-  @media (max-width: 860px) { grid-template-columns: 1fr; }
+  strong { font-variant-numeric: tabular-nums; }
 }
 
-.chart-wrap {
-  width: 100%;
-  overflow: hidden;
+.history-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+
+  :global(.card-title) { margin-bottom: 4px; }
 }
 
-.refresh-btn {
-  margin-left: auto;
+.metric-select {
+  display: grid;
+  min-width: 110px;
 }
 
-.live-dot {
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--dim);
-  margin-right: 6px;
-}
-
-.live-dot-on {
-  background: var(--success);
+@media (max-width: 860px) {
+  .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stat-card { padding: 10px; }
+  .metric-select > button { min-height: 44px; }
 }

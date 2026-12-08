@@ -4,11 +4,14 @@ import { auditLog } from "../../../shared/logger";
 import { findMigration, getJob, ENCRYPTION_TASKS, startJob } from "./registry";
 import type { MigrationMode } from "./types";
 
-/** Admin-only control for the encryption tasks (Settings > Encryption). */
+/** Admin-only control for the encryption tasks (Account > Key rotation). */
 const router = Router();
 
 router.get("/", requireAuth, (_req: Request, res: Response): void => {
-  res.json(ENCRYPTION_TASKS.map(({ id, title, description, executeWarning, destructive }) => ({ id, title, description, executeWarning, destructive: destructive === true, job: getJob(id) })));
+  res.json(ENCRYPTION_TASKS.map(({ id, title, description, executeWarning, destructive, executeUnavailableReason }) => ({
+    id, title, description, executeWarning, destructive: destructive === true,
+    executeUnavailableReason: executeUnavailableReason?.() ?? null, job: getJob(id),
+  })));
 });
 
 for (const [path, mode] of [["dry-run", "dry-run"], ["execute", "execute"]] as [string, MigrationMode][]) {

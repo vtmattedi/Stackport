@@ -228,6 +228,7 @@ function buildNginxStats(
   periodHours: number,
   excludeIps: Set<string>,
   excludeSelf: boolean,
+  excludeHost?: string,
 ) {
   const lines = content.split("\n").filter(Boolean);
   const startIdx = isPartial ? 1 : 0;
@@ -276,6 +277,7 @@ function buildNginxStats(
     learnSelfIp(entry);
     if (excludeIps.has(entry.ip)) continue;
     if (excludeSelf && entry.ua === HEALTH_CHECK_USER_AGENT) continue;
+    if (excludeHost && entry.host?.toLowerCase() === excludeHost) continue;
     if (entry.host) hasExtendedFormat = true;
     if (!entry.date || entry.date.getTime() < periodStart) continue;
 
@@ -386,8 +388,8 @@ function buildNginxStats(
 export type NginxStats = ReturnType<typeof buildNginxStats>;
 
 /** Counts one nginx access-log chunk: totals, status codes, methods, top paths, per-domain and time-series. */
-export function parseNginxContent(content: string, isPartial: boolean, periodHours: number, excludeIps: Set<string>, excludeSelf: boolean): NginxStats {
-  return buildNginxStats(content, isPartial, periodHours, excludeIps, excludeSelf);
+export function parseNginxContent(content: string, isPartial: boolean, periodHours: number, excludeIps: Set<string>, excludeSelf: boolean, excludeHost?: string): NginxStats {
+  return buildNginxStats(content, isPartial, periodHours, excludeIps, excludeSelf, excludeHost?.toLowerCase());
 }
 
 /** What the traffic numbers actually cover: the oldest log entry read, whether the read
@@ -438,6 +440,7 @@ router.get("/nginx", (req, res) => {
   const excludeHealthChecks = req.query.excludeHealthChecks === "true";
   const excludeSelf = excludeServerIp || excludeHealthChecks;
   const excludeIps = excludeServerIp ? serverIps : new Set<string>();
+  const excludeHost = typeof req.query.excludeHost === "string" ? req.query.excludeHost : undefined;
 
   const parse = (stdout: string, logPath: string, coverage: LogCoverage) =>
     res.json({
@@ -446,7 +449,7 @@ router.get("/nginx", (req, res) => {
       period: periodKey,
       serverIps: Array.from(serverIps),
       coverage,
-      ...parseNginxContent(stdout, false, periodHours, excludeIps, excludeSelf),
+      ...parseNginxContent(stdout, false, periodHours, excludeIps, excludeSelf, excludeHost),
     });
 
   readNginxLog(periodHours, tailBytes, (err, stdout, coverage) => {
@@ -467,7 +470,7 @@ interface NginxEntry {
   requestTimeMs: number | null;
 }
 
-function extractNginxEntries(
+export function extractNginxEntries(
   content: string,
   isPartial: boolean,
   periodHours: number,
@@ -475,6 +478,7 @@ function extractNginxEntries(
   excludeSelf: boolean,
   hostFilter: string | undefined,
   limit: number,
+  excludeHost?: string,
 ): { entries: NginxEntry[]; truncated: boolean; hasExtendedFormat: boolean } {
   const lines = content.split("\n").filter(Boolean);
   const startIdx = isPartial ? 1 : 0;
@@ -492,9 +496,10 @@ function extractNginxEntries(
     learnSelfIp(entry);
     if (excludeIps.has(entry.ip)) continue;
     if (excludeSelf && entry.ua === HEALTH_CHECK_USER_AGENT) continue;
+    if (excludeHost && entry.host?.toLowerCase() === excludeHost) continue;
     if (entry.host) hasExtendedFormat = true;
     if (!entry.date || entry.date.getTime() < periodStart) continue;
-    if (hostFilter && entry.host !== hostFilter) continue;
+    if (hostFilter && entry.host?.toLowerCase() !== hostFilter) continue;
 
     matched++;
     if (entries.length < limit) {
@@ -524,7 +529,8 @@ router.get("/nginx/requests", (req, res) => {
   const excludeHealthChecks = req.query.excludeHealthChecks === "true";
   const excludeSelf = excludeServerIp || excludeHealthChecks;
   const excludeIps = excludeServerIp ? serverIps : new Set<string>();
-  const hostFilter = typeof req.query.host === "string" && req.query.host ? req.query.host : undefined;
+  const hostFilter = typeof req.query.host === "string" ? req.query.host.toLowerCase() : undefined;
+  const excludeHost = typeof req.query.excludeHost === "string" ? req.query.excludeHost.toLowerCase() : undefined;
   const limit = Math.min(Math.max(parseInt(String(req.query.limit ?? "500"), 10) || 500, 1), 2000);
 
   const parse = (stdout: string, logPath: string, coverage: LogCoverage) =>
@@ -534,7 +540,7 @@ router.get("/nginx/requests", (req, res) => {
       period: periodKey,
       serverIps: Array.from(serverIps),
       coverage,
-      ...extractNginxEntries(stdout, false, periodHours, excludeIps, excludeSelf, hostFilter, limit),
+      ...extractNginxEntries(stdout, false, periodHours, excludeIps, excludeSelf, hostFilter, limit, excludeHost),
     });
 
   readNginxLog(periodHours, tailBytes, (err, stdout, coverage) => {

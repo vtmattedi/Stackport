@@ -11,18 +11,6 @@
   padding: 12px;
 }
 
-.header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-
-  h3 { margin: 0; font-size: 14px; font-weight: 600; }
-}
-
-.actions { display: flex; gap: 8px; }
-
 .description { margin: 0; color: var(--dim); font-size: 13px; }
 
 .status { margin: 0; font-size: 13px; }

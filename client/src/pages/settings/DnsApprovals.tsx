@@ -41,15 +41,15 @@ export function DnsApprovals() {
       {query.isPending && <Hint>Checking for pending requests…</Hint>}
       {query.error && <Alert variant="destructive"><AlertDescription>{query.error.message}</AlertDescription></Alert>}
       {query.data?.approvals.length === 0 && <Hint>No DNS requests awaiting approval.</Hint>}
-      {query.data?.approvals.map((request) => <div className="flex flex-wrap items-center justify-between gap-2" key={request.confirmationId}>
-        <div>
+      {query.data?.approvals.map((request) => <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-border pt-3" key={request.confirmationId}>
+        <div className="min-w-0 wrap-anywhere">
           <strong>{request.domain} · {request.change.name} {request.change.type}</strong>
           <Hint>Requested by {request.requestedBy}. Expires {new Date(request.expiresAt).toLocaleTimeString()}.</Hint>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => {
-          setBusy(true);
-          void approve(request.zoneId, request).catch((error) => notify.error(error, "DNS change")).finally(() => setBusy(false));
+            setBusy(true);
+            void approve(request.zoneId, request).catch((error) => notify.error(error, "DNS change")).finally(() => setBusy(false));
           }}>Review change</Button>
           <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => {
             setBusy(true);

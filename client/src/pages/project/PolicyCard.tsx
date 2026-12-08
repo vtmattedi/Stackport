@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ShieldAlert } from "lucide-react";
 import { ExpandableCard } from "../../components/ExpandableCard";
+import { Badge } from "../../components/ui/badge";
 import { Switch } from "../../components/ui/switch";
 import { api } from "../../api/client";
 import type { Project } from "../../api/types";
@@ -28,9 +29,8 @@ export function PolicyCard({ project, setProject }: { project: Project; setProje
   return (
     <ExpandableCard
       icon={<ShieldAlert size={13} />}
-      title="Compose Policy"
+      title={<span className="inline-flex items-center gap-2">Compose policy <Badge variant="outline">{project.composePolicyEnforced ? "Enforced" : "Warn only"}</Badge></span>}
       storageKey="project.compose-policy"
-      summary={<span>{project.composePolicyEnforced ? "Enforced" : "Warn only"}</span>}
     >
       <label className={styles.switchField}>
         <Switch checked={project.composePolicyEnforced} disabled={saving} onCheckedChange={(value) => void toggle(value)} />

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { ArrowUpRight, KeyRound, Loader, Mail, RotateCw, Save, ShieldCheck, Trash2 } from "lucide-react";
 import { api, ApiError } from "../../api/client";
 import type { CertbotEntry } from "../../api/types";
@@ -48,16 +48,19 @@ const BADGE_CLASS: Record<State, string> = {
 function expiryText(entry: CertbotEntry): string {
   if (!entry.hasCertificate) return "No certificate yet";
   if (!entry.expiresAt) return "End date unknown";
-  const days = Math.floor((Date.parse(entry.expiresAt) - Date.now()) / DAY_MS);
+  const expiry = Date.parse(entry.expiresAt);
+  if (!Number.isFinite(expiry)) return "End date unknown";
+  const days = Math.floor((expiry - Date.now()) / DAY_MS);
   if (days < 0) return `Ended ${-days} ${-days === 1 ? "day" : "days"} ago`;
   if (days === 0) return "Ends today";
   return `Ends in ${days} ${days === 1 ? "day" : "days"}`;
 }
 
-/** Host > Certbot: which hostnames have a certificate and when it ends. Certificates are issued when a hostname is routed and renewed by
+/** Host > Certificates: which hostnames have a certificate and when it ends. Certificates are issued when a hostname is routed and renewed by
  *  a background check, so the buttons here are for when one needs a hand. */
 export function CertbotSection() {
   const { system: data, projects, refreshSystem: refresh, certbotAction } = useSystem();
+  const [params] = useSearchParams();
   const confirm = useConfirm();
   const certbot = data?.certbot;
   const [ops, setOps] = useState<Record<string, { op: Op | null; result: { ok: boolean; output: string } | null }>>({});
@@ -75,15 +78,17 @@ export function CertbotSection() {
   );
   const counts = entries.reduce<Record<State, number>>((acc, entry) => { acc[stateOf(entry)] += 1; return acc; }, { expired: 0, expiring: 0, missing: 0, unknown: 0, valid: 0 });
 
-  // Who manages a hostname: a project (its Domains tab has Issue, Renew and Delete), Stackport itself (Settings > Domains), or nobody.
+  // Project hostnames use their Domains tab and the console hostname uses Settings > Instance access.
   // Only hostnames nobody manages get those buttons here; the bulk buttons below work on all of them.
-  const appDomain = data?.nginx.layer?.app.enabled ? data.nginx.layer.app.domain : "";
+  const appDomain = data?.nginx?.layer?.app.enabled ? data.nginx.layer.app.domain : "";
   const ownerOf = (domain: string): { to: string; label: string } | null => {
     const project = (projects ?? []).find((candidate) => candidate.domains?.some((d) => d.domain === domain));
     if (project) return { to: `/projects/${project.id}/domains`, label: project.name };
-    return appDomain && domain === appDomain ? { to: "/settings/domains", label: "Stackport" } : null;
+    return appDomain && domain === appDomain ? { to: "/settings/access", label: "Stackport" } : null;
   };
-  const [query, setQuery] = useState("");
+  const hostname = params.get("q") ?? "";
+  const [query, setQuery] = useState(hostname);
+  useEffect(() => { setQuery(hostname); }, [hostname]);
   const [filter, setFilter] = useState<"all" | "attention" | "missing" | "valid">("all");
   const needsHand = entries.filter((entry) => stateOf(entry) === "expired" || stateOf(entry) === "expiring");
   const missing = entries.filter((entry) => stateOf(entry) === "missing");
@@ -152,42 +157,40 @@ export function CertbotSection() {
   }
 
   const emailField = (
-    <Stack gap={2}>
-      <Field label={<><Mail size={12} className="self-center" />Certificate email</>} htmlFor="certbot-email" hint="Let's Encrypt writes here when a certificate is about to expire.">
-        <div className="flex max-w-md gap-2">
-          <Input id="certbot-email" type="email" value={emailDraft} placeholder="admin@example.com" onChange={(event) => { setEmailDraft(event.target.value); setEmailDirty(true); }} />
-          <Button type="button" variant="outline" disabled={savingEmail || emailDraft.trim() === (certbot?.email ?? "")} onClick={() => void saveEmail()}>
-            {savingEmail ? <Loader size={13} className="spin" /> : <Save size={13} />} Save
-          </Button>
-        </div>
+    <form className="grid max-w-md gap-3" onSubmit={(event) => { event.preventDefault(); void saveEmail(); }}>
+      <Field label="ACME account email" htmlFor="certbot-email" hint="Certbot uses this address to register the certificate account.">
+        <Input id="certbot-email" type="email" value={emailDraft} placeholder="admin@example.com" onChange={(event) => { setEmailDraft(event.target.value); setEmailDirty(true); }} />
       </Field>
-    </Stack>
+      <div className="form-actions"><Button type="submit" variant="outline" disabled={savingEmail || emailDraft.trim() === (certbot?.email ?? "")}>
+        {savingEmail ? <Loader size={13} className="spin" /> : <Save size={13} />} Save account email
+      </Button></div>
+    </form>
   );
 
   return (
     <>
       <SubShellSectionHeader
-        title="Certbot"
+        title="Certificates"
         icon={ShieldCheck}
         meta={certbot && <StatusChip ok={certbot.available} labels={["available", "unavailable"]} />}
-        description="Certificates for the hostnames you route. They are issued when a hostname is set up and renewed automatically; this page is for when one needs a hand."
+        description="Review TLS for routed hostnames and manage certificates that need attention."
       />
       {!certbot ? (
         <Loader size={14} className="spin" />
       ) : !certbot.available ? (
-        <ServiceError service="Certbot" reason={certbot.reason} />
+        <ServiceError service="Certificate management" reason={certbot.reason} />
       ) : (
         <Stack gap={4}>
           {!certbot.emailConfigured && (
             <Alert>
               <Mail size={14} />
               <AlertTitle>Set a certificate email to issue certificates</AlertTitle>
-              <AlertDescription><div className="mt-2">{emailField}</div></AlertDescription>
+              <AlertDescription><a className="ext-link" href="#certificate-account">Configure the certificate account</a></AlertDescription>
             </Alert>
           )}
 
           {entries.length === 0 ? (
-            <div className="card mb-0!"><Hint>No hostname is routed yet. Add one on a project's Domains tab, or under Settings &gt; Domains.</Hint></div>
+            <div className="card mb-0!"><Hint>Add a hostname under HTTP hostnames in a project, or set the console hostname under <Link to="/settings/access">Instance access</Link>.</Hint></div>
           ) : (
             <div className="card mb-0!">
               <Stack gap={3}>
@@ -206,18 +209,20 @@ export function CertbotSection() {
                   ]}
                 />
                 {(needsHand.length > 0 || (missing.length > 0 && certbot.emailConfigured)) && (
-                  <div className="flex flex-wrap items-center gap-2">
+                  <Disclosure title="Batch certificate actions">
+                  <div className="form-actions">
                     {needsHand.length > 0 && (
                       <Button type="button" size="sm" disabled={bulk !== null} onClick={() => void runAll("renew", needsHand)}>
-                        {bulk === "renew" ? <Loader size={13} className="spin" /> : <RotateCw size={13} />} Renew the {needsHand.length} that {needsHand.length === 1 ? "needs" : "need"} it
+                        {bulk === "renew" ? <Loader size={13} className="spin" /> : <RotateCw size={13} />} Review {needsHand.length} renewals
                       </Button>
                     )}
                     {missing.length > 0 && certbot.emailConfigured && (
                       <Button type="button" size="sm" variant="outline" disabled={bulk !== null} onClick={() => void runAll("issue", missing)}>
-                        {bulk === "issue" ? <Loader size={13} className="spin" /> : <KeyRound size={13} />} Issue the {missing.length} without a certificate
+                        {bulk === "issue" ? <Loader size={13} className="spin" /> : <KeyRound size={13} />} Review {missing.length} issuances
                       </Button>
                     )}
                   </div>
+                  </Disclosure>
                 )}
                 {shown.length === 0 && <Hint>No hostname matches.</Hint>}
                 <ul>
@@ -226,6 +231,7 @@ export function CertbotSection() {
                     const current = ops[entry.domain] ?? { op: null, result: null };
                     const busy = current.op !== null;
                     const urgent = state === "expired" || state === "expiring";
+                    const owner = ownerOf(entry.domain);
                     return (
                       <li key={entry.domain} className="border-b border-border py-3 last:border-b-0">
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -233,29 +239,28 @@ export function CertbotSection() {
                             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                               <span className="mono break-all" title={entry.path ?? undefined}>{entry.domain}</span>
                               <Badge variant="outline" className={BADGE_CLASS[state]}>{state}</Badge>
-                              {entry.type === "subdomain" && <span className="text-xs text-[var(--dim)]">subdomain</span>}
                             </div>
                             <div className="text-xs text-[var(--dim)]" title={entry.expiresAt ? formatShortDateTime(entry.expiresAt) : undefined}>
                               {expiryText(entry)}{entry.issuer ? ` · ${entry.issuer}` : ""}
                             </div>
                           </div>
-                          {ownerOf(entry.domain) ? (
-                            <Button type="button" size="xs" variant="outline" asChild>
-                              <Link to={ownerOf(entry.domain)!.to} title={`Manage it on ${ownerOf(entry.domain)!.label}`}>Manage on {ownerOf(entry.domain)!.label}<ArrowUpRight size={12} /></Link>
-                            </Button>
+                          {owner ? (
+                            <div className="form-actions"><Button size="sm" variant="outline" asChild>
+                              <Link to={owner.to} aria-label={`Manage ${entry.domain} on ${owner.label}`}>Manage hostname<ArrowUpRight size={12} /></Link>
+                            </Button></div>
                           ) : (
-                          <div className="flex gap-1.5">
+                          <div className="form-actions">
                             {state === "missing" ? (
-                              <Button type="button" size="xs" disabled={busy || !certbot.emailConfigured} title={certbot.emailConfigured ? undefined : "Set a certificate email first"} onClick={() => void run(entry.domain, "issue")}>
-                                {current.op === "issue" ? <Loader size={12} className="spin" /> : <KeyRound size={12} />} Issue
+                              <Button type="button" size="sm" disabled={busy || bulk !== null || !certbot.emailConfigured} aria-label={`Issue certificate for ${entry.domain}`} title={certbot.emailConfigured ? undefined : "Set a certificate email first"} onClick={() => void run(entry.domain, "issue")}>
+                                {current.op === "issue" ? <Loader size={12} className="spin" /> : <KeyRound size={12} />} Issue certificate
                               </Button>
                             ) : (
                               <>
-                                <Button type="button" size="xs" variant={urgent ? "default" : "outline"} disabled={busy} onClick={() => void run(entry.domain, "renew")}>
-                                  {current.op === "renew" ? <Loader size={12} className="spin" /> : <RotateCw size={12} />} Renew
+                                <Button type="button" size="sm" variant={urgent ? "default" : "outline"} disabled={busy || bulk !== null} aria-label={`Renew certificate for ${entry.domain}`} onClick={() => void run(entry.domain, "renew")}>
+                                  {current.op === "renew" ? <Loader size={12} className="spin" /> : <RotateCw size={12} />} Renew certificate
                                 </Button>
-                                <Button type="button" size="icon-xs" variant="ghost" disabled={busy} title="Delete the certificate" aria-label={`Delete the certificate for ${entry.domain}`} onClick={() => void run(entry.domain, "delete")}>
-                                  {current.op === "delete" ? <Loader size={12} className="spin" /> : <Trash2 size={12} />}
+                                <Button type="button" size="sm" variant="outline" disabled={busy || bulk !== null} aria-label={`Delete the certificate for ${entry.domain}`} onClick={() => void run(entry.domain, "delete")}>
+                                  {current.op === "delete" ? <Loader size={12} className="spin" /> : <Trash2 size={12} />} Delete certificate
                                 </Button>
                               </>
                             )}
@@ -275,9 +280,11 @@ export function CertbotSection() {
             </div>
           )}
 
-          {certbot.emailConfigured && (
-            <Disclosure title="Certificate email" meta={certbot.email ?? undefined}>{emailField}</Disclosure>
-          )}
+          <section id="certificate-account" aria-label="Certificate account maintenance">
+            {certbot.emailConfigured ? <Disclosure title="Certificate account" meta={certbot.email || undefined}>{emailField}</Disclosure> : (
+              <div className="card"><h3 className="card-title"><Mail size={13} />Certificate account</h3>{emailField}</div>
+            )}
+          </section>
         </Stack>
       )}
     </>

@@ -7,7 +7,8 @@ import { AppSelect } from "./AppSelect";
 import { Button } from "./ui/button";
 import styles from "./ProjectIngressSelect.module.scss";
 
-export function ProjectIngressSelect({ projectId, composeFile, value, onValueChange, disabled, refreshKey }: {
+export function ProjectIngressSelect({ id, projectId, composeFile, value, onValueChange, disabled, refreshKey }: {
+  id?: string;
   projectId: number;
   composeFile: string | null;
   value: string;
@@ -48,7 +49,7 @@ export function ProjectIngressSelect({ projectId, composeFile, value, onValueCha
   return (
     <div className={styles.root}>
       <div className={styles.control}>
-        <AppSelect value={value} onValueChange={onValueChange}
+        <AppSelect id={id} value={value} onValueChange={onValueChange}
           disabled={disabled || loading || targets.length === 0}
           placeholder={loading ? "Reading Compose…" : "Select service and port"}
           options={[{ value: "", label: "Select service and port" }, ...targets.map(t => ({value: `${t.service}:${t.containerPort}`, label: `${t.service}:${t.containerPort}`}))]} />

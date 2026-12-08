@@ -9,7 +9,7 @@ import { computeHeadroom, readAddressPools, slotsTaken, type AddressPool, type N
 
 /**
  * The Docker networks on this host, who owns each, and how much of the address pool each takes (Host > Networks).
- * Read only: nothing here changes a network.
+ * Removals recheck ownership and attachments against Docker's current inventory.
  */
 
 export type NetworkOwnerKind =
@@ -90,7 +90,7 @@ export function describeNetwork(raw: RawNetwork, projects: ProjectRef[], pools: 
   const subnets = (raw.IPAM?.Config ?? []).map((c) => c.Subnet ?? "").filter(Boolean);
   const info: Omit<DockerNetworkInfo, "removalBlocker"> = {
     madeByCompose: typeof raw.Labels?.["com.docker.compose.project"] === "string",
-    id: (raw.Id ?? "").slice(0, 12),
+    id: raw.Id ?? "",
     name: raw.Name ?? "",
     driver: raw.Driver ?? "",
     scope: raw.Scope ?? "",
@@ -152,6 +152,7 @@ export function removalBlocker(network: Pick<DockerNetworkInfo, "owner" | "conta
 }
 
 export interface NetworkRemoval { name: string; removed: boolean; reason: string | null }
+type NetworkRemovalTarget = string | { name: string; id: string };
 
 export const MAX_REMOVALS = 50;
 
@@ -159,19 +160,23 @@ export const MAX_REMOVALS = 50;
  * Removes the named networks, each only if it is still removable when this runs: the page may be minutes old, and a container can
  * have joined since. Names are looked up in a fresh read, never passed through unchecked.
  */
-export async function removeNetworks(names: string[], run: DockerRun = dockerRun, projects: ProjectRef[] = listProjectRefs()): Promise<NetworkRemoval[]> {
-  const wanted = [...new Set(names)].slice(0, MAX_REMOVALS);
+export async function removeNetworks(targets: NetworkRemovalTarget[], run: DockerRun = dockerRun, projects: ProjectRef[] = listProjectRefs()): Promise<NetworkRemoval[]> {
+  const wanted = new Map(targets.map((target) => typeof target === "string" ? [target, null] : [target.name, target.id]));
   const { networks } = await readNetworkOverview(run, projects);
   const results: NetworkRemoval[] = [];
-  for (const name of wanted) {
+  for (const [name, expectedId] of [...wanted].slice(0, MAX_REMOVALS)) {
     const network = networks.find((n) => n.name === name);
     if (!network) { results.push({ name, removed: false, reason: "No such network." }); continue; }
+    if (expectedId !== null && network.id !== expectedId) {
+      results.push({ name, removed: false, reason: "The network changed since it was selected. Review the current network before removing it." });
+      continue;
+    }
     const blocker = removalBlocker(network);
     if (blocker) { results.push({ name, removed: false, reason: blocker }); continue; }
-    // By name, which is unambiguous; a name that could be read as an option is not one Docker would have made.
     if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(network.name)) { results.push({ name, removed: false, reason: "The name is not one Docker would create." }); continue; }
     try {
-      await run(["network", "rm", network.name]);
+      // Match the reviewed network by ID even if its name is recycled after inspection.
+      await run(["network", "rm", expectedId ?? network.name]);
       results.push({ name, removed: true, reason: null });
     } catch (err) {
       results.push({ name, removed: false, reason: err instanceof Error ? err.message.split("\n")[0].slice(0, 200) : "Docker refused." });

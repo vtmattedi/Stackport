@@ -1,203 +1,161 @@
 import { useEffect, useRef, useState } from "react";
-import { KeyRound, Check, Loader, GitPullRequestArrow, Boxes, RefreshCw, GitBranch } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { Loader, GitPullRequestArrow, Boxes, RefreshCw, GitBranch } from "lucide-react";
 import { api, ApiError } from "../../api/client";
-import type { AppUpdateCheck, AppVersionInfo, CommitInfo, SelfUpdateStatus } from "../../api/types";
+import type { CommitInfo, SelfUpdateStatus } from "../../api/types";
 import { Disclosure } from "../../components/Disclosure";
-import { Button } from "../../components/ui/button";
 import { Stack } from "../../components/ui/stack";
 import { Hint } from "../../components/ui/text";
 import { formatShortDateTime } from "../../lib/format";
 import { cn } from "../../lib/utils";
-import { ChangePasswordDialog } from "./ChangePasswordDialog";
 import styles from "../Settings.module.scss";
 
-/** Stackport's own version and self-update, plus the admin password. */
+const ACTIVITY_LABEL = {
+  running: "Update in progress",
+  success: "Previous update succeeded",
+  failed: "Previous update failed",
+  "rolled-back": "Previous version restored",
+} satisfies Record<SelfUpdateStatus["status"], string>;
+
 export default function GeneralSection() {
-  const [passwordOpen, setPasswordOpen] = useState(false);
-  const [versionInfo, setVersionInfo] = useState<AppVersionInfo | null>(null);
-  const updateMounted = useRef(true);
-  const [updatingApp, setUpdatingApp] = useState(false);
+  const version = useQuery({ queryKey: ["stackport-version"], queryFn: api.getVersion });
+  const check = useQuery({
+    queryKey: ["stackport-update-check"], queryFn: api.checkAppUpdate, retry: false, refetchOnWindowFocus: false,
+  });
+  const [activity, setActivity] = useState<SelfUpdateStatus | null>(null);
+  const [updating, setUpdating] = useState(false);
   const [updateError, setUpdateError] = useState("");
-  const [updateSuccess, setUpdateSuccess] = useState("");
-  const [updateOutput, setUpdateOutput] = useState("");
-  const [updateCheck, setUpdateCheck] = useState<AppUpdateCheck | null>(null);
-  const [checking, setChecking] = useState(false);
+  const mounted = useRef(true);
 
   useEffect(() => {
-    api.getVersion().then(setVersionInfo).catch(() => {});
-    void checkForUpdates();
-  }, []);
-
-  async function checkForUpdates() {
-    setChecking(true);
-    try {
-      const result = await api.checkAppUpdate();
-      if (updateMounted.current) setUpdateCheck(result);
-    } catch (err) {
-      if (updateMounted.current) setUpdateCheck(null);
-      console.warn("update check failed", err);
-    } finally {
-      if (updateMounted.current) setChecking(false);
-    }
-  }
-
-  useEffect(() => {
-    updateMounted.current = true;
+    mounted.current = true;
     let cancelled = false;
-    api.getSelfUpdateStatus().then(status => {
+    void api.getSelfUpdateStatus().then((status) => {
       if (cancelled || !status) return;
-      setUpdateOutput(status.output);
-      if (status.status === "running") { setUpdatingApp(true); void monitorUpdate(status.id); }
-      else showUpdateResult(status);
+      setActivity(status);
+      if (status.status === "running") {
+        setUpdating(true);
+        void monitorUpdate(status.id);
+      }
     }).catch(() => {});
-    return () => { cancelled = true; updateMounted.current = false; };
+    return () => { cancelled = true; mounted.current = false; };
   }, []);
-
-  function showUpdateResult(status: SelfUpdateStatus) {
-    setUpdatingApp(false);
-    setUpdateOutput(status.output);
-    if (status.status === "success") {
-      setUpdateSuccess("Stackport is up to date.");
-      void api.getVersion().then(setVersionInfo).catch(() => {});
-      void checkForUpdates();
-    } else {
-      setUpdateError(status.status === "rolled-back"
-        ? "Update failed health checks. The previous version was restored."
-        : "Stackport update failed. Review the output below.");
-    }
-  }
 
   async function monitorUpdate(id: string) {
     const deadline = Date.now() + 30 * 60_000;
-    while (updateMounted.current && Date.now() < deadline) {
+    while (mounted.current && Date.now() < deadline) {
       try {
         const status = await api.getSelfUpdateStatus();
-        if (!updateMounted.current) return;
+        if (!mounted.current) return;
         if (status?.id === id) {
-          setUpdateOutput(status.output);
-          if (status.status !== "running") { showUpdateResult(status); return; }
+          setActivity(status);
+          if (status.status !== "running") {
+            setUpdating(false);
+            void version.refetch();
+            void check.refetch();
+            return;
+          }
         }
-      } catch { /* The app can be unreachable while it is replaced. */ }
+      } catch { /* Stackport can be unreachable while it restarts. */ }
       await new Promise(resolve => setTimeout(resolve, 3_000));
     }
-    if (!updateMounted.current) return;
-    setUpdatingApp(false);
+    if (!mounted.current) return;
+    setUpdating(false);
     setUpdateError("The update is still unconfirmed. Reload this page to check its status.");
   }
 
   async function runSelfUpdate() {
-    setUpdatingApp(true);
-    setUpdateError(""); setUpdateSuccess(""); setUpdateOutput("");
+    setUpdating(true);
+    setUpdateError("");
     try {
       const status = await api.runSelfUpdate();
-      if (!updateMounted.current) return;
-      setUpdateOutput(status.output);
+      if (!mounted.current) return;
+      setActivity(status);
       await monitorUpdate(status.id);
     } catch (error) {
-      setUpdatingApp(false);
+      if (!mounted.current) return;
+      setUpdating(false);
       setUpdateError(error instanceof ApiError ? error.message : "Failed to start update");
     }
   }
 
-  const commit = versionInfo?.commit ?? updateCheck?.current ?? null;
-  const upToDate = !!updateCheck?.ok && updateCheck.available.length === 0;
+  const comparison = check.data;
+  const commit = version.data?.commit ?? comparison?.current ?? null;
+  const checkSucceeded = !check.isError && comparison?.ok === true;
+  const upToDate = checkSucceeded && comparison.available.length === 0;
+  const updateStatus = updating ? "Updating Stackport…" : check.isFetching ? "Checking for updates…" :
+    !checkSucceeded ? "Could not check for updates" : upToDate ? "Up to date" : "Update available";
+  const checkError = check.error?.message ?? comparison?.error;
+  const lastChecked = check.isError ? new Date(check.errorUpdatedAt).toISOString() : comparison?.checkedAt;
 
   function commitLink(c: CommitInfo) {
-    return updateCheck?.commitUrl
-      ? <a href={updateCheck.commitUrl + c.sha} target="_blank" rel="noreferrer"><code>{c.shortSha}</code></a>
+    return comparison?.commitUrl
+      ? <a href={comparison.commitUrl + c.sha} target="_blank" rel="noreferrer"><code>{c.shortSha}</code></a>
       : <code>{c.shortSha}</code>;
   }
 
   function commitList(commits: CommitInfo[]) {
-    return (
-      <ul className={styles.commitList}>
-        {commits.map(c => (
-          <li key={c.sha}>
-            {commitLink(c)}
-            <span className={styles.commitMessage} title={c.message}>{c.message}</span>
-            {c.date && <span className={styles.commitDate}>{formatShortDateTime(c.date)}</span>}
-          </li>
-        ))}
-      </ul>
-    );
+    return <ul className={styles.commitList}>
+      {commits.map(c => (
+        <li key={c.sha}>
+          {commitLink(c)}
+          <span className={styles.commitMessage} title={c.message}>{c.message}</span>
+          {c.date && <span className={styles.commitDate}>{formatShortDateTime(c.date)}</span>}
+        </li>
+      ))}
+    </ul>;
   }
 
-  return (
-    <>
-        <div className="card">
-          <div className="card-title"><Boxes size={13} />Version Control</div>
-          {updateError && <div className="alert alert-error">{updateError}</div>}
-          {updateSuccess && (
-            <div className="alert alert-success">
-              <Check size={14} />{updateSuccess}
-            </div>
-          )}
-          <div className={styles.versionCurrent}>
-            <span>Running</span>
-            <strong>{versionInfo ? `v${versionInfo.version}` : "-"}</strong>
-            <div className={styles.versionMeta}>
-              {updateCheck?.branch && <span className={styles.versionBranch}><GitBranch size={11} />{updateCheck.branch}</span>}
-              {commit && commitLink(commit)}
-              {commit?.message && <span className={styles.versionMessage} title={commit.message}>{commit.message}</span>}
-              {commit?.date && <span>{formatShortDateTime(commit.date)}</span>}
-              {!commit && versionInfo && <span>Commit unknown until the next update.</span>}
-            </div>
-          </div>
-          {updateCheck && !updateCheck.ok && updateCheck.error && (
-            <div className="alert alert-error" style={{ marginTop: 12 }}>{updateCheck.error}</div>
-          )}
-          {updateCheck?.ok && (updateCheck.available.length > 0 ? (
-            <Disclosure className="mt-3" title={<>{updateCheck.available.length} update{updateCheck.available.length === 1 ? "" : "s"} ready on <code>{updateCheck.branch}</code></>}>
-              {commitList(updateCheck.available)}
-            </Disclosure>
-          ) : (
-            <p className={cn("muted-text", styles.upToDate)}>Up to date with <code>{updateCheck.branch}</code>.</p>
-          ))}
-          {updateCheck?.ok && updateCheck.pending.length > 0 && (
-            <Disclosure className="mt-3" title={<span className="font-normal text-[var(--dim)]">{updateCheck.pending.length} newer commit{updateCheck.pending.length === 1 ? "" : "s"} on <code>main</code>, not released yet</span>}>
-              <Stack gap={3}>
-                <Hint>They reach <code>{updateCheck.branch}</code> once CI and the upgrade test pass.</Hint>
-                {commitList(updateCheck.pending)}
-              </Stack>
-            </Disclosure>
-          )}
-          <div className={cn("row-actions", styles.versionActions)} style={{ marginTop: 14 }}>
-            <button
-              className="btn btn-primary"
-              type="button"
-              onClick={() => void runSelfUpdate()}
-              disabled={updatingApp || upToDate}
-              title={upToDate ? "Already on the latest released version" : undefined}
-            >
-              {updatingApp ? <Loader size={13} className="spin" /> : <GitPullRequestArrow size={13} />}
-              Update Stackport
-            </button>
-            <button className="btn btn-ghost" type="button" onClick={() => void checkForUpdates()} disabled={checking || updatingApp}>
-              <RefreshCw size={13} className={checking ? "spin" : undefined} />
-              Check for updates
-            </button>
-          </div>
-          <span className="muted-text" style={{ display: "block", marginTop: 8 }}>
-            Builds the new version first, backs up the database, then switches over. A version that fails its checks is rolled back automatically. Progress resumes after a restart or page reload.
-          </span>
-
-          {updateOutput && <pre className={styles.updateOutput}>{updateOutput}</pre>}
+  return <section className="card" aria-label="Stackport updates">
+    <Stack gap={3}>
+      <div className="card-title"><Boxes size={13} />Version control</div>
+      <div className={styles.versionCurrent}>
+        <span>Installed version</span>
+        <strong>{version.data ? `v${version.data.version}` : "Unavailable"}</strong>
+        <div className={styles.versionMeta}>
+          {comparison?.branch && <span className={styles.versionBranch}><GitBranch size={11} />{comparison.branch}</span>}
+          {commit && commitLink(commit)}
+          {commit?.message && <span className={styles.versionMessage} title={commit.message}>{commit.message}</span>}
+          {commit?.date && <span>{formatShortDateTime(commit.date)}</span>}
         </div>
-
-        <div className="card">
-          <div className={styles.passwordRow}>
-            <div>
-              <div className="card-title"><KeyRound size={12} />Admin password</div>
-              <span className="muted-text">The password used to sign in to this Stackport.</span>
-            </div>
-            <Button type="button" variant="outline" size="sm" onClick={() => setPasswordOpen(true)}>
-              <KeyRound size={13} />
-              Change password
-            </Button>
-          </div>
-        </div>
-
-        {passwordOpen && <ChangePasswordDialog onClose={() => setPasswordOpen(false)} />}
-    </>
-  );
+      </div>
+      <div role="status" className="min-w-0">
+        <strong className="text-sm">{updateStatus}</strong>
+        {lastChecked && <Hint>Last check {formatShortDateTime(lastChecked)}</Hint>}
+        {!checkSucceeded && !check.isFetching && checkError && <Hint>{checkError}</Hint>}
+      </div>
+      {updateError && <div role="alert" className="alert alert-error">{updateError}</div>}
+      <div className={cn("row-actions", styles.versionActions)}>
+        <button className="btn btn-primary" type="button" onClick={() => void runSelfUpdate()}
+          disabled={updating || check.isFetching || upToDate}>
+          {updating ? <Loader size={13} className="spin" /> : <GitPullRequestArrow size={13} />}
+          Update Stackport
+        </button>
+        <button className="btn btn-ghost" type="button" onClick={() => void check.refetch()} disabled={check.isFetching || updating}>
+          <RefreshCw size={13} className={check.isFetching ? "spin" : undefined} />
+          Check for updates
+        </button>
+      </div>
+      <Hint>Stackport backs up the database before switching versions and rolls back if the new version fails its health checks.</Hint>
+      {!updating && !check.isFetching && checkSucceeded && comparison.available.length > 0 && (
+        <Disclosure title={`${comparison.available.length} available commit${comparison.available.length === 1 ? "" : "s"}`}>
+          {commitList(comparison.available)}
+        </Disclosure>
+      )}
+      {checkSucceeded && comparison.pending.length > 0 && (
+        <Disclosure title={`${comparison.pending.length} pending commit${comparison.pending.length === 1 ? "" : "s"} on main`}>
+          <Stack gap={3}>
+            <Hint>These reach <code>{comparison.branch}</code> after CI and upgrade tests pass.</Hint>
+            {commitList(comparison.pending)}
+          </Stack>
+        </Disclosure>
+      )}
+      {activity && (
+        <Disclosure key={activity.id} title={ACTIVITY_LABEL[activity.status]} defaultOpen={activity.status === "running"}
+          meta={activity.startedAt && formatShortDateTime(activity.startedAt)}>
+          {activity.output ? <pre className={styles.updateOutput}>{activity.output}</pre> : <Hint>No output yet.</Hint>}
+        </Disclosure>
+      )}
+    </Stack>
+  </section>;
 }

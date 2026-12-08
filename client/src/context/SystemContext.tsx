@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { queryKeys } from "../lib/queryKeys";
 import { notify } from "../lib/notify";
+import { actionLabel } from "../lib/actionLabels";
 import { actionTracker, waitForActionResult } from "./ActionTracker";
 import type {
   ActionRecord,
@@ -22,18 +23,6 @@ interface ProjectActionOpts {
   /** "rollback" only — the revision to restore instead of the default previous one. */
   deploymentId?: number;
 }
-
-const PROJECT_ACTION_LABELS: Record<ProjectActionKind, string> = {
-  pull: "Pull from GitHub",
-  compose: "Docker Compose",
-  deploy: "Deploy",
-  stop: "Stop",
-  "stop-purge": "Stop & Delete Data",
-  build: "Build",
-  recreate: "Force Recreate",
-  "force-rebuild": "Force Rebuild",
-  rollback: "Rollback",
-};
 
 const PROJECT_ACTION_REQUEST: Record<ProjectActionKind, (projectId: number, opts?: ProjectActionOpts) => Promise<ActionStartResponse>> = {
   pull: (projectId, opts) => api.pullProject(projectId, opts?.branch),
@@ -154,7 +143,7 @@ export function SystemProvider({ children }: { children: React.ReactNode }) {
   // ── action wrappers ("fire events") ─────────────────────────────────────────
 
   const startProjectAction = useCallback(async (projectId: number, kind: ProjectActionKind, opts?: ProjectActionOpts): Promise<ActionRecord | null> => {
-    const final = await runAction(() => PROJECT_ACTION_REQUEST[kind](projectId, opts), PROJECT_ACTION_LABELS[kind]);
+    const final = await runAction(() => PROJECT_ACTION_REQUEST[kind](projectId, opts), actionLabel(kind));
     refreshProjects();
     return final;
   }, [refreshProjects]);

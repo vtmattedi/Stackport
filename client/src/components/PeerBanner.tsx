@@ -32,7 +32,7 @@ export function PeerBanner({ peer, stale, fetchedAt }: { peer: PeerTarget; stale
       <Server size={14} />
       <span>Another instance: <strong>{peer.name}</strong></span>
       <Badge variant={state.variant}>{state.label}</Badge>
-      <span className="mono text-xs text-[var(--dim)]">{peer.endpoint}</span>
+      <span className="mono min-w-0 wrap-anywhere text-xs text-[var(--dim)]">{peer.endpoint}</span>
       {stale && <Badge variant="secondary">Last known, fetched <TimeAgo ts={fetchedAt} /></Badge>}
       <InstanceSwitcher current={peer.id} />
       <Link to="/projects" className="ml-auto inline-flex items-center gap-1 text-xs underline"><ArrowLeft size={12} />Back to this instance</Link>

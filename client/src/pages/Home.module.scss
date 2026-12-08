@@ -5,8 +5,10 @@
 .header { justify-content: space-between; flex-wrap: wrap; margin-bottom: 16px; }
 .header :global(.page-title) { margin: 0; }
 .header-actions { flex-wrap: wrap; justify-content: flex-end; }
+.instances { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; min-height: 36px; }
+.more-alerts { justify-self: start; min-height: 36px; font-size: 12px; }
 .connection { gap: 6px; font-size: 12px; font-weight: 600; }
-.dashboard, .groups { display: grid; gap: 12px; min-width: 0; }
+.dashboard, .groups, .project-overview { display: grid; gap: 12px; min-width: 0; }
 .groups { grid-template-columns: repeat(auto-fill, minmax(min(100%, 315px), 1fr)); align-items: start; }
 .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .panel, .stat { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); min-width: 0; }
@@ -48,6 +50,7 @@
 .group-name { display: grid; flex: 1; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 .group-header > svg { flex-shrink: 0; }
 .group-status { display: grid; padding: 0 14px 12px; gap: 8px; }
+.group-link { justify-self: start; display: inline-flex; align-items: center; min-height: 32px; font-size: 12px; }
 .group-numbers { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 8px; font-size: 12px; font-weight: 600; }
 .group-bar { display: flex; height: 7px; gap: 2px; overflow: hidden; border-radius: 4px; }
 .group-bar > span { background: currentColor; min-width: 1px; }
@@ -57,6 +60,8 @@
 .group-members[hidden] { display: none; }
 .project { display: flex; align-items: center; gap: 7px; padding: 8px; text-decoration: none; color: inherit; font-size: 12px; border-radius: 4px; min-width: 0; flex-wrap: wrap; }
 .project:hover { background: var(--border); }
+.project-organization { padding: 0 8px 5px 23px; }
+.project-organization:empty { display: none; }
 .project-name { font-weight: 600; flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .project-meta { color: var(--dim); font-size: 11px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
@@ -65,6 +70,7 @@
   .overview { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 480px) {
+  .instances, .more-alerts, .group-link { min-height: 44px; }
   .line { flex-wrap: wrap; }
   .line > span:nth-child(2) { flex-basis: 75%; }
   .resources { gap: 8px; }

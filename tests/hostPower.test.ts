@@ -197,8 +197,12 @@ function dirsWith(files: { requests?: Record<string, string>; state?: Record<str
 }
 
 test("Power is available only with a key and the host's ready marker, and says what to do when it is not", () => {
-  assert.match(readPowerState(Date.now(), dirsWith({ state: { ready: "" } }, "")).unavailableReason ?? "", /no power key/);
-  assert.match(readPowerState(Date.now(), dirsWith({})).unavailableReason ?? "", /host side is not set up/);
+  const noKey = readPowerState(Date.now(), dirsWith({ state: { ready: "" } }, ""));
+  assert.match(noKey.unavailableReason ?? "", /no power key/);
+  assert.deepEqual(noKey.prerequisites, { signingKey: false, hostSetup: true });
+  const noService = readPowerState(Date.now(), dirsWith({}));
+  assert.match(noService.unavailableReason ?? "", /host side is not set up/);
+  assert.deepEqual(noService.prerequisites, { signingKey: true, hostSetup: false });
   const ok = readPowerState(Date.now(), dirsWith({ state: { ready: "" } }));
   assert.deepEqual([ok.available, ok.requestPending, ok.requestStale, ok.rebootScheduled, ok.schedule, ok.lastError], [true, false, false, false, null, null]);
 });

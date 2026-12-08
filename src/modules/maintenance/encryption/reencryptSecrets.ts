@@ -111,12 +111,12 @@ function defaultDeps(): ReencryptDeps {
 
 export const reencryptSecretsMigration: EncryptionTask = {
   id: "reencrypt-secrets",
-  title: "Re-encrypt stored secrets with the current key (S7)",
+  title: "Re-encrypt stored secrets",
   description:
-    "Moves every stored credential and webhook secret to the current ENCRYPTION_KEY, so JWT_SECRET (or an old encryption key) can be rotated or retired. " +
-    "The dry run counts what is under which key and changes nothing. A secret that cannot be read stops its column from being changed.",
+    "Move stored secrets to the current ENCRYPTION_KEY. A dry run previews the available conversions. A column with an unreadable secret is skipped.",
   executeWarning:
-    "Rewrites every stored secret under the current ENCRYPTION_KEY. Back up secrets.env and the database first. " +
+    "Re-encrypts readable columns under the current ENCRYPTION_KEY. Back up secrets.env and the database first. " +
     "Afterwards, rolling back to a release older than 1.3 cannot read these secrets.",
+  executeUnavailableReason: () => currentKeyId === LEGACY_KEY_ID ? "Configure ENCRYPTION_KEY on the server to execute key rotation." : null,
   run: async (mode) => runReencryption(mode, defaultDeps()),
 };

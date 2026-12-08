@@ -110,6 +110,7 @@ export interface PowerState {
   available: boolean;
   /** Why not, with what to do about it. */
   unavailableReason: string | null;
+  prerequisites: { signingKey: boolean; hostSetup: boolean };
   /** A request has been written, is recent, and the host has not picked it up yet. */
   requestPending: boolean;
   /** A request file is older than the host would accept and is still there: the host is not picking requests up. */
@@ -130,9 +131,10 @@ function requestAge(dir: string, name: string, now: number): number | null {
 
 export function readPowerState(now: number = Date.now(), dirs: PowerDirs = defaultPowerDirs()): PowerState {
   const stateFile = (name: string): string | null => { try { return fs.readFileSync(path.join(dirs.state, name), "utf8"); } catch { return null; } };
+  const prerequisites = { signingKey: !!dirs.key, hostSetup: stateFile("ready") !== null };
   let unavailableReason: string | null = null;
-  if (!dirs.key) unavailableReason = "This instance has no power key yet. Run `sudo stackport repair` on the server (it adds the key and recreates Stackport).";
-  else if (stateFile("ready") === null) unavailableReason = "The host side is not set up. Run `sudo stackport repair` on the server, or use `sudo stackport reboot` over SSH.";
+  if (!prerequisites.signingKey) unavailableReason = "This instance has no power key yet. Run `sudo stackport repair` on the server (it adds the key and recreates Stackport).";
+  else if (!prerequisites.hostSetup) unavailableReason = "The host side is not set up. Run `sudo stackport repair` on the server, or use `sudo stackport reboot` over SSH.";
   const scheduleText = stateFile("status");
   const schedule = scheduleText === null ? null : parseHostSchedule(scheduleText);
   const errorText = stateFile("last-error");
@@ -142,6 +144,7 @@ export function readPowerState(now: number = Date.now(), dirs: PowerDirs = defau
   return {
     available: unavailableReason === null,
     unavailableReason,
+    prerequisites,
     requestPending: ages.some((age) => age <= REQUEST_MAX_AGE_S + 30),
     requestStale: ages.some((age) => age > REQUEST_MAX_AGE_S + 30),
     schedule,

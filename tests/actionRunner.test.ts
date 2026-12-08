@@ -187,6 +187,35 @@ test("Recent deploys lists deploy-type actions from the action log", async () =>
   }
 });
 
+test("cancelling a stale action does not interrupt its replacement", async () => {
+  const key = `project:${projectId}:repo`;
+  const previous = start(key);
+  await previous.finish();
+  const current = start(key, "compose");
+  let interrupted = false;
+  actionRegistry.registerCanceler(key, () => { interrupted = true; });
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise((resolve) => server.once("listening", resolve));
+  try {
+    const { port } = server.address() as AddressInfo;
+    const token = issueAuthToken("admin");
+    const cancel = (actionId: string) => fetch(`http://127.0.0.1:${port}/api/projects/${projectId}/actions/cancel`, {
+      method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ actionId }),
+    });
+    assert.equal((await cancel(previous.record.id)).status, 409);
+    assert.equal(interrupted, false);
+    const response = await cancel(current.record.id);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { ok: true });
+    assert.equal(interrupted, true);
+    assert.equal(current.record.meta?.["cancelledByUser"], true);
+  } finally {
+    await current.finish(false);
+    server.close();
+  }
+});
+
 test("existing auto-deploy history is copied into the action log", () => {
   const db = getDatabase();
   db.exec("DROP TABLE actions");

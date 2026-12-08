@@ -4,7 +4,6 @@ import { ClipboardPaste, Copy, Eye, EyeOff, FileText, Loader, Plus, Save, Search
 import type { EnvVariable, ProjectEnvFile } from "../api/types";
 import { api, ApiError } from "../api/client";
 import { EMPTY_VARIABLE, normalizeEnvRelativePath, parseEnvText } from "../lib/env";
-import { notify } from "../lib/notify";
 import { queryKeys } from "../lib/queryKeys";
 import { cn } from "../lib/utils";
 import { AppSelect, type AppSelectOption } from "./AppSelect";
@@ -106,6 +105,8 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
   const [search, setSearch] = useState("");
   const [visibleValues, setVisibleValues] = useState<Set<number>>(() => new Set());
   const [envError, setEnvError] = useState("");
+  const [envMessage, setEnvMessage] = useState("");
+  const [lastSaved, setLastSaved] = useState<number | null>(null);
   const [savingEnv, setSavingEnv] = useState(false);
   const [importError, setImportError] = useState("");
   const [pendingImport, setPendingImport] = useState<PendingImport | null>(null);
@@ -156,6 +157,7 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
     setEnvVariables(editableVariables(envFile));
     setVisibleValues(new Set());
     setEnvError("");
+    setEnvMessage("");
     setImportError("");
     setPendingImport(null);
     setPasteOpen(false);
@@ -171,6 +173,7 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
     setSearch("");
     setVisibleValues(new Set());
     setEnvError("");
+    setEnvMessage("");
     setImportError("");
     setPendingImport(null);
     setPasteOpen(false);
@@ -223,6 +226,7 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
       setEnvVariables([{ ...EMPTY_VARIABLE }]);
       setVisibleValues(new Set());
       setEnvError("");
+      setEnvMessage("");
       setImportError("");
       setPendingImport(null);
       setPasteOpen(false);
@@ -256,9 +260,9 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
   async function copyValue(variable: EnvVariable) {
     try {
       await navigator.clipboard.writeText(variable.value);
-      notify.success(`${variable.key || "Value"} copied.`);
+      setEnvMessage(`${variable.key || "Value"} copied.`);
     } catch {
-      notify.error("Clipboard access was denied.", "Failed to copy value");
+      setEnvError("Clipboard access was denied.");
     }
   }
 
@@ -266,7 +270,7 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
     if (!(await confirmDiscardDraft())) return;
     const parsed = parseEnvText(await file.text());
     if (parsed.length === 0) {
-      notify.error(new Error("No KEY=value pairs found in the selected file."), "Could not import env file");
+      setEnvError("No KEY=value pairs found in the selected file.");
       return;
     }
     const suggestedPath = file.name.endsWith(".env") ? file.name : ".env";
@@ -287,7 +291,7 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
     setVisibleValues(new Set());
     setEnvError("");
     setSearch("");
-    notify.success(`Parsed ${pendingImport.variables.length} variables from ${pendingImport.sourceName}.`);
+    setEnvMessage(`Imported ${pendingImport.variables.length} variables into the draft.`);
     setPendingImport(null);
     setImportError("");
   }
@@ -324,7 +328,7 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
     setPasteText("");
     setPasteError("");
     setPasteOpen(false);
-    notify.success(`Parsed env content: ${added} added${updated ? `, ${updated} updated` : ""}.`);
+    setEnvMessage(`Draft updated. ${added} added${updated ? `, ${updated} replaced` : ""}.`);
   }
 
   async function saveEnvFile(event: React.FormEvent) {
@@ -335,7 +339,7 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
 
     setSavingEnv(true);
     setEnvError("");
-    const toastId = notify.loading(editingEnvId ? "Saving env file..." : "Creating env file...");
+    setEnvMessage("");
     try {
       const payload = { relativePath: envPath, variables };
       const saved = editingEnvId
@@ -348,13 +352,12 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
       void queryClient.invalidateQueries({ queryKey: queryKeys.projectComposePolicy(projectId) });
       void queryClient.invalidateQueries({ queryKey: ["project", projectId, "compose-variables"] });
       setEditingEnvId(saved.id);
+      setLastSaved(saved.id);
       setEnvPath(saved.relativePath);
       setEnvVariables(editableVariables(saved));
       setVisibleValues(new Set());
-      notify.success(`${saved.relativePath} saved.`, { id: toastId });
     } catch (error) {
       setEnvError(error instanceof ApiError ? error.message : "Failed to save env file");
-      notify.error(error, "Failed to save env file", { id: toastId });
     } finally {
       setSavingEnv(false);
     }
@@ -368,7 +371,8 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
       destructive: true,
     });
     if (!ok) return;
-    const toastId = notify.loading(`Deleting ${envFile.relativePath}...`);
+    setEnvError("");
+    setEnvMessage("");
     try {
       await api.deleteProjectEnvFile(projectId, envFile.id);
       const nextFiles = envFiles.filter((file) => file.id !== envFile.id);
@@ -381,9 +385,9 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
       setEnvPath(next?.relativePath ?? ".env");
       setEnvVariables(editableVariables(next));
       setVisibleValues(new Set());
-      notify.success(`${envFile.relativePath} deleted.`, { id: toastId });
+      setEnvMessage(`${envFile.relativePath} deleted.`);
     } catch (error) {
-      notify.error(error, "Failed to delete env file", { id: toastId });
+      setEnvError(error instanceof ApiError ? error.message : "Failed to delete env file.");
     }
   }
 
@@ -434,7 +438,7 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
               <p>{projectName} · {envFiles.length} files · {envFiles.reduce((total, file) => total + file.variables.length, 0)} variables</p>
             </div>
           </div>
-          <Button type="button" variant="ghost" size="icon-xs" onClick={() => void requestClose()} title="Close" aria-label="Close environment manager">
+          <Button type="button" variant="ghost" size="icon-xs" className="touch-icon" onClick={() => void requestClose()} title="Close" aria-label="Close environment manager">
             <X size={14} />
           </Button>
         </header>
@@ -464,7 +468,7 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
               size="xs"
               onClick={() => importInputRef.current?.click()}
             >
-              <Upload size={12} /> Import
+              <Upload size={12} /> Import file
             </Button>
             <Button
               type="button"
@@ -475,7 +479,7 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
                 setPasteOpen((open) => !open);
               }}
             >
-              <ClipboardPaste size={12} /> Parse
+              <ClipboardPaste size={12} /> Paste .env text
             </Button>
             <input
               ref={importInputRef}
@@ -532,7 +536,8 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
               )}
             </div>
 
-            {envError && <div className="alert alert-error">{envError}</div>}
+            {envError && <div className="alert alert-error" role="alert">{envError}</div>}
+            {envMessage && <p className={styles.searchSummary} role="status">{envMessage}</p>}
 
             {unsetVariables.length > 0 && (
               <div className={styles.unsetVariables}>
@@ -560,8 +565,8 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
 
             <div className={styles.pathRow}>
               <div className="field field-wide">
-                <label>Relative .env path</label>
-                <Input type="text" placeholder="services/api/.env" value={envPath} onChange={(event) => setEnvPath(event.target.value)} required />
+                <label htmlFor="environment-path">Relative .env path</label>
+                <Input id="environment-path" type="text" placeholder="services/api/.env" value={envPath} onChange={(event) => setEnvPath(event.target.value)} required />
               </div>
               <Button type="button" variant="outline" size="xs" onClick={() => {
                 setSearch("");
@@ -576,7 +581,7 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
                 <div className={styles.pasteHeader}>
                   <div>
                     <strong>Paste env contents</strong>
-                    <span>New keys are added; matching keys are updated.</span>
+                    <span>Parsing adds new keys and replaces matching keys in this draft. Save the file to apply the changes.</span>
                   </div>
                   <Button type="button" variant="ghost" size="icon-xs" onClick={() => {
                     setPasteOpen(false);
@@ -588,6 +593,7 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
                 {pasteError && <div className="alert alert-error">{pasteError}</div>}
                 <textarea
                   className={styles.pasteTextarea}
+                  aria-label="Environment text to parse"
                   value={pasteText}
                   onChange={(event) => { setPasteText(event.target.value); setPasteError(""); }}
                   placeholder={"API_URL=https://example.com\nJWT_SECRET=..."}
@@ -595,7 +601,7 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
                 />
                 <div className={styles.editorActions}>
                   <Button type="button" size="xs" onClick={applyPastedVariables} disabled={!pasteText.trim()}>
-                    <ClipboardPaste size={12} /> Add parsed variables
+                    <ClipboardPaste size={12} /> Merge into draft
                   </Button>
                 </div>
               </div>
@@ -613,10 +619,11 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
               )}
               {visibleVariableEntries.map(({ variable, index }) => (
                 <div className={styles.variableRow} key={index}>
-                  <Input type="text" placeholder="KEY" value={variable.key} onChange={(event) => updateEnvVariable(index, "key", event.target.value)} />
+                  <Input type="text" aria-label={`Variable ${index + 1} name`} placeholder="KEY" value={variable.key} onChange={(event) => updateEnvVariable(index, "key", event.target.value)} />
                   <div className={styles.valueField}>
                     <Input
                       type={visibleValues.has(index) ? "text" : "password"}
+                      aria-label={variable.key ? `Value for ${variable.key}` : `Variable ${index + 1} value`}
                       placeholder="value"
                       value={variable.value}
                       onChange={(event) => updateEnvVariable(index, "value", event.target.value)}
@@ -642,9 +649,13 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
               ))}
             </div>
 
+            <p className={styles.searchSummary} role="status">{savingEnv ? "Saving environment file…"
+              : envDraftChanged
+              ? "Unsaved draft. Saved files are used on the next deploy."
+              : lastSaved !== null && lastSaved === editingEnvId ? "Saved. These values apply on the next deploy." : ""}</p>
             <footer className={styles.editorActions}>
               <Button type="button" variant="outline" size="xs" onClick={resetDraft} disabled={!envDraftChanged}>
-                <X size={12} /> Reset
+                <X size={12} /> Reset draft
               </Button>
               <Button type="submit" size="xs" disabled={savingEnv || !envPath.trim() || !!envFiles.find((file) => file.id === editingEnvId)?.unreadable}>
                 {savingEnv ? <Loader size={12} className="spin" /> : <Save size={12} />}
@@ -658,12 +669,13 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
             <div className={styles.importPrompt} role="dialog" aria-modal="true" aria-label="Name imported env file" onMouseDown={(event) => event.stopPropagation()}>
               <div>
                 <h3>Name imported env file</h3>
-                <p>Parsed {pendingImport.variables.length} variables from <span className="mono">{pendingImport.sourceName}</span>.</p>
+                <p>Start a new file draft with {pendingImport.variables.length} variables from <span className="mono">{pendingImport.sourceName}</span>.</p>
               </div>
               {importError && <div className="alert alert-error">{importError}</div>}
               <div className="field field-wide">
-                <label>Relative .env path</label>
+                <label htmlFor="import-environment-path">Relative .env path</label>
                 <Input
+                  id="import-environment-path"
                   type="text"
                   value={pendingImport.relativePath}
                   onChange={(event) => {
@@ -677,7 +689,7 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
               <div className={styles.editorActions}>
                 <Button type="button" variant="outline" size="xs" onClick={() => setPendingImport(null)}>Cancel</Button>
                 <Button type="button" size="xs" onClick={applyPendingImport}>
-                  <Upload size={12} /> Import parsed values
+                  <Upload size={12} /> Open as draft
                 </Button>
               </div>
             </div>

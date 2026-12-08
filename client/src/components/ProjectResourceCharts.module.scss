@@ -1,19 +1,7 @@
 .charts-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
 
-  @media (max-width: 860px) { grid-template-columns: 1fr; }
-}
-
-.chart-wrap {
-  width: 100%;
-  overflow: hidden;
-}
-
-.chart-title {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--dim);
-  margin-bottom: 6px;
+  @media (max-width: 860px) { grid-template-columns: minmax(0, 1fr); }
 }

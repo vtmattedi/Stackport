@@ -1,0 +1,164 @@
+import { Link } from "react-router-dom";
+import { GitBranch, Loader, RefreshCw, Settings2, Star, Upload } from "lucide-react";
+import type { Credential, Project } from "../../api/types";
+import { Button } from "../../components/ui/button";
+import { Checkbox } from "../../components/ui/checkbox";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../../components/ui/tooltip";
+import { TimeAgo } from "../../components/TimeAgo";
+import { ProjectOrganizationMeta } from "../../components/ProjectOrganizationMeta";
+import type { HomeProject } from "../../lib/homeStatus";
+import type { GroupBy } from "../../lib/projectOrganization";
+import { explainProjectStatus, projectStatusLabel, type ProjectStatusKind } from "../../lib/projectStatus";
+import { cn } from "../../lib/utils";
+import styles from "../Projects.module.scss";
+
+const STATUS_PILL_CLASS: Record<ProjectStatusKind, string> = {
+  ready: styles.statusReady,
+  down: styles.statusDown,
+  problem: styles.statusWarn,
+  "not-deployed": styles.statusIdle,
+  paused: styles.statusWarn,
+  unknown: styles.statusIdle,
+};
+
+function StatusPill({ status, reason }: { status: ProjectStatusKind; reason: string }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className={cn(styles.statusPill, STATUS_PILL_CLASS[status])} tabIndex={0}>
+          <span className={styles.statusPillDot} />
+          {projectStatusLabel(status)}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="top">{reason}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+function githubTokenLabel(project: Project, githubCredentials: Credential[]): string {
+  if (project.githubCredentialId) {
+    const credential = githubCredentials.find((item) => item.id === project.githubCredentialId);
+    return credential ? `GitHub token: ${credential.alias}` : `GitHub token: #${project.githubCredentialId}`;
+  }
+  const defaultCredential = githubCredentials.find((item) => item.isDefault);
+  return defaultCredential ? `GitHub token: ${defaultCredential.alias} (default)` : "No GitHub token selected";
+}
+
+export function ProjectInventoryRow({ project: p, observed, groupBy, githubCredentials, favoriteBusy, deployBusy, onFavorite, onDeploy, onResume, selection }: {
+  project: Project;
+  observed?: HomeProject;
+  groupBy: GroupBy;
+  githubCredentials: Credential[];
+  favoriteBusy: boolean;
+  deployBusy: boolean;
+  onFavorite: (project: Project) => void;
+  onDeploy: (project: Project) => void;
+  onResume: (project: Project) => void;
+  selection?: { checked: boolean; onChange: (value: boolean) => void };
+}) {
+  const tokenLabel = githubTokenLabel(p, githubCredentials);
+  const pStatus = observed?.displayState ?? "unknown";
+  const pStatusReason = explainProjectStatus(observed);
+  const isGithub = p.sourceType !== "upload" && !!p.githubRepo;
+  const canDeploy = isGithub || p.sourceType === "upload";
+  return (
+    <tr className={cn(styles.projectRow, selection?.checked && styles.selectedRow)}>
+      <td data-label="Project">
+        <div className={styles.nameCell}>
+          {selection && <label className={styles.selectProject}>
+            <Checkbox aria-label={`Select ${p.name}`} checked={selection.checked} onCheckedChange={(value) => selection.onChange(value === true)} />
+          </label>}
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            className="touch-icon"
+            aria-label={p.favorite ? `Unfavorite ${p.name}` : `Favorite ${p.name}`}
+            aria-pressed={p.favorite}
+            disabled={favoriteBusy}
+            onClick={(e) => { e.preventDefault(); e.stopPropagation(); onFavorite(p); }}
+          >
+            <Star
+              size={14}
+              fill={p.favorite ? "currentColor" : "none"}
+              style={p.favorite ? { color: "var(--brand)" } : undefined}
+            />
+          </Button>
+          <div className={styles.nameStack}>
+            <Link className={cn("ext-link", styles.projectName)} to={`/projects/${p.id}`}>{p.name}</Link>
+            <span className={styles.subLine}>
+              {p.githubRepo ? (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span className={styles.repo} tabIndex={0} aria-label={`${p.githubRepo}, ${tokenLabel}`}>
+                      <GitBranch size={11} />
+                      <span className="mono">{p.githubRepo}</span>
+                    </span>
+                  </TooltipTrigger>
+                  <TooltipContent side="top">{tokenLabel}</TooltipContent>
+                </Tooltip>
+              ) : p.sourceType === "upload" ? (
+                <span className={styles.repo}><Upload size={11} />Uploaded files</span>
+              ) : <span>No source set</span>}
+            </span>
+            <ProjectOrganizationMeta group={p.groupName} classification={p.classification} groupBy={groupBy} />
+          </div>
+        </div>
+      </td>
+      <td data-label="Status">
+        <StatusPill status={pStatus} reason={pStatusReason} />
+      </td>
+      <td data-label="Deployed">
+        {p.lastCommitSha ? (
+          <div className={styles.commitCell}>
+            <span>
+              <span className="mono">{p.lastCommitSha.slice(0, 7)}</span>
+              {p.lastCommitMessage && <span className={styles.commitMessage} title={p.lastCommitMessage}> {p.lastCommitMessage}</span>}
+            </span>
+            {p.lastCommitAt && <span className={styles.subLine}><TimeAgo ts={p.lastCommitAt} />{p.lastCommitAuthor ? ` · ${p.lastCommitAuthor}` : ""}</span>}
+          </div>
+        ) : <span className="muted-text">{p.sourceType === "upload" ? "Uploaded" : "Not deployed yet"}</span>}
+      </td>
+      <td data-label="Domain">
+        {(p.domains?.length ?? 0) > 0 ? (
+          <span className="url-row">
+            <a
+              className="ext-link mono"
+              href={`${p.domains![0].useSsl ? "https" : "http"}://${p.domains![0].domain}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {p.domains![0].domain}
+            </a>
+            {p.domains!.length > 1 && (
+              <span className="muted-text" style={{ fontSize: "0.85em" }}>+{p.domains!.length - 1} more</span>
+            )}
+          </span>
+        ) : <span className="muted-text">No domain</span>}
+      </td>
+      <td className={styles.actionsCell}>
+        {(p.importPending || (pStatus === "not-deployed" && (p.domains?.length ?? 0) === 0)) && (
+          <Button type="button" variant="outline" size="xs" onClick={() => onResume(p)} title="Pick up the setup wizard where it stopped">
+            <Settings2 size={12} />
+            Finish setup
+          </Button>
+        )}
+        {canDeploy && (
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            onClick={() => onDeploy(p)}
+            disabled={p.paused || deployBusy || (isGithub && !p.autoDeployBranch)}
+            title={p.paused ? "Resume the project to deploy it"
+              : isGithub ? p.autoDeployBranch ? `Deploy ${p.autoDeployBranch} from GitHub` : "Choose a branch on the project page"
+              : "Deploy from the uploaded files"}
+          >
+            {deployBusy ? <Loader size={12} className="spin" /> : <RefreshCw size={12} />}
+            Deploy
+          </Button>
+        )}
+      </td>
+    </tr>
+  );
+}

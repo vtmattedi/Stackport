@@ -10,11 +10,34 @@ const router = Router();
 const ALIAS_RE = /^[a-zA-Z0-9_-]+$/;
 const HEADER_RE = /^[A-Za-z0-9-]+$/;
 
-router.get("/", requireAuth, (_req: Request, res: Response): void => {
-  const rows = getDatabase()
+router.get("/", requireAuth, (req: Request, res: Response): void => {
+  const db = getDatabase();
+  const rows = db
     .prepare("SELECT * FROM credentials ORDER BY alias ASC")
     .all() as CredentialRow[];
-  res.json(rows.map(rowToCredential));
+  const credentials = rows.map(rowToCredential);
+  if (req.query["include"] !== "usage") { res.json(credentials); return; }
+
+  const links = db.prepare(`
+    SELECT credential_id AS credentialId, 'project' AS kind, name, id AS projectId FROM projects WHERE credential_id IS NOT NULL
+    UNION SELECT github_credential_id, 'project', name, id FROM projects WHERE github_credential_id IS NOT NULL
+    UNION SELECT c.id, 'project', p.name, p.id FROM projects AS p
+      JOIN credentials AS c ON c.type = 'github' AND c.is_default = 1 AND c.username <> ''
+      WHERE p.source_type = 'github' AND p.github_repo <> '' AND p.github_auth_mode IS NOT 'app' AND p.github_credential_id IS NULL
+    UNION ALL SELECT credential_id, 'email', 'Email notifications', NULL FROM notification_config WHERE credential_id IS NOT NULL
+    UNION ALL SELECT credential_id, 'poller', 'GitHub poller', NULL FROM github_poller_config WHERE credential_id IS NOT NULL
+    UNION ALL SELECT credential_id, 'hostinger', 'Hostinger integration', NULL FROM hostinger_settings WHERE credential_id IS NOT NULL
+    UNION ALL SELECT b2_credential_id, 'backup', 'Backup destination', NULL FROM scheduled_backup_settings WHERE b2_credential_id IS NOT NULL
+    UNION ALL SELECT credential_id, 'webhook', slug, NULL FROM webhooks WHERE credential_id IS NOT NULL
+    ORDER BY name
+  `).all() as { credentialId: number; kind: string; name: string; projectId: number | null }[];
+  const byCredential = new Map<number, Omit<(typeof links)[number], "credentialId">[]>();
+  for (const { credentialId, ...link } of links) {
+    const known = byCredential.get(credentialId);
+    if (known) known.push(link);
+    else byCredential.set(credentialId, [link]);
+  }
+  res.json(credentials.map((credential) => ({ ...credential, uses: byCredential.get(credential.id) ?? [] })));
 });
 
 router.post("/", requireAuth, (req: Request, res: Response): void => {

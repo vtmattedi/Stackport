@@ -5,9 +5,9 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { initializeDatabase } from "../src/config/database";
-import { ArchiveWriter } from "../src/modules/backup/archive";
+import { ArchiveWriter, readArchive, readEntryBuffer } from "../src/modules/backup/archive";
 import { createBackup } from "../src/modules/backup/export";
-import { contentDigest, exportProject, importProject, ProjectArchiveError, stageProjectArchive, type ProjectContent } from "../src/modules/backup/projectArchive";
+import { contentDigest, exportProject, importProject, ProjectArchiveError, stageProjectArchive, type ProjectContent, type ProjectManifest } from "../src/modules/backup/projectArchive";
 import { sealEnvVariables, tryReadEnvVariables, type ProjectEnvFileRow } from "../src/modules/projects/envFiles";
 
 const PASS = "a long enough passphrase for archives";
@@ -86,6 +86,46 @@ test("raw nginx directives are applied only when the importer allows them", asyn
   await exportProject(exportOpts(s, file));
   const result = await importProject(importOpts(s, file, { name: "Allowed", allowRawNginx: true }));
   assert.equal((db.prepare("SELECT nginx_extra_config FROM projects WHERE id = ?").get(result.projectId) as { nginx_extra_config: string }).nginx_extra_config, "client_max_body_size 5m;");
+});
+
+test("older and empty classification archives restore blank labels with a compatible digest", async () => {
+  const s = seed();
+  const db = initializeDatabase();
+  const file = path.join(s.dir, "empty.spbackup");
+  const manifest = await exportProject(exportOpts(s, file));
+  const current = await importProject(importOpts(s, file, { name: "Empty labels" }));
+  const legacyFile = path.join(s.dir, "legacy.spbackup");
+  const writer = new ArchiveWriter(legacyFile, PASS);
+  readArchive(file, PASS, (entry) => {
+    const data = readEntryBuffer(entry, entry.size);
+    if (entry.name !== "manifest.json") { writer.addBuffer(entry.name, data); return; }
+    const metadata = JSON.parse(data.toString("utf8")) as ProjectManifest;
+    delete metadata.content.config["classification_json"];
+    assert.equal(contentDigest(metadata.content), manifest.digest);
+    writer.addBuffer(entry.name, Buffer.from(JSON.stringify(metadata)));
+  });
+  writer.finish();
+  const legacy = await importProject(importOpts(s, legacyFile, { name: "Legacy labels" }));
+  assert.equal(legacy.digest, current.digest);
+  for (const id of [current.projectId, legacy.projectId]) {
+    assert.deepEqual(db.prepare("SELECT group_name, classification_json FROM projects WHERE id = ?").get(id), { group_name: "web", classification_json: null });
+  }
+});
+
+test("foreign archives preserve descriptive labels while the destination access group stays unassigned", async () => {
+  const s = seed();
+  const db = initializeDatabase();
+  const labels = { purpose: "Client", environment: "production", tags: ["legacy:tag"] };
+  db.prepare("UPDATE projects SET classification_json = ? WHERE id = ?").run(JSON.stringify(labels), s.projectId);
+  const file = path.join(s.dir, "foreign.spbackup");
+  const manifest = await exportProject(exportOpts(s, file));
+  db.prepare("UPDATE app_meta SET value = ? WHERE key = 'instance_id'").run(crypto.randomUUID());
+  const result = await importProject(importOpts(s, file, { name: "Imported workload" }));
+  assert.equal(result.digest, manifest.digest);
+  assert.ok(result.notCarried.some((item) => item.includes("Source access group")));
+  assert.deepEqual(db.prepare("SELECT group_name, classification_json FROM projects WHERE id = ?").get(result.projectId), {
+    group_name: null, classification_json: JSON.stringify(labels),
+  });
 });
 
 test("a name that exists is refused and nothing is left behind", async () => {

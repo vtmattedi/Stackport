@@ -82,7 +82,7 @@ export function GithubRepositoryField({ github, projects, value, onChange, disab
 
   if (github.loading) return <Hint className="flex items-center gap-2"><Loader size={12} className="spin" />Reading the repositories the GitHub App can use…</Hint>;
   if (github.error) return <Hint>{github.error}</Hint>;
-  if (!github.appReady) return <Hint>No GitHub account is connected yet. Set it up in <Link to="/settings/github">Settings &gt; GitHub</Link>.</Hint>;
+  if (!github.appReady) return <Hint>No GitHub account is connected yet. Set it up in <Link to="/settings/github">Source control</Link>.</Hint>;
 
   return (
     <div className="grid gap-3">

@@ -38,7 +38,8 @@ export function GithubAuthCard({ project, setProject }: { project: Project; setP
     setProblem("");
     try {
       const result = await api.setProjectGithubAuth(project.id, { mode });
-      setProject({ ...project, githubAuthMode: result.githubAuthMode });
+      setProject({ ...project, githubAuthMode: result.githubAuthMode,
+        githubInstallationId: result.githubInstallationId ?? null, githubRepositoryId: result.githubRepositoryId ?? null });
       notify.success(mode === "app" ? "This project now uses the GitHub App." : "This project uses its token again.");
     } catch (err) {
       setProblem(err instanceof ApiError ? err.message : "Could not change how this project reaches GitHub");
@@ -52,7 +53,7 @@ export function GithubAuthCard({ project, setProject }: { project: Project; setP
       {usesApp ? (
         <Stack gap={4}>
           <Hint>
-            Deploys and branch checks use a short-lived token from the GitHub App (<Link to="/settings/github">Settings &gt; GitHub</Link>). If the App
+            Deploys and branch checks use a short-lived token from the GitHub App (<Link to="/settings/github">Source control</Link>). If the App
             loses access to <code className="mono">{project.githubRepo}</code>, they fail with a message: they do not fall back to a token.
           </Hint>
           <Field

@@ -36,6 +36,6 @@ export function BrowserPushRecoveryNotice() {
   if (!needsRepair) return null;
   return <aside className={styles.notice} role="status">
     <span>Browser alerts need attention on this device.</span>
-    <Link to="/settings/notifications">Review notification settings</Link>
+    <Link to="/settings/notifications?view=push">Review browser push settings</Link>
   </aside>;
 }

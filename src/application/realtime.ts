@@ -6,6 +6,7 @@ import { buildProgressTracker, type BuildPhase } from "../modules/actions/progre
 import type { ProjectMemoryDenominators } from "../modules/observability/samplers/projects";
 
 let io: SocketIOServer | null = null;
+let refreshProjectInventory: (() => void) | null = null;
 
 export interface ProjectDeployEvent {
   projectId: number;
@@ -56,6 +57,15 @@ export interface GlobalRealtimeEvent {
 
 export function setRealtimeServer(server: SocketIOServer): void {
   io = server;
+}
+
+export function onProjectInventoryChanged(refresh: () => void): () => void {
+  refreshProjectInventory = refresh;
+  return () => { if (refreshProjectInventory === refresh) refreshProjectInventory = null; };
+}
+
+export function emitProjectInventoryChanged(): void {
+  refreshProjectInventory?.();
 }
 
 function emitProjectBuildProgress(event: ProjectBuildProgressEvent): void {

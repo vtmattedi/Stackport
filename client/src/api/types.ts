@@ -103,6 +103,16 @@ export interface Project {
   updatedAt: string;
 }
 
+export interface OrganizationBatchInput {
+  targets: { id: number; expected: { groupName: string | null; classification: ProjectClassification | null } }[];
+  changes: { groupName?: string | null; purpose?: string | null; environment?: string | null; tags?: { add?: string[]; remove?: string[] } };
+}
+
+export interface OrganizationBatchResult {
+  updated: { id: number; fields: string[] }[];
+  unchanged: number[];
+}
+
 export interface ProjectDomain {
   id: number;
   projectId: number;
@@ -459,6 +469,16 @@ export interface Credential {
   updatedAt: string;
 }
 
+export interface CredentialUse {
+  kind: "project" | "email" | "poller" | "hostinger" | "backup" | "webhook";
+  name: string;
+  projectId: number | null;
+}
+
+export interface VaultCredential extends Credential {
+  uses: CredentialUse[];
+}
+
 export interface AuditEntry {
   ts: string;
   actor: string;
@@ -469,6 +489,7 @@ export interface AuditEntry {
 }
 
 export interface AuditLogQuery {
+  q?: string;
   actor?: string;
   action?: string;
   target?: string;
@@ -603,6 +624,8 @@ export interface GithubDelivery {
   event: string;
   action: string | null;
   installationId: number | null;
+  repository: string | null;
+  ref: string | null;
   status: "received" | "processed" | "ignored" | "failed";
   attempts: number;
   receivedAt: string;
@@ -689,6 +712,7 @@ export interface HostError {
 export interface PowerState {
   available: boolean;
   unavailableReason: string | null;
+  prerequisites?: { signingKey: boolean; hostSetup: boolean };
   requestPending: boolean;
   /** A request file is still there, older than the host would accept: the host is not picking requests up. */
   requestStale: boolean;
@@ -949,6 +973,7 @@ export interface SelfUpdateStatus {
   id: string;
   status: "running" | "success" | "failed" | "rolled-back";
   output: string;
+  startedAt?: string;
 }
 
 export interface SetupStatus {
@@ -1422,7 +1447,8 @@ export type RemoteProjectState = "ready" | "problem" | "down" | "not-deployed" |
 export interface RemoteProject {
   id: number;
   name: string;
-  group: string | null;
+  group?: string | null;
+  classification?: ProjectClassification | null;
   sourceType: "github" | "upload";
   githubRepo: string | null;
   branch: string | null;

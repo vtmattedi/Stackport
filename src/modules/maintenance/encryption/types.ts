@@ -1,5 +1,5 @@
 /**
- * Tasks an admin runs from Settings > Encryption, each with a dry run and an execute. Today there is one, re-encrypting the stored
+ * Tasks an admin runs from Account > Key rotation, each with a dry run and an execute. Today there is one, re-encrypting the stored
  * secrets, which is how an encryption key (or JWT_SECRET) is rotated. The one-off data migrations that lived here before 1.3.9
  * (managed volumes, removing the original mounts, encrypting env values) are gone.
  */
@@ -27,6 +27,7 @@ export interface EncryptionTask {
   executeWarning: string;
   /** The execute deletes data: the confirmation says so. */
   destructive?: boolean;
+  executeUnavailableReason?: () => string | null;
   /** One code path for both modes, so a dry run reports exactly what an execute would do.
    *  In "dry-run" it must change nothing. */
   run(mode: MigrationMode): Promise<MigrationReport>;

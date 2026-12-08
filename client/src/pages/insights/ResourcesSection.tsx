@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, ChevronUp, Cpu, Layers, List, Server, XCircle } from "lucide-react";
 import { AreaChart, Area, LineChart, Line, CartesianGrid, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer } from "recharts";
 import type { ProjectResourceSummaryItem, ResourceMetric } from "../../api/types";
-import { CHART_GRID_COLOR, CHART_TICK, formatChartTick, formatMb, formatMemory } from "../../lib/charts";
+import { CHART_GRID_COLOR, CHART_TICK, RESOURCE_CHART_MARGIN, formatChartTick, formatMemory, formatPercentTick } from "../../lib/charts";
 import { cn } from "../../lib/utils";
 import { AppSelect } from "../../components/AppSelect";
 import { ProjectResourceCharts } from "../../components/ProjectResourceCharts";
@@ -38,9 +38,11 @@ function SortHeader({ label, column, sort, onSort, className }: {
 }) {
   const active = sort?.column === column;
   return (
-    <th className={cn(styles.sortable, className)} onClick={() => onSort(column)} aria-sort={active ? (sort!.dir === "asc" ? "ascending" : "descending") : undefined}>
-      {label}
-      {active && (sort!.dir === "asc" ? <ChevronUp size={11} /> : <ChevronDown size={11} />)}
+    <th className={className} aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : undefined}>
+      <button type="button" className={styles.sortable} aria-label={`Sort by ${label}`} onClick={() => onSort(column)}>
+        {label}
+        {active && (sort.dir === "asc" ? <ChevronUp size={11} /> : <ChevronDown size={11} />)}
+      </button>
     </th>
   );
 }
@@ -50,14 +52,14 @@ export default function ResourcesSection() {
   const resourceHours = useResourceHours();
   const windowLabel = resourceHours >= 168 ? "7 d" : `${resourceHours} h`;
   const { isScoped, projectIds } = useScope();
-  const onlyStackPort = isScoped && projectIds.length === 0;
 
   const hardware = useHardware();
   const summary = useResourceSummary();
   const [metric, setMetric] = useState<ResourceMetric>("cpu");
   const timeseries = useResourceTimeseries(metric);
   const [selected, setSelected] = useState<number | null>(null);
-  const detail = useProjectResources(selected);
+  const activeProject = selected !== null && (!isScoped || projectIds.includes(selected)) ? selected : null;
+  const detail = useProjectResources(activeProject);
   const [sort, setSort] = useState<{ column: SortColumn; dir: "asc" | "desc" } | null>({ column: "cpu", dir: "desc" });
 
   const hostHistory = hardware.data?.history ?? [];
@@ -71,7 +73,7 @@ export default function ResourcesSection() {
     return sort.dir === "desc" ? sorted.reverse() : sorted;
   }, [summary.data, isScoped, projectIds, sort]);
 
-  const series = onlyStackPort ? [] : timeseries.data?.series ?? [];
+  const series = timeseries.data?.series ?? [];
   const chartRows = useMemo(() => {
     const ts = timeseries.data;
     if (!ts) return [];
@@ -82,7 +84,7 @@ export default function ResourcesSection() {
     });
   }, [timeseries.data]);
   const seriesTick = timeseries.data?.granularity === "day" ? formatDay : formatChartTick;
-  const formatValue = (v: number) => metric === "cpu" ? formatPct(v) : metric === "mem" ? formatMemory(v) : formatMb(v);
+  const formatValue = metric === "cpu" ? formatPercentTick : formatMemory;
 
   function onSort(column: SortColumn) {
     setSort((cur) => (cur?.column === column ? { column, dir: cur.dir === "asc" ? "desc" : "asc" } : { column, dir: "desc" }));
@@ -103,10 +105,10 @@ export default function ResourcesSection() {
       >
         <ChartState loading={hardware.loading} empty={hostHistory.length === 0} emptyText="No host samples yet.">
           <ResponsiveContainer width="100%" height={200}>
-            <LineChart data={hostHistory} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
+            <LineChart data={hostHistory} margin={RESOURCE_CHART_MARGIN}>
               <CartesianGrid strokeDasharray="3 3" stroke={CHART_GRID_COLOR} vertical={false} />
               <XAxis dataKey="ts" tick={CHART_TICK} tickFormatter={hostTick} minTickGap={40} />
-              <YAxis tick={CHART_TICK} domain={[0, 100]} tickFormatter={(v: number) => `${v}%`} />
+              <YAxis width="auto" tick={CHART_TICK} domain={[0, 100]} tickFormatter={formatPercentTick} />
               <Tooltip cursor={{ stroke: CHART_GRID_COLOR }} content={<SeriesTooltip labelFormatter={formatDateTime} valueFormatter={(v) => formatPct(v)} />} />
               <Line type="monotone" dataKey="cpuAvg" name="CPU" stroke={SERIES_COLORS[0]} strokeWidth={2} dot={false} />
               <Line type="monotone" dataKey="memAvg" name="Memory" stroke={SERIES_COLORS[1]} strokeWidth={2} dot={false} />
@@ -125,10 +127,10 @@ export default function ResourcesSection() {
       >
         <ChartState loading={timeseries.loading} empty={!series.some((item) => item.values.some((value) => value !== null))} emptyText="No samples for this metric in the selected projects and period." height={260}>
           <ResponsiveContainer width="100%" height={260}>
-            <AreaChart data={chartRows} margin={{ top: 4, right: 4, left: -8, bottom: 0 }}>
+            <AreaChart data={chartRows} margin={RESOURCE_CHART_MARGIN}>
               <CartesianGrid strokeDasharray="3 3" stroke={CHART_GRID_COLOR} vertical={false} />
               <XAxis dataKey="ts" tick={CHART_TICK} tickFormatter={seriesTick} minTickGap={40} />
-              <YAxis tick={CHART_TICK} tickFormatter={(v: number) => formatValue(Number(v))} width={56} />
+              <YAxis width="auto" tick={CHART_TICK} tickFormatter={formatValue} />
               <Tooltip cursor={{ stroke: CHART_GRID_COLOR }} content={<SeriesTooltip labelFormatter={seriesTick} valueFormatter={formatValue} />} />
               {series.map((s, i) => (
                 <Area
@@ -166,14 +168,16 @@ export default function ResourcesSection() {
               </thead>
               <tbody>
                 {rows.map((p) => {
-                  const open = selected === p.projectId;
+                  const open = activeProject === p.projectId;
                   const stale = p.sampledAt && sampleIsStale(p.sampledAt, Date.now());
                   const network = p.netRxMb === null || p.netTxMb === null ? null : p.netRxMb + p.netTxMb;
                   return (
-                    <tr key={p.projectId} className={cn(styles.clickRow, open && styles.clickRowActive)} onClick={() => setSelected(open ? null : p.projectId)}>
+                    <tr key={p.projectId} className={cn(open && styles.clickRowActive)}>
                       <td>
-                        <ChevronRight size={13} className={cn(styles.chevron, open && styles.chevronOpen)} />
-                        {p.name}
+                        <button type="button" className={styles.hostRow} aria-expanded={open} onClick={() => setSelected(open ? null : p.projectId)}>
+                          <ChevronRight size={13} className={cn(styles.chevron, open && styles.chevronOpen)} />
+                          <span className="wrap-anywhere">{p.name}</span>
+                        </button>
                         {p.sampledAt ? <div className={styles.dim}>{stale ? "Last sample " : "Sampled "}<TimeAgo ts={p.sampledAt} /></div> : <div className={styles.dim}>No container samples</div>}
                       </td>
                       <td className={cn("mono", styles.num)}>
@@ -183,8 +187,8 @@ export default function ResourcesSection() {
                         {p.memUsedMb === null ? "—" : formatMemory(p.memUsedMb)}
                         {p.memHostPercent != null && <span className={styles.dim}> · {formatPct(p.memHostPercent, 0)} of Docker host</span>}
                       </td>
-                      <td className={cn("mono", styles.num, styles.dim, styles.hideNarrow)}>{network === null ? "—" : formatMb(network)}</td>
-                      <td className={cn("mono", styles.num, styles.dim, styles.hideNarrow)}>{p.diskSizeMb != null ? formatMb(p.diskSizeMb) : "—"}</td>
+                      <td className={cn("mono", styles.num, styles.dim, styles.hideNarrow)}>{network === null ? "—" : formatMemory(network)}</td>
+                      <td className={cn("mono", styles.num, styles.dim, styles.hideNarrow)}>{p.diskSizeMb != null ? formatMemory(p.diskSizeMb) : "—"}</td>
                     </tr>
                   );
                 })}
@@ -193,10 +197,10 @@ export default function ResourcesSection() {
           </div>
         )}
 
-        {selected != null && (
+        {activeProject != null && (
           <div className={styles.drawer}>
             <div className={styles.drawerHead}>
-              <span><Cpu size={13} /> {rows.find((p) => p.projectId === selected)?.name}</span>
+              <span><Cpu size={13} /> {rows.find((p) => p.projectId === activeProject)?.name}</span>
               <button type="button" className={styles.iconBtn} onClick={() => setSelected(null)} aria-label="Close detail">
                 <XCircle size={14} />
               </button>

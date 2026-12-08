@@ -1,252 +1,226 @@
-import { useState, useCallback, type FormEvent } from "react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { ScrollText, RefreshCw, CheckCircle2, XCircle, Search, X, ChevronLeft, ChevronRight } from "lucide-react";
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { ChevronLeft, ChevronRight, RefreshCw, ScrollText, Search } from "lucide-react";
+import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
-import type { AuditEntry } from "../api/types";
+import type { AuditEntry, Project } from "../api/types";
 import { AppSelect } from "../components/AppSelect";
+import { Disclosure } from "../components/Disclosure";
+import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
+import { Field } from "../components/ui/field";
+import { Input } from "../components/ui/input";
+import { Hint } from "../components/ui/text";
+import { useSystemSelector } from "../context/SystemContext";
 import { formatShortDateTime } from "../lib/format";
-import { cn } from "../lib/utils";
 import styles from "./Logs.module.scss";
 
-function formatTs(ts: string): string {
-  return formatShortDateTime(ts, "never");
-}
-
 const PAGE_SIZE = 25;
+const DAY_MS = 86_400_000;
 
-type LogRange = "always" | "1d" | "1w" | "1m";
+const RANGES = [
+  { value: "always", label: "All time", days: 0 },
+  { value: "1d", label: "Last 24 hours", days: 1 },
+  { value: "1w", label: "Last 7 days", days: 7 },
+  { value: "1m", label: "Last 30 days", days: 30 },
+] as const;
 
-interface LogFilters {
-  actor: string;
-  action: string;
-  target: string;
-  range: LogRange;
+type LogRange = typeof RANGES[number]["value"];
+type LogFilters = { q: string; range: LogRange; actor: string; action: string; target: string };
+const EMPTY_FILTERS: LogFilters = { q: "", range: "always", actor: "", action: "", target: "" };
+
+const PROJECT_BY_ID = new Set([
+  "project.build", "project.pull", "project.upload", "project.compose", "project.recreate", "project.rollback",
+  "project.force-rebuild", "project.deploy", "project.github-deploy-on", "project.github-auth", "project.ingress-isolation",
+  "project.compose-policy-enforcement", "project.hardening", "project.network-group", "project.stop", "project.stop-purge",
+  "project.action-cancel", "project.redeploy-service", "project.drop-volumes",
+]);
+
+function targetOf(entry: AuditEntry, projects: Project[]): { href: string; label: string } | undefined {
+  const { action, target, meta } = entry;
+  const link = (href: string, label = target) => ({ href, label });
+  if (action === "project.delete") return undefined;
+  const usesId = PROJECT_BY_ID.has(action) || action.startsWith("project.env-") || action === "repo-folder.rename";
+  const prefix = target.split(":")[0];
+  const explicitId = typeof meta?.["projectId"] === "number" ? meta["projectId"] : null;
+  const id = explicitId ?? (usesId ? Number(prefix) : null);
+  let project = id === null ? undefined : projects.find((item) => item.id === id);
+  if (id === null && action.startsWith("project.")) {
+    project = projects.find((item) => item.name === target);
+    if (!project && (action.startsWith("project.domain-") || action.startsWith("project.tcp-exposure-"))) {
+      project = projects.filter((item) => target.startsWith(item.name + ":")).sort((a, b) => b.name.length - a.name.length)[0];
+    }
+  }
+  if (project) {
+    const tab = action.startsWith("project.env-") ? "/environment"
+      : action.startsWith("project.domain-") ? "/domains"
+      : action.startsWith("project.tcp-exposure-") ? "/tcp"
+      : action === "project.deploy" || action === "project.rollback" ? "/deploys" : "";
+    return link("/projects/" + project.id + tab, target === String(project.id) ? project.name : target);
+  }
+  if (action.startsWith("host.reboot-")) return link("/host/power", "Host power");
+  if (action.startsWith("system.nginx-")) return link(action === "system.nginx-app-config" ? "/settings/access" : "/host/nginx?view=config");
+  if (action.startsWith("system.certbot-")) return link(action === "system.certbot-email" ? "/host/certbot" : "/host/certbot?q=" + encodeURIComponent(target));
+  if (action.startsWith("docker.network-")) return link("/host/networks");
+  if (action === "system.docker-prune" || action === "system.docker-storage-thresholds" || action.startsWith("repo-folder.")) return link("/host/docker?view=storage");
+  if (action.startsWith("credential.")) return link("/credentials");
+  if (action.startsWith("domain.")) return link("/settings/domains");
+  return undefined;
 }
 
-const EMPTY_FILTERS: LogFilters = {
-  actor: "",
-  action: "",
-  target: "",
-  range: "always",
-};
-
-const RANGE_OPTIONS = [
-  { value: "always", label: "Always" },
-  { value: "1d", label: "1 day" },
-  { value: "1w", label: "1 week" },
-  { value: "1m", label: "1 month" },
-];
-
-function trimFilters(filters: LogFilters): LogFilters {
+function filtersFrom(params: URLSearchParams): LogFilters {
   return {
-    actor: filters.actor.trim(),
-    action: filters.action.trim(),
-    target: filters.target.trim(),
-    range: filters.range,
+    q: params.get("q")?.trim() ?? "",
+    range: RANGES.find(({ value }) => value === params.get("range"))?.value ?? "always",
+    actor: params.get("actor")?.trim() ?? "",
+    action: params.get("action")?.trim() ?? "",
+    target: params.get("target")?.trim() ?? "",
   };
 }
 
-function rangeToFromIso(range: LogRange): string | undefined {
-  if (range === "always") return undefined;
-  const date = new Date();
-  if (range === "1d") {
-    date.setDate(date.getDate() - 1);
-  } else if (range === "1w") {
-    date.setDate(date.getDate() - 7);
-  } else {
-    date.setMonth(date.getMonth() - 1);
-  }
-  return date.toISOString();
+function AuditFilters({ filters, onSearch }: { filters: LogFilters; onSearch: (next: LogFilters) => void }) {
+  const [draft, setDraft] = useState(filters);
+  const hasFilters = !!(filters.q || filters.actor || filters.action || filters.target || filters.range !== "always");
+  const hasDraft = !!(draft.q || draft.actor || draft.action || draft.target || draft.range !== "always");
+
+  return (
+    <form className="card grid gap-3" aria-label="Audit filters" onSubmit={(event) => {
+      event.preventDefault();
+      onSearch({
+        q: draft.q.trim(), range: draft.range, actor: draft.actor.trim(), action: draft.action.trim(), target: draft.target.trim(),
+      });
+    }}>
+      <div className={styles.searchFields}>
+        <Field label="Search" htmlFor="audit-search">
+          <Input id="audit-search" type="search" placeholder="Actor, action or target" value={draft.q}
+            onChange={(event) => setDraft({ ...draft, q: event.target.value })} />
+        </Field>
+        <Field label="Time range" htmlFor="audit-range">
+          <AppSelect id="audit-range" value={draft.range} options={[...RANGES]} onValueChange={(value) => setDraft({ ...draft, range: value as LogRange })} />
+        </Field>
+      </div>
+      <Disclosure title="More filters" defaultOpen={!!(filters.actor || filters.action || filters.target)}>
+        <div className="form-fields">
+          <Field label="Actor" htmlFor="audit-actor">
+            <Input id="audit-actor" value={draft.actor} onChange={(event) => setDraft({ ...draft, actor: event.target.value })} />
+          </Field>
+          <Field label="Action" htmlFor="audit-action">
+            <Input id="audit-action" value={draft.action} onChange={(event) => setDraft({ ...draft, action: event.target.value })} />
+          </Field>
+          <Field label="Target" htmlFor="audit-target">
+            <Input id="audit-target" value={draft.target} onChange={(event) => setDraft({ ...draft, target: event.target.value })} />
+          </Field>
+        </div>
+      </Disclosure>
+      <div className="form-actions">
+        <Button type="submit" size="sm"><Search size={13} /> Search</Button>
+        <Button type="button" size="sm" variant="outline" disabled={!hasFilters && !hasDraft}
+          onClick={() => { setDraft(EMPTY_FILTERS); onSearch(EMPTY_FILTERS); }}>Clear filters</Button>
+      </div>
+    </form>
+  );
+}
+
+function AuditRecord({ entry, projects }: { entry: AuditEntry; projects: Project[] }) {
+  const target = targetOf(entry, projects);
+  return (
+    <li className={styles.record}>
+      <div className={styles.recordSummary}>
+        <time className={styles.recordTime} dateTime={entry.ts} title={entry.ts}>{formatShortDateTime(entry.ts, "Unknown time")}</time>
+        <strong className="mono">{entry.action}</strong>
+        <span>{target ? <Link className="ext-link" to={target.href}>{target.label}</Link> : entry.target === "-" ? "—" : entry.target}</span>
+        <Badge variant="outline" className={entry.result === "ok" ? styles.success : styles.failure}>
+          {entry.result === "ok" ? "Succeeded" : "Failed"}
+        </Badge>
+      </div>
+      <details className={styles.recordDetails}>
+        <summary>Details</summary>
+        <dl className={styles.detailsFacts}>
+          <div><dt>Actor</dt><dd className="mono">{entry.actor || "Unknown"}</dd></div>
+          {target && target.label !== entry.target && <div><dt>Recorded target</dt><dd className="mono">{entry.target}</dd></div>}
+        </dl>
+        {entry.meta && Object.keys(entry.meta).length > 0 && <pre className={styles.metadata}>{JSON.stringify(entry.meta, null, 2)}</pre>}
+      </details>
+    </li>
+  );
 }
 
 export default function Logs() {
-  const [filters, setFilters] = useState<LogFilters>(EMPTY_FILTERS);
-  const [draftFilters, setDraftFilters] = useState<LogFilters>(EMPTY_FILTERS);
-  const [page, setPage] = useState(1);
+  const [params, setParams] = useSearchParams();
+  const projects = useSystemSelector((snapshot) => snapshot.projects);
+  const filters = filtersFrom(params);
+  const requested = Number(params.get("page") ?? "1");
+  const page = Number.isSafeInteger(requested) && requested > 0 ? requested : 1;
+  const range = RANGES.find(({ value }) => value === filters.range) ?? RANGES[0];
+  const active = !!(filters.q || filters.actor || filters.action || filters.target || range.days);
   const query = useQuery({
     queryKey: ["audit-logs", filters, page],
     queryFn: () => api.getLogs({
+      q: filters.q || undefined,
       actor: filters.actor || undefined,
       action: filters.action || undefined,
       target: filters.target || undefined,
-      from: rangeToFromIso(filters.range),
+      from: range.days ? new Date(Date.now() - range.days * DAY_MS).toISOString() : undefined,
       page,
       pageSize: PAGE_SIZE,
     }),
     refetchInterval: 15_000,
-    placeholderData: keepPreviousData,
   });
-  const logs: AuditEntry[] = query.data?.entries ?? [];
+
+  function applyFilters(next: LogFilters) {
+    const search = new URLSearchParams();
+    for (const [key, value] of Object.entries(next)) if (value && !(key === "range" && value === "always")) search.set(key, value);
+    setParams(search);
+  }
+
+  function changePage(next: number) {
+    setParams((current) => {
+      const search = new URLSearchParams(current);
+      if (next > 1) search.set("page", String(next));
+      else search.delete("page");
+      return search;
+    });
+  }
+
+  const current = query.data?.page ?? page;
   const total = query.data?.total ?? 0;
-  const totalPages = query.data?.totalPages ?? 1;
-  const loading = query.isLoading;
-  const refreshing = query.isFetching && !query.isLoading;
-  const lastRefresh = query.dataUpdatedAt ? new Date(query.dataUpdatedAt) : null;
-  const error = query.error ? (query.error instanceof Error ? query.error.message : "Failed to load audit logs") : null;
-  const load = useCallback(async (_manual = false) => { await query.refetch(); }, [query]);
-
-  function handleFilterSubmit(event: FormEvent<HTMLFormElement>): void {
-    event.preventDefault();
-    setPage(1);
-    setFilters(trimFilters(draftFilters));
-  }
-
-  function clearFilters(): void {
-    setDraftFilters(EMPTY_FILTERS);
-    setFilters(EMPTY_FILTERS);
-    setPage(1);
-  }
-
-  const activeFilters = Boolean(filters.actor || filters.action || filters.target || filters.range !== "always");
-  const draftHasFilters = Boolean(draftFilters.actor || draftFilters.action || draftFilters.target || draftFilters.range !== "always");
-  const startRow = total === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
-  const endRow = Math.min(page * PAGE_SIZE, total);
+  const pages = query.data?.totalPages ?? 1;
+  const first = (current - 1) * PAGE_SIZE + 1;
+  const last = Math.min(current * PAGE_SIZE, total);
 
   return (
-    <>
-      <main className="main">
-        <div className="page-header">
-          <h1 className="page-title">
-            <ScrollText size={20} />
-            Audit Logs
-          </h1>
-          <button
-            className="btn btn-ghost"
-            onClick={() => void load(true)}
-            disabled={refreshing}
-          >
-            <RefreshCw size={14} className={refreshing ? "spin" : ""} />
-            {refreshing ? "Refreshing…" : "Refresh"}
-          </button>
-          {lastRefresh && (
-            <span className="muted-text">Updated {formatTs(lastRefresh.toISOString())}</span>
-          )}
-        </div>
-
-        <form className={cn("card", styles.filterPanel)} onSubmit={handleFilterSubmit}>
-          <div className="field">
-            <label htmlFor="log-actor">Actor</label>
-            <input
-              id="log-actor"
-              type="text"
-              placeholder="admin"
-              value={draftFilters.actor}
-              onChange={(event) => setDraftFilters((current) => ({ ...current, actor: event.target.value }))}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="log-action">Action</label>
-            <input
-              id="log-action"
-              type="text"
-              placeholder="project.deploy"
-              value={draftFilters.action}
-              onChange={(event) => setDraftFilters((current) => ({ ...current, action: event.target.value }))}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="log-target">Target</label>
-            <input
-              id="log-target"
-              type="text"
-              placeholder="api.example.com"
-              value={draftFilters.target}
-              onChange={(event) => setDraftFilters((current) => ({ ...current, target: event.target.value }))}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="log-range">Range</label>
-            <AppSelect
-              value={draftFilters.range}
-              onValueChange={(value) => setDraftFilters((current) => ({ ...current, range: value as LogRange }))}
-              options={RANGE_OPTIONS}
-              triggerClassName={styles.rangeSelect}
-            />
-          </div>
-          <div className={styles.filterActions}>
-            <button type="submit" className="btn btn-primary">
-              <Search size={14} />
-              Search
-            </button>
-            <button type="button" className="btn btn-ghost" onClick={clearFilters} disabled={!activeFilters && !draftHasFilters}>
-              <X size={14} />
-              Clear
-            </button>
-          </div>
-        </form>
-
-        <div className="card">
-          {error ? (
-            <div className="alert alert-error">{error}</div>
-          ) : loading ? (
-            <div className="empty">Loading…</div>
-          ) : logs.length === 0 ? (
-            <div className="empty">{activeFilters ? "No audit entries match those filters." : "No audit entries yet."}</div>
-          ) : (
+    <main className="main main-wide">
+      <header className="page-header">
+        <h1 className="page-title"><ScrollText size={20} />Audit log</h1>
+        <div className="form-actions"><Button type="button" variant="outline" size="sm" onClick={() => void query.refetch()} disabled={query.isFetching}>
+          <RefreshCw size={13} className={query.isFetching ? "spin" : undefined} /> Refresh
+        </Button></div>
+      </header>
+      <AuditFilters key={JSON.stringify(filters)} filters={filters} onSearch={applyFilters} />
+      <section className="card" aria-label="Audit entries">
+        {query.error && <Hint role="alert">{query.error.message}</Hint>}
+        {query.isLoading ? <Hint role="status">Loading audit entries…</Hint> :
+          !query.data ? null :
+          query.data.entries.length === 0 ? <Hint>{active ? "No audit entries match your filters." : "No audit entries yet."}</Hint> : (
             <>
               <div className={styles.resultBar}>
-                <span className="muted-text">
-                  Showing {startRow}-{endRow} of {total}
-                </span>
-                <div className={styles.pagination}>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => setPage((current) => Math.max(current - 1, 1))}
-                    disabled={page <= 1 || refreshing}
-                  >
-                    <ChevronLeft size={14} />
-                    Previous
-                  </button>
-                  <span className={cn("muted-text", styles.pageText)}>Page {page} of {totalPages}</span>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => setPage((current) => Math.min(current + 1, totalPages))}
-                    disabled={page >= totalPages || refreshing}
-                  >
-                    Next
-                    <ChevronRight size={14} />
-                  </button>
-                </div>
+                <Hint role="status">{first}–{last} of {total} · {range.label}</Hint>
+                {pages > 1 && <nav className="form-actions" aria-label="Audit pages">
+                  <Button type="button" variant="outline" size="sm" onClick={() => changePage(current - 1)} disabled={current <= 1 || query.isFetching}>
+                    <ChevronLeft size={13} /> Previous
+                  </Button>
+                  <Hint>Page {current} of {pages}</Hint>
+                  <Button type="button" variant="outline" size="sm" onClick={() => changePage(current + 1)} disabled={current >= pages || query.isFetching}>
+                    Next <ChevronRight size={13} />
+                  </Button>
+                </nav>}
               </div>
-              <div className="table-wrap">
-                <table className={styles.logsTable}>
-                  <thead>
-                    <tr>
-                      <th className={styles.colTime}>Time</th>
-                      <th className={styles.colActor}>Actor</th>
-                      <th className={styles.colAction}>Action</th>
-                      <th className={styles.colTarget}>Target</th>
-                      <th className={styles.colResult}>Result</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {logs.map((e) => (
-                      <tr key={`${e.ts}-${e.actor}-${e.action}-${e.target}`}>
-                        <td className={cn(styles.colTime, "mono", "nowrap")}>{formatTs(e.ts)}</td>
-                        <td className={styles.colActor}>{e.actor}</td>
-                        <td className={cn(styles.colAction, "mono", "nowrap")}>{e.action}</td>
-                        <td className={styles.colTarget}>{e.target}</td>
-                        <td className={styles.colResult}>
-                          <span className={`badge ${e.result === "ok" ? "badge-ok" : "badge-fail"}`}>
-                            {e.result === "ok" ? (
-                              <CheckCircle2 size={11} />
-                            ) : (
-                              <XCircle size={11} />
-                            )}
-                            {e.result}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <ul className={styles.records} aria-label="Changes">{query.data.entries.map((entry, index) => (
+                <AuditRecord key={entry.ts + "/" + entry.action + "/" + entry.target + "/" + index} entry={entry} projects={projects ?? []} />
+              ))}</ul>
             </>
           )}
-        </div>
-      </main>
-    </>
+      </section>
+    </main>
   );
 }

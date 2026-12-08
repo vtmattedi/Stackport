@@ -96,3 +96,26 @@ test("a network that disappears between the list and the inspect does not fail t
   const overview = await readNetworkOverview(run, projects);
   assert.deepEqual(overview.networks.map((n) => n.name), ["net-a", "net-c"], "the one that is gone is left out, the rest are read");
 });
+
+test("an explicitly reviewed network is removed by id and a replacement with the same name survives", async () => {
+  const id = "a".repeat(64);
+  const name = "fixture_default";
+  const removed: string[] = [];
+  const network = net(name, { Id: id, Labels: compose("fixture") });
+  const run = async (args: string[]): Promise<string> => {
+    if (args[0] === "info") return "null";
+    if (args[1] === "ls") return `${id}\n`;
+    if (args[1] === "inspect") return JSON.stringify(network);
+    if (args[1] === "rm") { removed.push(args[2]); return ""; }
+    throw new Error(`unexpected ${args.join(" ")}`);
+  };
+
+  const replaced = await removeNetworks([{ name, id: "b".repeat(64) }], run, projects);
+  assert.equal(replaced[0].removed, false);
+  assert.match(replaced[0].reason ?? "", /changed since it was selected/);
+  assert.deepEqual(removed, []);
+
+  const confirmed = await removeNetworks([{ name, id }], run, projects);
+  assert.equal(confirmed[0].removed, true);
+  assert.deepEqual(removed, [id]);
+});

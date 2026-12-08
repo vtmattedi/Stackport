@@ -6,7 +6,7 @@ export const HOST_SECTIONS = [
   { tab: "docker", label: "Docker", icon: Box },
   { tab: "networks", label: "Networks", icon: Network },
   { tab: "nginx", label: "Nginx", icon: Layers },
-  { tab: "certbot", label: "Certbot", icon: ShieldCheck },
+  { tab: "certbot", label: "Certificates", icon: ShieldCheck },
   { tab: "power", label: "Power", icon: Power },
 ] as const;
 

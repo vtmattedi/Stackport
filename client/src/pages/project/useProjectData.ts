@@ -62,7 +62,7 @@ export function useProjectQuery(projectId: number) {
 function useProjectList<T>(key: QueryKey, fetcher: () => Promise<T[]>, enabled: boolean) {
   const query = useQuery({ queryKey: key, queryFn: fetcher, enabled });
   const set = useCallback((next: Updater<T[]>) => cacheSetter<T[]>(key, [])(next), [key]);
-  return [query.data ?? (EMPTY as T[]), set, query.isLoading] as const;
+  return [query.data ?? (EMPTY as T[]), set, query.isLoading, query.error] as const;
 }
 
 export function useProjectDomains(projectId: number, enabled: boolean) {
