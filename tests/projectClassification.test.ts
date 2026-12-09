@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { matchesClassification } from "../client/src/lib/projectClassification";
+import { ANY_FACET, deriveOrganization, EMPTY_ORGANIZATION_FILTERS, facetValue, statusOrganization } from "../client/src/lib/projectOrganization";
 
 test("purpose, environment and tags can be combined independently of group membership", () => {
   const inventory = [
@@ -9,9 +9,10 @@ test("purpose, environment and tags can be combined independently of group membe
     { group: "Networking", classification: { purpose: "infra", environment: "production", tags: [] } },
     { group: "Monitoring", classification: { purpose: "infra", environment: "production", tags: ["alerts"] } },
     { group: null, classification: null },
-  ];
-  const select = (purpose: string, environment: string, tags = "") => inventory
-    .filter(project => matchesClassification(project.classification, { purpose, environment, tags })).map(project => project.group);
+  ].map((item, index) => statusOrganization({ ...item, id: index + 1, name: `Project ${index + 1}` }));
+  const select = (purpose: string, environment: string, tags = "") => deriveOrganization(inventory, {
+    filters: { ...EMPTY_ORGANIZATION_FILTERS, purpose: facetValue(purpose), environment: facetValue(environment), tags: tags ? { kind: "all", values: [tags] } : ANY_FACET },
+  }).items.map(({ group }) => group);
   assert.deepEqual(select("client", ""), ["Client X", "Client Y"]);
   assert.deepEqual(select("", "production"), ["Client X", "Networking", "Monitoring"]);
   assert.deepEqual(select("infra", "production", "alerts"), ["Monitoring"]);

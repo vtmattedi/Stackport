@@ -3,6 +3,7 @@ import { listProjectDeploys, type DeployHistoryEntry } from "../deployments/depl
 import { getProjectLogs } from "../deployments/operations";
 import { listAllRoutableProjectDomains, listProjectDomains, type ProjectDomain } from "../ingress/domains";
 import { rowToProject, type Project, type ProjectRow } from "../projects/types";
+import type { ProjectClassification } from "../projects/classification";
 import { collectStatus } from "../status/collect";
 import type { ProjectStatus } from "../status/types";
 
@@ -16,6 +17,7 @@ export interface RemoteProject {
   id: number;
   name: string;
   group: string | null;
+  classification: ProjectClassification | null;
   sourceType: "github" | "upload";
   githubRepo: string | null;
   branch: string | null;
@@ -60,6 +62,7 @@ function summarize(project: Project, statuses: Map<number, ProjectStatus>, domai
     id: project.id,
     name: project.name,
     group: project.groupName,
+    classification: project.classification ?? null,
     sourceType: project.sourceType,
     githubRepo: project.githubRepo,
     branch: project.autoDeployBranch,

@@ -5,10 +5,12 @@ import { api, ApiError } from "../../api/client";
 import { Alert, AlertDescription, AlertTitle } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
 import { Checkbox } from "../../components/ui/checkbox";
-import { CheckRow } from "../../components/ui/field";
+import { CheckRow, Field } from "../../components/ui/field";
+import { Input } from "../../components/ui/input";
 import { Stack } from "../../components/ui/stack";
 import { Hint, Prose } from "../../components/ui/text";
 import { AppSelect } from "../../components/AppSelect";
+import { Disclosure } from "../../components/Disclosure";
 import { SubShellSectionHeader } from "../../components/SubShell";
 import { notify } from "../../lib/notify";
 
@@ -22,7 +24,7 @@ const DELAYS = [
 function untilText(seconds: number): string {
   if (seconds <= 0) return "now";
   const minutes = Math.floor(seconds / 60);
-  return minutes > 0 ? `${minutes} min ${seconds % 60} s` : `${seconds} s`;
+  return minutes > 0 ? `in ${minutes} min ${seconds % 60} s` : `in ${seconds} s`;
 }
 
 /** Reboot the machine. The app only asks: a signed request file and a systemd unit on the host do it (see the Power notes in the docs). */
@@ -40,6 +42,8 @@ export function PowerSection() {
   const [interrupt, setInterrupt] = useState(false);
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  const actionIds = data?.preflight.runningActions.map(({ id }) => id).sort().join(",") ?? "";
+  useEffect(() => { setInterrupt(false); }, [actionIds]);
 
   const scheduled = data?.state.rebootScheduled === true;
   useEffect(() => {
@@ -52,7 +56,7 @@ export function PowerSection() {
     <SubShellSectionHeader
       title="Power"
       icon={Power}
-      description="Reboot this machine. Stackport asks; a unit on the host does it, after checking a signature."
+      description="Review what a reboot interrupts, then schedule it on the host."
       actions={(
         <Button type="button" variant="outline" size="xs" onClick={() => void refetch()} disabled={isFetching}>
           <RefreshCw size={13} className={isFetching ? "spin" : undefined} />
@@ -62,15 +66,16 @@ export function PowerSection() {
     />
   );
 
-  if (error) return <>{header}<Alert variant="destructive"><AlertCircle size={14} /><AlertDescription>{error instanceof Error ? error.message : "Could not read the power state."}</AlertDescription></Alert></>;
+  if (error && !data) return <>{header}<Alert variant="destructive"><AlertCircle size={14} /><AlertDescription>{error.message}</AlertDescription></Alert></>;
   if (!data) return <>{header}<Loader size={14} className="spin" /></>;
 
   const { state, preflight } = data;
   const schedule = state.schedule;
   const actionsRunning = preflight.runningActions.length;
-  const canSubmit = state.available && !state.requestPending && !scheduled && typed.trim() === "reboot" && (actionsRunning === 0 || interrupt) && !busy;
+  const canSubmit = state.available && !error && !state.requestPending && !scheduled && typed.trim() === "reboot" && (actionsRunning === 0 || interrupt) && !busy;
 
   async function reboot() {
+    if (!canSubmit) return;
     setBusy(true);
     try {
       await api.rebootHost({ delayMinutes: Number(delay), confirm: typed.trim(), interruptActions: interrupt });
@@ -101,14 +106,15 @@ export function PowerSection() {
   return (
     <>
       {header}
-      <div style={{ display: "grid", gap: 16 }}>
+      <Stack gap={4}>
+        {error && <Alert variant="destructive"><AlertCircle size={14} /><AlertDescription>Could not refresh the reboot status. Check the connection and refresh.</AlertDescription></Alert>}
         {scheduled && schedule?.rebootAt && (
           <Alert role="status">
             <AlertTriangle size={14} />
             <AlertTitle>A reboot is scheduled</AlertTitle>
             <AlertDescription>
               <p>The machine reboots {untilText(Math.round((schedule.rebootAt * 1000 - now) / 1000))}{schedule.by ? `, as asked by ${schedule.by}` : ""}. Stackport and every project go down while it restarts.</p>
-              <Button type="button" variant="outline" size="sm" onClick={() => void cancel()} disabled={busy}>Cancel the reboot</Button>
+              <div className="form-actions mt-2"><Button type="button" variant="outline" size="sm" onClick={() => void cancel()} disabled={busy || !!error || state.requestPending}>Cancel the reboot</Button></div>
             </AlertDescription>
           </Alert>
         )}
@@ -119,7 +125,7 @@ export function PowerSection() {
           <Alert variant="destructive">
             <AlertCircle size={14} />
             <AlertTitle>The host is not picking up requests</AlertTitle>
-            <AlertDescription>A request has been waiting for more than five minutes. On the server, check <span className="mono">systemctl status stackport-power.path</span>, or run <span className="mono">sudo stackport repair</span>. A new request replaces the stale one.</AlertDescription>
+            <AlertDescription>A request has been waiting for more than five minutes. Review host setup below. A new request replaces the stale one.</AlertDescription>
           </Alert>
         )}
         {!state.requestPending && state.lastError && (
@@ -130,14 +136,20 @@ export function PowerSection() {
           </Alert>
         )}
 
-        <div className="card">
-          <div className="card-title"><Power size={13} />Reboot this machine</div>
-          {!state.available ? (
-            <Alert>
-              <AlertCircle size={14} />
-              <AlertDescription>{state.unavailableReason}</AlertDescription>
-            </Alert>
-          ) : (
+        <section className="card" aria-labelledby="power-ready-heading">
+          <h3 id="power-ready-heading" className="card-title">Reboot prerequisites</h3>
+          <Stack gap={2}>
+            {state.prerequisites ? <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
+              <dt>Request signing key</dt><dd>{state.prerequisites.signingKey ? "Configured" : "Missing"}</dd>
+              <dt>Host power service</dt><dd>{state.prerequisites.hostSetup ? "Setup complete" : "Setup required"}</dd>
+            </dl> : <Hint>{state.available ? "Host setup is ready." : state.unavailableReason}</Hint>}
+            {!state.available && <Hint>Complete host setup before requesting a reboot here.</Hint>}
+          </Stack>
+        </section>
+
+        {state.available && !scheduled && !state.requestPending && (
+          <section className="card" aria-labelledby="power-action-heading">
+            <h3 id="power-action-heading" className="card-title"><Power size={13} />Reboot this machine</h3>
             <Stack gap={4}>
               <Stack gap={2}>
                 <Prose>A reboot stops Stackport and every project, then brings back what Docker restarts by itself.</Prose>
@@ -159,38 +171,37 @@ export function PowerSection() {
                   <AlertTriangle size={14} />
                   <AlertTitle>{actionsRunning} {actionsRunning === 1 ? "action is" : "actions are"} running</AlertTitle>
                   <AlertDescription>
-                    <p>{preflight.runningActions.map((action) => `${action.kind} (${action.key})`).join(", ")}. A reboot cuts them off, which can leave a deploy half done.</p>
-                    <CheckRow className="mt-2" control={<Checkbox checked={interrupt} onCheckedChange={(checked) => setInterrupt(checked === true)} />} title="They may be interrupted" />
+                    <p className="wrap-anywhere">{preflight.runningActions.map((action) => `${action.kind} (${action.key})`).join(", ")}. A reboot stops them before they finish.</p>
+                    <CheckRow className="mt-2" control={<Checkbox checked={interrupt} onCheckedChange={(checked) => setInterrupt(checked === true)} />} title="Allow interruption of these actions" />
                   </AlertDescription>
                 </Alert>
               )}
 
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-end" }}>
-                <div className="field" style={{ minWidth: 170, flex: "none" }}>
-                  <label>When</label>
-                  <AppSelect value={delay} onValueChange={setDelay} options={DELAYS} />
+              <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); void reboot(); }}>
+                <div className="form-fields">
+                  <Field label="When" htmlFor="power-delay">
+                    <AppSelect id="power-delay" value={delay} onValueChange={setDelay} options={DELAYS} disabled={busy} />
+                  </Field>
+                  <Field label={<>Type <span className="mono">reboot</span> to confirm</>} htmlFor="power-confirm">
+                    <Input id="power-confirm" type="text" value={typed} onChange={(event) => setTyped(event.target.value)} autoComplete="off" disabled={busy} />
+                  </Field>
                 </div>
-                <div className="field" style={{ flex: "1 1 220px", minWidth: 0 }}>
-                  <label htmlFor="power-confirm">Type <span className="mono">reboot</span> to confirm</label>
-                  <input id="power-confirm" type="text" value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" />
-                </div>
-                <Button type="button" variant="destructive" onClick={() => void reboot()} disabled={!canSubmit}>
-                  {busy ? <Loader size={14} className="spin" /> : <Power size={14} />} Reboot
-                </Button>
-              </div>
+                <div className="form-actions"><Button type="submit" variant="destructive" disabled={!canSubmit}>
+                  {busy ? <Loader size={14} className="spin" /> : <Power size={14} />} Request reboot
+                </Button></div>
+              </form>
             </Stack>
-          )}
-        </div>
+          </section>
+        )}
 
-        <div className="card">
-          <div className="card-title">From the server</div>
+        <Disclosure title="Host setup and SSH" defaultOpen={!state.available || state.requestStale}>
           <Stack gap={2}>
-            <Prose>The same thing over SSH, which also works when Stackport is down.</Prose>
-            <code className="mono block w-fit max-w-full overflow-x-auto rounded-md border border-border bg-background px-3 py-2 text-xs">sudo stackport reboot --in 5</code>
-            <Hint>It lists the containers that will not come back, then asks you to type REBOOT.</Hint>
+            <Prose>Run <code className="mono">sudo stackport repair</code> on the server to set up the signing key and host power service.</Prose>
+            <Hint>Check the request watcher with <code className="mono wrap-anywhere">systemctl status stackport-power.path</code>.</Hint>
+            <Hint>Over SSH, <code className="mono">sudo stackport reboot --in 5</code> previews what will stay stopped and asks you to type REBOOT.</Hint>
           </Stack>
-        </div>
-      </div>
+        </Disclosure>
+      </Stack>
     </>
   );
 }

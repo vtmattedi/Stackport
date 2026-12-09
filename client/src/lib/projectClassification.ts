@@ -3,6 +3,18 @@ import type { ProjectClassification } from "../api/types";
 export type ClassificationDraft = { purpose: string; environment: string; tags: string };
 export const emptyClassification: ClassificationDraft = { purpose: "", environment: "", tags: "" };
 
+export const MAX_CLASSIFICATION_LABEL = 64;
+export const MAX_CLASSIFICATION_TAGS = 20;
+
+export function splitTags(value: string): string[] {
+  return value.split(/[,\r\n]+/).map((tag) => tag.trim()).filter(Boolean);
+}
+
+export function classificationLabelError(value: string): string | undefined {
+  if (value.trim().length > MAX_CLASSIFICATION_LABEL) return "Use 64 characters or fewer.";
+  if (Array.from(value.trim()).some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) return "Remove control characters.";
+}
+
 export function classificationDraft(value?: ProjectClassification | null): ClassificationDraft {
   return { purpose: value?.purpose ?? "", environment: value?.environment ?? "", tags: value?.tags.join(", ") ?? "" };
 }
@@ -10,12 +22,18 @@ export function classificationDraft(value?: ProjectClassification | null): Class
 export function classificationValue(value: ClassificationDraft): ProjectClassification | null {
   const purpose = value.purpose.trim() || null;
   const environment = value.environment.trim() || null;
-  const tags = value.tags.split(",").map((tag) => tag.trim()).filter(Boolean);
+  const tags = splitTags(value.tags);
   return purpose || environment || tags.length ? { purpose, environment, tags } : null;
 }
 
-export function matchesClassification(value: ProjectClassification | null | undefined, filter: ClassificationDraft): boolean {
-  return (!filter.purpose || value?.purpose?.toLowerCase() === filter.purpose) &&
-    (!filter.environment || value?.environment?.toLowerCase() === filter.environment) &&
-    (!filter.tags || value?.tags.some((tag) => tag.toLowerCase() === filter.tags) === true);
+export function organizationPatch(
+  project: { groupName: string | null; classification?: ProjectClassification | null },
+  group: string, draft: ClassificationDraft,
+): { groupName?: string | null; classification?: ProjectClassification | null } {
+  const groupName = group.trim() || null;
+  const classification = classificationValue(draft);
+  const patch: { groupName?: string | null; classification?: ProjectClassification | null } = {};
+  if (group !== (project.groupName ?? "") && groupName !== project.groupName) patch.groupName = groupName;
+  if (JSON.stringify(classification) !== JSON.stringify(project.classification ?? null)) patch.classification = classification;
+  return patch;
 }

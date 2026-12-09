@@ -81,71 +81,123 @@
 .domain-link {
   color: var(--text);
   font-size: 13px;
+  overflow-wrap: anywhere;
   text-decoration: none;
 
   &:hover { color: var(--primary); text-decoration: underline; }
 }
 
+.project-address {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .status-commit {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
   gap: 6px;
-  margin-left: auto;
   font-size: 12px;
   color: var(--dim);
 }
 
-// Branch + actions toolbar: branch picker and git actions on the left, compose /
-// env / overflow menu on the right; wraps into two rows on narrow screens.
-.toolbar {
-  display: flex;
-  align-items: center;
+.deploy-controls,
+.runtime-controls {
+  display: grid;
   gap: 10px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.deploy-heading,
+.runtime-actions {
+  display: flex;
   flex-wrap: wrap;
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid rgba(255, 255, 255, 0.05);
+  align-items: center;
+  gap: 8px;
+}
+
+.deploy-heading h2,
+.danger-zone h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.branch-field {
+  display: grid;
+  gap: 5px;
+  width: min(100%, 360px);
+  font-size: 13px;
 }
 
 .branch-group {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 4px 4px 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
   min-width: 0;
 }
 
-.branch-group-icon {
-  color: var(--dim);
-  flex-shrink: 0;
-}
-
 .branch-select {
-  width: 200px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
 }
 
-.toolbar-divider {
-  width: 1px;
-  align-self: stretch;
-  background: var(--border);
-  margin: 2px 2px;
+.command-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
 }
 
-.toolbar-actions {
+.command-row {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+
+  p {
+    flex: 1 1 14rem;
+    margin: 0;
+    font-size: 13px;
+    color: var(--dim);
+  }
+}
+
+.advanced-actions summary {
+  width: fit-content;
+  padding: 6px 0;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.runtime-status {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.danger-zone {
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
 }
 
 @media (max-width: 760px) {
-  .branch-group { width: 100%; flex-wrap: wrap; }
-  .toolbar-divider { display: none; }
-  .branch-select { flex: 1; width: auto; min-width: 140px; }
-  .toolbar-actions { margin-left: 0; }
+  .deploy-controls [data-slot="button"],
+  .runtime-controls [data-slot="button"],
+  .action-result [data-slot="button"],
+  .danger-zone [data-slot="button"],
+  .branch-select,
+  .advanced-actions summary { min-height: 44px; }
+
+  .branch-group [data-size="icon-sm"] { min-width: 44px; }
+  .advanced-actions summary { padding-block: 12px; }
 }
 
 .unsaved-hint {
@@ -192,53 +244,6 @@
   gap: 8px;
 }
 
-// ── Runtime settings ───────────────────────────────────────────────────────
-.runtime-card { overflow: visible; }
-
-.runtime-form {
-  display: grid;
-  gap: 16px;
-}
-
-.runtime-section {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 18px;
-  row-gap: 12px;
-  align-items: end;
-  border-top: 1px solid rgba(255, 255, 255, 0.05);
-  padding-top: 14px;
-
-  &:first-child {
-    border-top: 0;
-    padding-top: 0;
-  }
-
-  @media (max-width: 760px) {
-    grid-template-columns: 1fr;
-  }
-}
-
-.runtime-section-collapsed {
-  row-gap: 0;
-}
-
-.section-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0;
-  background: transparent;
-  border: none;
-  color: inherit;
-  font: inherit;
-  letter-spacing: inherit;
-  text-transform: inherit;
-  cursor: pointer;
-
-  &:hover { color: var(--text); }
-}
-
 .section-chevron {
   transition: transform 0.18s ease;
 }
@@ -247,76 +252,9 @@
   transform: rotate(90deg);
 }
 
-.runtime-section-header {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  color: var(--dim);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-
-  span:last-child {
-    letter-spacing: 0;
-    text-transform: none;
-    font-weight: 500;
-  }
-}
-
-.runtime-switch-row {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: rgba(13, 17, 23, 0.3);
-  padding: 10px 12px;
-  cursor: pointer;
-
-  > span {
-    display: grid;
-    gap: 3px;
-    min-width: 0;
-
-    span:first-child {
-      color: var(--text);
-      font-weight: 600;
-    }
-
-    span:last-child {
-      color: var(--dim);
-      font-size: 12px;
-      line-height: 1.4;
-    }
-  }
-}
-
-.runtime-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
 .danger-action {
   border-color: rgba(248, 81, 73, 0.42);
   color: var(--danger);
-}
-
-.actions-menu {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  width: 200px;
-  padding: 6px;
-}
-
-.actions-menu-item {
-  width: 100%;
-  justify-content: flex-start;
 }
 
 // ── Docker status ─────────────────────────────────────────────────────────
@@ -418,18 +356,7 @@
   flex-wrap: wrap;
 }
 
-.action-count {
-  display: inline-grid;
-  place-items: center;
-  min-width: 18px;
-  height: 18px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  padding: 0 5px;
-  color: var(--dim);
-  font-size: 10px;
-  line-height: 1;
-}
+
 
 .tcp-warning-card {
   display: grid;
@@ -448,12 +375,13 @@
   span { display: block; margin-top: 3px; color: var(--text); font-size: 12px; line-height: 1.45; }
 }
 
-.detail-row-wide { grid-column: 1 / -1; }
-
 // ── Page title ───────────────────────────────────────────────────────────
 .page-title {
+  display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
+  margin-bottom: 24px;
 }
 
 .title-name {
@@ -461,18 +389,17 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+  font-size: 20px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+
+  svg { flex: none; }
 }
 
 .title-actions {
   display: flex;
   gap: 8px;
   align-items: center;
-}
-
-.actions-menu-separator {
-  height: 1px;
-  margin: 4px 2px;
-  background: var(--border);
 }
 
 // ── Last action result ───────────────────────────────────────────────────
@@ -576,20 +503,6 @@
   color: var(--primary);
 }
 
-// ── Domains & ports ──────────────────────────────────────────────────────
-.ingress-block {
-  display: grid;
-  gap: 10px;
-
-  & + & {
-    margin-top: 18px;
-    padding-top: 16px;
-    border-top: 1px solid var(--border);
-  }
-
-  > p { margin: 0; }
-}
-
 .ingress-list {
   display: grid;
   gap: 8px;
@@ -597,6 +510,7 @@
 
 .ingress-row {
   display: grid;
+  min-width: 0;
   gap: 8px;
   padding: 10px 12px;
   border: 1px solid var(--border);
@@ -609,53 +523,57 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
+  justify-content: space-between;
   gap: 10px;
   font-size: 13px;
 }
 
-.ingress-target {
-  font-size: 11.5px;
-  color: var(--dim);
-}
-
-.ssl-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
+.ingress-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 8px 16px;
+  margin: 0;
   font-size: 12px;
+  overflow-wrap: anywhere;
+
+  dt { color: var(--dim); }
+  dd { margin: 2px 0 0; }
+}
+
+.ingress-menu {
+  z-index: 150;
+  min-width: 12rem;
+  max-width: calc(100vw - 24px);
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 30%);
+}
+
+.ingress-menu-item {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: calc(var(--radius) - 2px);
+  font-size: 13px;
   cursor: pointer;
+
+  &[data-highlighted] { background: var(--accent); outline: none; }
+  &[data-disabled] { opacity: 0.55; cursor: default; }
 }
 
-.ssl-toggle-disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
+@media (max-width: 640px) {
+  .ingress-menu-item { min-height: 44px; }
 }
-
-.push-right { margin-left: auto; }
 
 .inline-error {
   font-size: 12px;
   color: var(--danger);
 }
 
-.domain-input { max-width: 240px; }
-.port-input { max-width: 140px; }
-
 .detail-grid + .history-block { margin-top: 14px; }
-
-// Grid children default to min-width:auto and would push the card wider than a phone.
-.ingress-block,
-.ingress-block > * { min-width: 0; }
-
-// Add-domain / expose-port rows: top-aligned so the service picker's hint can sit
-// under it without pushing the input and button off its line.
-.ingress-block > :global(.row-actions) { flex-wrap: wrap; align-items: flex-start; }
-
-@media (max-width: 640px) {
-  .domain-input,
-  .port-input { max-width: none; flex: 1 1 100%; }
-}
 
 // Switch with a title and a description, as in Settings.
 .switch-field {
@@ -685,4 +603,14 @@
 // Section tabs under the status card.
 .project-tabs {
   margin: 4px 0 12px;
+}
+
+@media (max-width: 900px) {
+  .page-title {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .title-actions { grid-column: 1 / -1; }
+  .project-tabs { display: none; }
 }

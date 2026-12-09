@@ -1,234 +1,124 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { GitBranch, Loader, RefreshCw, Save } from "lucide-react";
 import { Link } from "react-router-dom";
-import { ChevronDown, ChevronRight, GitBranch, KeyRound, Loader, RefreshCw, Save, X } from "lucide-react";
+import { api } from "../../api/client";
+import type { GitHubPollerConfig } from "../../api/types";
 import { AppSelect } from "../../components/AppSelect";
+import { Disclosure } from "../../components/Disclosure";
 import { GitHubTokenSelect } from "../../components/GitHubTokenSelect";
+import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
 import { Field, CheckRow } from "../../components/ui/field";
-import { Stack } from "../../components/ui/stack";
 import { Hint } from "../../components/ui/text";
 import { Switch } from "../../components/ui/switch";
-import { api } from "../../api/client";
-import type { Credential, GitHubPollerConfig } from "../../api/types";
 import { formatShortDateTime } from "../../lib/format";
-import { notify } from "../../lib/notify";
-import { cn } from "../../lib/utils";
-import styles from "../System.module.scss";
 
-/** Global GitHub poller config: on/off, interval and the fallback credential. */
+const POLLER_KEY = ["github-poller"];
+const INTERVALS = [
+  { label: "1 minute", value: "60" },
+  { label: "5 minutes", value: "300" },
+  { label: "15 minutes", value: "900" },
+  { label: "30 minutes", value: "1800" },
+  { label: "1 hour", value: "3600" },
+];
+type TriggerDraft = Pick<GitHubPollerConfig, "enabled" | "credentialId" | "pollIntervalS" | "webhookSafetyCheck">;
+
 export default function DeployTriggersSection() {
-  const [ghConfig, setGhConfig] = useState<GitHubPollerConfig | null>(null);
-  const [ghCredentialIdDraft, setGhCredentialIdDraft] = useState<number | null>(null);
-  const [ghIntervalDraft, setGhIntervalDraft] = useState("300");
-  const [ghEnabledDraft, setGhEnabledDraft] = useState(false);
-  const [safetyDraft, setSafetyDraft] = useState(true);
-  const [savingGh, setSavingGh] = useState(false);
-  const [pollingGh, setPollingGh] = useState(false);
-  const [loadingGhConfig, setLoadingGhConfig] = useState(false);
-  const [ghCredentials, setGhCredentials] = useState<Credential[]>([]);
-  const [ghPollOutputOpen, setGhPollOutputOpen] = useState(false);
-
-  useEffect(() => {
-    if (ghConfig) return;
-    setLoadingGhConfig(true);
-    Promise.all([api.getGithubPollerConfig(), api.listCredentials()])
-      .then(([cfg, creds]) => {
-        setGhConfig(cfg);
-        setGhEnabledDraft(cfg.enabled);
-    setSafetyDraft(cfg.webhookSafetyCheck);
-        setSafetyDraft(cfg.webhookSafetyCheck);
-        setGhIntervalDraft(String(cfg.pollIntervalS));
-        setGhCredentialIdDraft(cfg.credentialId);
-        setGhCredentials(creds.filter((c) => c.type === "github"));
-      })
-      .catch(() => {})
-      .finally(() => setLoadingGhConfig(false));
-  }, [ghConfig]);
-
-  function syncGhConfig(cfg: GitHubPollerConfig) {
-    setGhConfig(cfg);
-    setGhEnabledDraft(cfg.enabled);
-    setGhIntervalDraft(String(cfg.pollIntervalS));
-    setGhCredentialIdDraft(cfg.credentialId);
-  }
-
-  async function handleGhSave() {
-    const toastId = notify.loading("Saving GitHub poller config...");
-    setSavingGh(true);
-    try {
-      const cfg = await api.updateGithubPollerConfig({
-        enabled: ghEnabledDraft,
-        credentialId: ghCredentialIdDraft,
-        pollIntervalS: Number(ghIntervalDraft) || 300,
-        webhookSafetyCheck: safetyDraft,
-      });
-      syncGhConfig(cfg);
-      notify.success("GitHub poller config saved.", { id: toastId });
-    } catch (err) {
-      notify.error(err, "Failed to save GitHub poller config", { id: toastId });
-    } finally {
-      setSavingGh(false);
-    }
-  }
-
-  async function handleGhPollNow() {
-    const toastId = notify.loading("Triggering GitHub poll...");
-    setPollingGh(true);
-    setGhPollOutputOpen(false);
-    try {
-      await api.triggerGithubPoll();
-      notify.success("GitHub poll triggered.", { id: toastId });
-      setTimeout(() => {
-        api.getGithubPollerConfig().then(syncGhConfig).catch(() => {});
-      }, 3000);
-    } catch (err) {
-      notify.error(err, "Failed to trigger GitHub poll", { id: toastId });
-    } finally {
-      setPollingGh(false);
-    }
-  }
-
-  const POLL_INTERVALS = [
-    { label: "1 min", value: "60" },
-    { label: "5 min", value: "300" },
-    { label: "15 min", value: "900" },
-    { label: "30 min", value: "1800" },
-    { label: "1 hour", value: "3600" },
-  ];
-
-  const ghChanged = ghConfig ? (
-    ghEnabledDraft !== ghConfig.enabled ||
-    safetyDraft !== ghConfig.webhookSafetyCheck ||
-    ghCredentialIdDraft !== ghConfig.credentialId ||
-    ghIntervalDraft !== String(ghConfig.pollIntervalS)
-  ) : true;
-
-  return (
-    <section className={styles.systemPanel}>
-      <div className={styles.sectionTitle}>
-        <GitBranch size={14} />
-        GitHub Poller
-        {ghConfig && (
-          <span className={cn(styles.titleMeta, "mono")} style={{ fontSize: "0.78rem" }}>
-            {ghConfig.enabled ? "enabled" : "disabled"}
-          </span>
-        )}
-        <div className={cn("row-actions", styles.titleActions)}>
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            onClick={() => void handleGhPollNow()}
-            disabled={pollingGh || loadingGhConfig || !ghConfig?.enabled}
-            title={ghConfig?.enabled ? "Trigger a poll now" : "Enable poller first"}
-          >
-            {pollingGh ? <Loader size={12} className="spin" /> : <RefreshCw size={12} />}
-            Poll now
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            onClick={() => void handleGhSave()}
-            disabled={savingGh || loadingGhConfig || !ghChanged}
-          >
-            {savingGh ? <Loader size={12} className="spin" /> : <Save size={12} />}
-            Save
-          </Button>
-        </div>
-      </div>
-
-      {loadingGhConfig ? (
-        <div className={styles.loadingState} style={{ padding: 32 }}>
-          <Loader size={18} className="spin" />
-        </div>
-      ) : (
-        <Stack gap={4}>
-          <Hint>Each project picks its trigger on its own page: Poller, Webhook or Manual. The poller checks projects set to Poller on this interval.</Hint>
-          <CheckRow
-            control={<Switch checked={ghEnabledDraft} onCheckedChange={(v) => setGhEnabledDraft(v)} />}
-            title={<span className="font-medium">{ghEnabledDraft ? "Poller enabled" : "Poller disabled"}</span>}
-          />
-          <div className="grid gap-4 sm:grid-cols-2 lg:max-w-3xl">
-            <Field label="Poll interval">
-              <AppSelect
-                value={ghIntervalDraft}
-                onValueChange={setGhIntervalDraft}
-                options={POLL_INTERVALS.map((opt) => ({ value: opt.value, label: opt.label }))}
-              />
-            </Field>
-            <Field
-              label={<><KeyRound size={12} className="self-center" />GitHub credential</>}
-              hint={ghCredentials.length === 0 ? <>Add a GitHub credential on the <Link className="ext-link" to="/settings/credentials">Credentials</Link> page first.</> : undefined}
-            >
-              <GitHubTokenSelect
-                credentials={ghCredentials}
-                value={ghCredentialIdDraft}
-                onValueChange={setGhCredentialIdDraft}
-                placeholder="None (public repos only)"
-                noneLabel="None (public repos only)"
-              />
-            </Field>
-          </div>
-
-          <div className={cn(styles.webhookSettings, "gap-2.5!")}>
-            <strong>Webhooks</strong>
-            {ghConfig?.webhookBaseUrl ? (
-              <Hint>GitHub will call <span className="mono">{ghConfig.webhookBaseUrl}/api/hooks/github/…</span></Hint>
-            ) : (
-              <span className={styles.webhookUnavailable}>{ghConfig?.webhookUnavailableReason ?? "Webhooks are unavailable."}</span>
-            )}
-            <CheckRow
-              control={<Switch checked={safetyDraft} onCheckedChange={setSafetyDraft} />}
-              title="Safety check webhook projects every 30 minutes"
-              hint="Catches pushes whose delivery was lost while Stackport was down. Runs with the poller, so the poller must be enabled."
-            />
-          </div>
-
-          {ghConfig && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: "0.82rem" }}>
-              <div style={{ display: "flex", gap: 16, flexWrap: "wrap", color: "var(--dim)" }}>
-                <span>Last poll: <span className="mono">{formatShortDateTime(ghConfig.lastPolledAt, "never")}</span></span>
-                {ghConfig.lastError && (
-                  <span style={{ color: "var(--danger)" }}>Error: {ghConfig.lastError}</span>
-                )}
-              </div>
-
-              {ghConfig.lastPollOutput && (
-                <div>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    style={{ fontSize: "0.78rem", padding: "2px 6px" }}
-                    onClick={() => setGhPollOutputOpen((v) => !v)}
-                  >
-                    {ghPollOutputOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-                    Last poll output
-                  </button>
-                  {ghPollOutputOpen && (
-                    <div className={styles.outputShell} style={{ marginTop: 6 }}>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-xs"
-                        className={styles.outputDismiss}
-                        onClick={() => setGhPollOutputOpen(false)}
-                        title="Collapse"
-                      >
-                        <X size={12} />
-                      </Button>
-                      <pre className={cn("output-block", styles.outputBlock, !!ghConfig.lastError && "output-stderr")}>
-                        {ghConfig.lastPollOutput}
-                      </pre>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-        </Stack>
-      )}
-    </section>
+  const cache = useQueryClient();
+  const configuration = useQuery({ queryKey: POLLER_KEY, queryFn: api.getGithubPollerConfig, refetchInterval: 10_000 });
+  const credentials = useQuery({ queryKey: ["credentials"], queryFn: api.listCredentials });
+  const [draft, setDraft] = useState<TriggerDraft | null>(null);
+  const [working, setWorking] = useState<"save" | "poll" | null>(null);
+  const [result, setResult] = useState<{ message: string; error?: boolean } | null>(null);
+  const saved = configuration.data;
+  const form = draft ?? saved;
+  const tokens = credentials.data?.filter(({ type }) => type === "github") ?? [];
+  const changed = !!draft && !!saved && (
+    draft.enabled !== saved.enabled || draft.credentialId !== saved.credentialId ||
+    draft.pollIntervalS !== saved.pollIntervalS || draft.webhookSafetyCheck !== saved.webhookSafetyCheck
   );
 
+  async function save() {
+    if (!draft || !changed || working) return;
+    setWorking("save");
+    setResult(null);
+    try {
+      const { enabled, credentialId, pollIntervalS, webhookSafetyCheck } = draft;
+      const config = await api.updateGithubPollerConfig({ enabled, credentialId, pollIntervalS, webhookSafetyCheck });
+      cache.setQueryData(POLLER_KEY, config);
+      setDraft(null);
+      setResult({ message: "Deploy trigger settings saved." });
+    } catch (error) {
+      setResult({ message: error instanceof Error ? error.message : "Could not save deploy trigger settings.", error: true });
+    } finally { setWorking(null); }
+  }
+
+  async function poll() {
+    if (!saved?.enabled || working || changed) return;
+    setWorking("poll");
+    setResult(null);
+    try {
+      await api.triggerGithubPoll();
+      setResult({ message: "Poll requested. The latest result appears below." });
+      void cache.invalidateQueries({ queryKey: POLLER_KEY });
+    } catch (error) {
+      setResult({ message: error instanceof Error ? error.message : "Could not start the poll.", error: true });
+    } finally { setWorking(null); }
+  }
+
+  return <section className="card grid gap-4" aria-labelledby="deploy-triggers-heading">
+    <h3 id="deploy-triggers-heading" className="card-title"><GitBranch size={14} />Deploy triggers</h3>
+    {configuration.error && <Hint role="alert">{configuration.error.message}</Hint>}
+    {configuration.isLoading ? <Hint role="status">Loading deploy trigger settings…</Hint> : form && (
+      <form className="grid gap-4" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+        <section className="grid gap-3" aria-labelledby="poller-heading">
+          <h4 id="poller-heading" className="text-sm font-semibold">GitHub poller</h4>
+          <CheckRow title="Enable scheduled polling" hint="Checks projects that use the poller trigger."
+            control={<Switch checked={form.enabled} disabled={!!working} onCheckedChange={(enabled) => setDraft({ ...form, enabled })} />} />
+          <div className="form-fields">
+            <Field label="Poll interval" htmlFor="github-poll-interval">
+              <AppSelect id="github-poll-interval" value={String(form.pollIntervalS)} disabled={!!working}
+                options={INTERVALS.some(({ value }) => value === String(form.pollIntervalS)) ? INTERVALS : [...INTERVALS, { value: String(form.pollIntervalS), label: form.pollIntervalS + " seconds" }]}
+                onValueChange={(value) => setDraft({ ...form, pollIntervalS: Number(value) })} />
+            </Field>
+            <Field label="Fallback GitHub token" htmlFor="github-poll-token" error={credentials.error?.message}
+              hint={tokens.length === 0 ? <>Save a GitHub token under <Link className="ext-link" to="/settings/credentials">Credentials</Link> to check private repositories that use a token.</>
+                : "Used when a token-based project has no token of its own."}>
+              <GitHubTokenSelect id="github-poll-token" credentials={tokens} value={form.credentialId} disabled={!!working || credentials.isLoading}
+                autoSelectDefault={false} placeholder="Public repository access" noneLabel="Public repository access"
+                onValueChange={(credentialId) => setDraft({ ...form, credentialId })} />
+            </Field>
+          </div>
+        </section>
+        <section className="grid gap-2 border-t border-border pt-3" aria-labelledby="webhook-triggers-heading">
+          <h4 id="webhook-triggers-heading" className="text-sm font-semibold">Webhooks</h4>
+          <Hint>GitHub App webhooks are managed in Connection. Project repository hooks are managed in each project's source settings.</Hint>
+          {saved?.webhookBaseUrl
+            ? <Hint className="wrap-anywhere">App webhook endpoint <code>{saved.webhookBaseUrl + "/api/hooks/github/app"}</code></Hint>
+            : <Hint>{saved?.webhookUnavailableReason ?? "Configure the console HTTPS address to receive GitHub webhooks."}</Hint>}
+          <CheckRow title="Check repository webhooks for missed pushes"
+            hint="The poller includes webhook projects when their last check was 30 minutes ago or more."
+            control={<Switch checked={form.webhookSafetyCheck} disabled={!!working}
+              onCheckedChange={(webhookSafetyCheck) => setDraft({ ...form, webhookSafetyCheck })} />} />
+        </section>
+        <div className="form-actions">
+          <Button type="submit" size="sm" disabled={!!working || !changed}>
+            {working === "save" ? <Loader size={13} className="spin" /> : <Save size={13} />} Save trigger settings
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={() => void poll()} disabled={!!working || !saved?.enabled || changed}>
+            {working === "poll" ? <Loader size={13} className="spin" /> : <RefreshCw size={13} />} Poll now
+          </Button>
+          {changed && <Hint>Unsaved changes</Hint>}
+        </div>
+        {result?.error ? <Alert variant="destructive"><AlertDescription>{result.message}</AlertDescription></Alert> :
+          result && <Hint role="status">{result.message}</Hint>}
+        <div className="grid gap-2">
+          <Hint>Last poll {formatShortDateTime(saved?.lastPolledAt, "never")}</Hint>
+          {saved?.lastError && <Hint role="alert" className="text-destructive">{saved.lastError}</Hint>}
+          {saved?.lastPollOutput && <Disclosure title="Last poll output"><pre className="output-block">{saved.lastPollOutput}</pre></Disclosure>}
+        </div>
+      </form>
+    )}
+  </section>;
 }

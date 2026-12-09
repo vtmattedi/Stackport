@@ -3,8 +3,8 @@ import { AlertCircle, AlertTriangle, CheckCircle2, Info, Loader, Play, Search } 
 import { ApiError } from "../../../api/client";
 import { Alert, AlertDescription } from "../../../components/ui/alert";
 import { Button } from "../../../components/ui/button";
+import { Hint } from "../../../components/ui/text";
 import { useConfirm } from "../../../components/ConfirmDialog";
-import { notify } from "../../../lib/notify";
 import { encryptionApi, type MigrationInfo, type MigrationMode, type ReportStatus } from "./encryptionApi";
 import styles from "./EncryptionSection.module.scss";
 
@@ -15,6 +15,8 @@ export default function EncryptionSection() {
   const confirmDialog = useConfirm();
   const [migrations, setMigrations] = useState<MigrationInfo[] | null>(null);
   const [error, setError] = useState("");
+  const [pending, setPending] = useState<string | null>(null);
+  const [runError, setRunError] = useState<{ id: string; message: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -35,63 +37,68 @@ export default function EncryptionSection() {
   }, [anyRunning, load]);
 
   async function start(migration: MigrationInfo, mode: MigrationMode) {
-    if (mode === "execute") {
-      const ok = await confirmDialog({
-        title: `Execute "${migration.title}"?`,
-        description: migration.executeWarning,
-        confirmLabel: "Execute",
-        destructive: migration.destructive,
-      });
-      if (!ok) return;
-    }
+    if (pending || migration.job.state === "running" || (mode === "execute" && migration.executeUnavailableReason)) return;
+    setPending(migration.id);
+    setRunError(null);
     try {
-      await encryptionApi.start(migration.id, mode);
+      if (mode === "execute" && !(await confirmDialog({
+        title: migration.title + "?",
+        description: migration.executeWarning,
+        body: migration.job.mode === "dry-run" && migration.job.report ? <Hint>{migration.job.report.summary}</Hint> : undefined,
+        confirmLabel: "Execute rotation",
+        destructive: migration.destructive,
+      }))) return;
+      const job = await encryptionApi.start(migration.id, mode);
+      setMigrations((current) => current?.map((item) => item.id === migration.id ? { ...item, job } : item) ?? null);
       await load();
     } catch (err) {
-      notify.error(err, mode === "dry-run" ? "Could not start the dry run" : "Could not start the task");
+      setRunError({ id: migration.id, message: err instanceof Error ? err.message : "Could not start the encryption task." });
+    } finally {
+      setPending(null);
     }
   }
 
-  if (error) return <Alert variant="destructive"><AlertCircle size={14} /><AlertDescription>{error}</AlertDescription></Alert>;
+  if (error && !migrations) return <Alert variant="destructive"><AlertCircle size={14} /><AlertDescription>
+    {error}<div className="form-actions mt-2"><Button size="sm" variant="outline" onClick={() => void load()}>Retry</Button></div>
+  </AlertDescription></Alert>;
   if (!migrations) return <div className={styles.empty}><Loader size={14} className="spin" /> Loading…</div>;
   if (!migrations.length) return <div className={styles.empty}>Nothing to run.</div>;
 
   return (
     <div className={styles.list}>
-      <Alert>
-        <Info size={14} />
-        <AlertDescription>
-          A dry run shows what would happen and changes nothing.
-        </AlertDescription>
-      </Alert>
+      {error && <Alert variant="destructive"><AlertCircle size={14} /><AlertDescription>{error}</AlertDescription></Alert>}
       {migrations.map((migration) => {
         const { job } = migration;
         const running = job.state === "running";
         return (
           <section key={migration.id} className={styles.card}>
-            <header className={styles.header}>
-              <h3>{migration.title}</h3>
-              <div className={styles.actions}>
-                <Button type="button" variant="outline" size="sm" disabled={running} onClick={() => void start(migration, "dry-run")}>
+            <h3 className="text-sm font-semibold">{migration.title}</h3>
+            <p className={styles.description}>{migration.description}</p>
+            {migration.executeUnavailableReason && <Alert>
+              <AlertTriangle size={14} /><AlertDescription id={migration.id + "-prerequisite"}>{migration.executeUnavailableReason}</AlertDescription>
+            </Alert>}
+              <div className="form-actions">
+                <Button type="button" variant="outline" size="sm" disabled={running || pending !== null} onClick={() => void start(migration, "dry-run")}>
                   {running && job.mode === "dry-run" ? <Loader size={14} className="spin" /> : <Search size={14} />} Dry run
                 </Button>
-                <Button type="button" size="sm" disabled={running} onClick={() => void start(migration, "execute")}>
+                <Button type="button" size="sm" disabled={running || pending !== null || !!migration.executeUnavailableReason}
+                  aria-describedby={migration.executeUnavailableReason ? migration.id + "-prerequisite" : undefined} onClick={() => void start(migration, "execute")}>
                   {running && job.mode === "execute" ? <Loader size={14} className="spin" /> : <Play size={14} />} Execute
                 </Button>
               </div>
-            </header>
-            <p className={styles.description}>{migration.description}</p>
-
-            {running && <p className={styles.status}>Running {job.mode === "execute" ? "task" : "dry run"}…</p>}
+            {running && <p className={styles.status} role="status">Running {job.mode === "execute" ? "key rotation" : "dry run"}…</p>}
+            {runError?.id === migration.id && <Alert variant="destructive"><AlertDescription>{runError.message}</AlertDescription></Alert>}
             {job.state === "failed" && (
               <Alert variant="destructive"><AlertCircle size={14} /><AlertDescription>{job.error ?? "The run failed."}</AlertDescription></Alert>
             )}
             {job.report && !running && (
               <div className={styles.report}>
-                <p className={styles.summary}>
+                <p className={styles.summary} role="status">
                   {job.mode === "dry-run" ? "Dry run: " : "Executed: "}{job.report.summary}
                   {job.finishedAt && <span className={styles.time}> {new Date(job.finishedAt).toLocaleString()}</span>}
                 </p>
+                <details>
+                <summary className="cursor-pointer text-sm py-2">Report details</summary>
                 <ul>
                   {job.report.items.map((item, index) => {
                     const Icon = STATUS_ICON[item.status];
@@ -106,6 +113,7 @@ export default function EncryptionSection() {
                     );
                   })}
                 </ul>
+                </details>
               </div>
             )}
           </section>

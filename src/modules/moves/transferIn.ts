@@ -332,7 +332,7 @@ export function startImport(id: string, controllerInstance: string, db: Database
     try {
       const engine = await transferDeps.engine();
       const domains = (JSON.parse(r.domains_json) as DomainChoice[]).map((d) => ({ ...d, useSsl: false }));
-      const result = await importProject({ archivePath: archiveFile(id), passphrase: decryptSecret(r.key_enc), name: r.name, domains, engine, requireVerified: true, allowRawNginx: false, db });
+      const result = await importProject({ archivePath: archiveFile(id), passphrase: decryptSecret(r.key_enc), name: r.name, domains, engine, requireVerified: true, allowRawNginx: false, accessGroup: "unassigned", db });
       if (certificateRestoreSuggestions(result.projectId, db).length && getProjectById(result.projectId)?.githubRepo) {
         db.prepare("UPDATE project_transfers_in SET project_id = ? WHERE id = ?").run(result.projectId, id);
         applyAuth(result.projectId, r.auth_json ? (JSON.parse(r.auth_json) as MoveAuth) : null, db);

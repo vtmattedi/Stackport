@@ -22,12 +22,13 @@ const Credentials = lazy(() => import("./pages/Credentials"));
 const System = lazy(() => import("./pages/System"));
 const SettingsLayout = lazy(() => import("./pages/settings/SettingsLayout"));
 const GeneralSection = lazy(() => import("./pages/settings/GeneralSection"));
-const DeployTriggersSection = lazy(() => import("./pages/settings/DeployTriggersSection"));
+const AccountSection = lazy(() => import("./pages/settings/AccountSection"));
+const SourceControlSection = lazy(() => import("./pages/settings/SourceControlSection"));
 const NotificationsSection = lazy(() => import("./pages/settings/NotificationsSection"));
 const ProtectionsSection = lazy(() => import("./pages/settings/ProtectionsSection"));
 const DomainsSection = lazy(() => import("./pages/settings/DomainsSection"));
-const GithubSection = lazy(() => import("./pages/settings/GithubSection"));
-const EncryptionSection = lazy(() => import("./pages/settings/encryption/EncryptionSection"));
+const HostingerSection = lazy(() => import("./pages/settings/HostingerPanel"));
+const InstanceAccessSection = lazy(() => import("./pages/system/StackportAddress").then((module) => ({ default: module.StackportAddress })));
 const OAuthConsent = lazy(() => import("./pages/OAuthConsent"));
 const McpSection = lazy(() => import("./pages/settings/McpSection"));
 const PeersSection = lazy(() => import("./pages/settings/PeersSection"));
@@ -108,7 +109,8 @@ export default function App() {
             <Route path="/settings" element={<SettingsLayout />}>
               <Route index element={<Navigate to="general" replace />} />
               <Route path="general" element={<GeneralSection />} />
-              <Route path="deploy-triggers" element={<DeployTriggersSection />} />
+              <Route path="account" element={<AccountSection />} />
+              <Route path="deploy-triggers" element={<Navigate to="/settings/github?view=triggers" replace />} />
               <Route path="infrastructure" element={<Navigate to="/settings/general" replace />} />
               <Route path="notifications" element={<NotificationsSection />} />
               <Route path="credentials" element={<Credentials />} />
@@ -120,11 +122,13 @@ export default function App() {
               {/* Pages that moved: Container defaults and Project protections became Protections; Storage and Maintenance went to Host. */}
               <Route path="hardening" element={<Navigate to="/settings/protections" replace />} />
               <Route path="enforcement" element={<Navigate to="/settings/protections" replace />} />
-              <Route path="storage" element={<Navigate to="/host/docker" replace />} />
-              <Route path="maintenance" element={<Navigate to="/host/docker" replace />} />
+              <Route path="storage" element={<Navigate to="/host/docker?view=storage" replace />} />
+              <Route path="maintenance" element={<Navigate to="/host/docker?view=storage" replace />} />
               <Route path="domains" element={<DomainsSection />} />
-              <Route path="github" element={<GithubSection />} />
-              <Route path="encryption" element={<EncryptionSection />} />
+              <Route path="hostinger" element={<HostingerSection />} />
+              <Route path="access" element={<InstanceAccessSection />} />
+              <Route path="github" element={<SourceControlSection />} />
+              <Route path="encryption" element={<Navigate to="/settings/account?view=encryption" replace />} />
               <Route path="*" element={<Navigate to="general" replace />} />
             </Route>
             <Route path="/insights" element={<InsightsLayout />}>

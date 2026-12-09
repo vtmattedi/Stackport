@@ -1,9 +1,27 @@
-.list-toolbar {
+.heading {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
   align-items: center;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+.filters {
+  display: grid;
   gap: 8px;
   margin-bottom: 14px;
+}
+
+.list-toolbar {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
   flex-wrap: wrap;
+
+  @media (max-width: 760px) {
+    > button, :global(.app-select-trigger) { min-height: 44px; }
+  }
 }
 
 .search-box {
@@ -17,6 +35,8 @@
   border-radius: var(--radius);
   background: var(--bg);
   color: var(--dim);
+
+  @media (max-width: 760px) { min-height: 44px; }
 
   &:focus-within { border-color: var(--brand); }
 
@@ -39,11 +59,17 @@
   gap: 6px;
 }
 
+.selection-bar { display: grid; gap: 8px; border: 1px solid var(--border); border-radius: var(--radius); padding: 8px; font-size: 12px; }
+.selected-row { background: color-mix(in srgb, var(--brand) 10%, transparent); }
+.select-project { display: grid; place-items: center; flex: none; min-width: 28px; min-height: 28px; cursor: pointer; }
+@media (max-width: 760px) { .select-project { min-width: 44px; min-height: 44px; } }
+
 .name-stack {
   display: flex;
   flex-direction: column;
   gap: 3px;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .project-name {
@@ -65,7 +91,8 @@
   gap: 4px;
   min-width: 0;
 
-  .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  svg { flex: none; }
+  :global(.mono) { overflow-wrap: anywhere; }
 }
 
 .commit-cell {
@@ -111,24 +138,71 @@
 
 .actions-cell {
   text-align: right;
-  white-space: nowrap;
 
-  > * + * { margin-left: 6px; }
+  > * { margin: 2px; }
+}
+
+.project-table {
+  .section-row th { padding: 0; }
+  tbody[hidden] { display: none; }
+}
+
+.section-toggle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  width: 100%;
+  min-height: 36px;
+  gap: 6px 10px;
+  padding: 5px 9px;
+  border: 0;
+  border-block: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+
+  strong { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  &:hover { background: var(--accent); }
+  &:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+}
+
+.section-chevron { flex: none; color: var(--dim); }
+.section-chevron-open { transform: rotate(90deg); }
+.section-counts { display: flex; flex-wrap: wrap; gap: 2px 9px; color: var(--dim); font-size: 11px; font-weight: 500; }
+.section-attention { color: var(--danger); font-weight: 650; }
+
+.project-table :global(.url-row) {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
 }
 
 // Phones: each row becomes a stacked card (name and status on top, details below).
-@media (max-width: 760px) {
+@media (max-width: 900px) {
   .project-table {
-    thead { display: none; }
+    thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
 
-    tr {
+    .section-row { display: block; }
+    .section-row th { display: block; }
+    .section-toggle { min-height: 44px; }
+    .section-toggle strong { min-width: min(80px, 40%); }
+    .section-counts { justify-content: flex-end; }
+
+    .project-row {
       display: grid;
       grid-template-columns: minmax(0, 1fr) auto;
-      gap: 8px 12px;
-      padding: 12px 0;
+      gap: 6px 10px;
+      padding: 9px 0;
       border-bottom: 1px solid var(--border);
 
-      &:last-child { border-bottom: 0; padding-bottom: 0; }
+      &:last-child { border-bottom: 0; }
     }
 
     td {
@@ -142,6 +216,7 @@
     td[data-label="Deployed"],
     td[data-label="Domain"] { grid-column: 1 / -1; }
     .actions-cell { grid-column: 1 / -1; text-align: left; }
+    .actions-cell button { min-height: 44px; }
     .commit-cell { max-width: none; }
   }
 }

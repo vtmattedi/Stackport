@@ -40,10 +40,10 @@ export function useResourceSummary() {
 
 export function useResourceTimeseries(metric: ResourceMetric) {
   const hours = useResourceHours();
-  const { projectIds } = useScope();
+  const { isScoped, projectIds } = useScope();
   const ids = projectIds.join(",");
   return useInsightsQuery(
-    `resources-ts:${hours}:${metric}:${ids}`,
+    isScoped && !ids ? null : `resources-ts:${hours}:${metric}:${ids}`,
     () => api.getProjectResourcesTimeseries({ hours, metric, projectIds }),
   );
 }
@@ -59,29 +59,34 @@ export function useProjectResources(projectId: number | null) {
 /** Aggregated nginx numbers for the period, narrowed to the project filter. */
 export function useTraffic() {
   const { period, hideHealthChecks } = useInsights();
-  const { hosts } = useScope();
+  const { hosts, excludeHost } = useScope();
   const query = useInsightsQuery(
-    `nginx:${period}:${hideHealthChecks}`,
-    () => api.getNginxMetrics({ period, excludeHealthChecks: hideHealthChecks || undefined }),
+    `nginx:${period}:${hideHealthChecks}:${excludeHost ?? ""}`,
+    () => api.getNginxMetrics({ period, excludeHealthChecks: hideHealthChecks || undefined, excludeHost }),
   );
   const totals = useMemo(() => trafficTotals(query.data, hosts), [query.data, hosts]);
   return { ...query, totals };
 }
 
 /** The most recent LOG_LIMIT requests in scope, with anomaly flags applied. */
-export function useRequestSample() {
+export function useRequestSample(requestedHost?: string) {
   const { period, hideHealthChecks, rules } = useInsights();
-  const { hosts } = useScope();
+  const { hosts, excludeHost } = useScope();
   // The endpoint filters by one host server-side; for several, fetch everything and filter here.
-  const host = hosts && hosts.size === 1 ? [...hosts][0] : undefined;
+  const host = requestedHost || (hosts && hosts.size === 1 ? [...hosts][0] : undefined);
+  const emptyScope = hosts?.size === 0 || (!!host && (host === excludeHost || (!!hosts && !hosts.has(host))));
   const query = useInsightsQuery(
-    `nginx-requests:${period}:${hideHealthChecks}:${host ?? "*"}`,
-    () => api.getNginxLogEntries({ period, excludeHealthChecks: hideHealthChecks || undefined, host, limit: LOG_LIMIT }),
+    emptyScope ? null : `nginx-requests:${period}:${hideHealthChecks}:${host ?? "*"}:${excludeHost ?? ""}`,
+    () => api.getNginxLogEntries({ period, excludeHealthChecks: hideHealthChecks || undefined, excludeHost, host, limit: LOG_LIMIT }),
   );
   const entries = useMemo(() => {
     const all = query.data?.entries ?? [];
-    return hosts && !host ? all.filter((e) => e.host != null && hosts.has(e.host.toLowerCase())) : all;
-  }, [query.data, hosts, host]);
+    if (emptyScope) return [];
+    return all.filter((entry) => {
+      const name = entry.host?.toLowerCase();
+      return (!excludeHost || name !== excludeHost) && (!host || name === host) && (!hosts || (!!name && hosts.has(name)));
+    });
+  }, [query.data, hosts, host, excludeHost, emptyScope]);
   const flagged = useMemo(
     () => entries.map((entry) => ({ entry, flags: flagsFor(entry, rules) })).filter((x) => x.flags.length > 0),
     [entries, rules],

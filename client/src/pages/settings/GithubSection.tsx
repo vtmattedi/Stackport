@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { AlertCircle, AlertTriangle, ExternalLink, Loader, RefreshCw } from "lucide-react";
 import { api, ApiError } from "../../api/client";
-import type { GithubDelivery, GithubImportOutcome, GithubManifestStart, GithubScanEntry, GithubSettings } from "../../api/types";
+import type { GithubImportOutcome, GithubManifestStart, GithubScanEntry, GithubSettings } from "../../api/types";
 import { Disclosure } from "../../components/Disclosure";
 import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Badge } from "../../components/ui/badge";
@@ -20,6 +20,7 @@ const MODULE_LABEL: Record<string, string> = {
   ci: "Deploy only after CI passes",
   releases: "Deploy a release or tag",
 };
+const MAX_IMPORT = 50;
 
 /** Posts the manifest to GitHub the way its registration flow requires: a form, with the manifest in a field. */
 function submitManifest(start: GithubManifestStart): void {
@@ -42,25 +43,27 @@ export default function GithubSection() {
   const [owner, setOwner] = useState("");
   const [isPublic, setIsPublic] = useState(false);
   const [modules, setModules] = useState<string[]>([]);
-  const [deliveries, setDeliveries] = useState<GithubDelivery[]>([]);
   const [importing, setImporting] = useState<{ installationId: number; entries: GithubScanEntry[]; truncated: boolean; warning: string; chosen: number[] } | null>(null);
   const [importResult, setImportResult] = useState<GithubImportOutcome[] | null>(null);
   const [newKey, setNewKey] = useState("");
   const [newSecret, setNewSecret] = useState("");
   const [params, setParams] = useSearchParams();
   const announced = useRef(false);
+  const importHeading = useRef<HTMLHeadingElement>(null);
+  const importAccount = importing?.installationId;
 
   async function load() {
     try {
       const next = await api.getGithubSettings();
       setSettings(next);
+      setError("");
       setModules((current) => (current.length ? current : next.modules));
-      if (next.app) setDeliveries((await api.getGithubDeliveries()).deliveries);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load the GitHub settings");
     }
   }
   useEffect(() => { void load(); }, []);
+  useEffect(() => { if (importAccount !== undefined) importHeading.current?.focus(); }, [importAccount]);
 
   // GitHub sends the browser back here with what happened; say it once and clean the address.
   useEffect(() => {
@@ -72,7 +75,9 @@ export default function GithubSection() {
     else if (params.get("installed")) notify.success("Installed. Now connect your account so Stackport can confirm it is yours.");
     else return;
     announced.current = true;
-    setParams({}, { replace: true });
+    const next = new URLSearchParams(params);
+    for (const key of ["error", "registered", "linked", "installed"]) next.delete(key);
+    setParams(next, { replace: true });
   }, [params, settings, setParams]);
 
   async function run(label: string, work: () => Promise<void>) {
@@ -82,7 +87,9 @@ export default function GithubSection() {
     finally { setBusy(""); }
   }
 
-  if (error) return <Alert variant="destructive"><AlertCircle size={14} /><AlertDescription>{error}</AlertDescription></Alert>;
+  if (error) return <Alert variant="destructive"><AlertCircle size={14} /><AlertDescription>
+    {error}<div className="form-actions mt-2"><Button type="button" size="sm" variant="outline" onClick={() => void load()}>Retry</Button></div>
+  </AlertDescription></Alert>;
   if (!settings) return <Loader size={14} className="spin" />;
   const { app, preflight } = settings;
 
@@ -90,10 +97,11 @@ export default function GithubSection() {
     return (
       <div className="card">
         <Stack gap={4}>
+          <h3 className="card-title">Connect a GitHub App</h3>
           <Prose>
-            Register a GitHub App for this Stackport. It replaces personal access tokens: it clones with short-lived tokens, lists your
-            repositories, and hears about pushes. It is created from a manifest, with this server's own domain in it.
+            The App lists your permitted repositories, clones with short-lived tokens, and receives deployment events.
           </Prose>
+          <Hint>For a repository linked manually, add a personal access token in <Link className="ext-link" to="/settings/credentials">Credentials</Link> and select it in the project's source settings.</Hint>
           {!preflight.ok && (
             <Alert variant="destructive">
               <AlertCircle size={14} />
@@ -134,7 +142,7 @@ export default function GithubSection() {
             <AlertTriangle size={14} />
             <AlertDescription>Anyone who can push to a repository you connect controls what runs on this host: the App does not sandbox what a repository deploys.</AlertDescription>
           </Alert>
-          <div>
+          <div className="form-actions">
             <Button type="button" disabled={!preflight.ok || busy !== ""}
               onClick={() => void run("register", async () => { submitManifest(await api.startGithubManifest({ modules, owner: owner.trim(), isPublic })); })}>
               {busy === "register" ? <Loader size={14} className="spin" /> : null} Register on GitHub
@@ -152,6 +160,7 @@ export default function GithubSection() {
     <Stack gap={4}>
       <div className="card mb-0!">
         <Stack gap={4}>
+          <h3 className="card-title">GitHub App connection</h3>
           <Stack gap={2}>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span className="text-base font-semibold">{app.name}</span>
@@ -176,13 +185,14 @@ export default function GithubSection() {
             </Alert>
           )}
           <Hint>
-            Webhook address: <code className="mono">{preflight.origin ?? "(set the server's domain first)"}{preflight.origin ? "/api/hooks/github/app" : ""}</code>. A push to a project's auto-deploy branch deploys it.
+            App webhook address <code className="mono wrap-anywhere">{preflight.origin ? preflight.origin + "/api/hooks/github/app" : "Configure a console hostname"}</code>.
           </Hint>
+          <Hint>Projects can also link a repository with a personal access token from <Link className="ext-link" to="/settings/credentials">Credentials</Link>.</Hint>
         </Stack>
       </div>
 
       <div className="card mb-0!">
-        <div className="card-title">Accounts</div>
+        <h3 className="card-title">Installations and repositories</h3>
         <Stack gap={4}>
           {noInstallations ? (
             <Stack gap={2}>
@@ -190,46 +200,43 @@ export default function GithubSection() {
               <Hint>Install it on the account or organization whose repositories you want to deploy, then come back and connect that account so Stackport can confirm it is yours.</Hint>
             </Stack>
           ) : (
-            <div className="table-wrap">
-              <table>
-                <thead><tr><th>Account</th><th>Status</th><th>Repositories</th><th /></tr></thead>
-                <tbody>
+            <ul className="grid gap-2" aria-label="GitHub installations">
                   {settings.installations.map((installation) => (
-                    <tr key={installation.installationId}>
-                      <td>{installation.accountLogin} <span className="muted-text">({installation.accountType})</span></td>
-                      <td>
+                    <li key={installation.installationId} className="grid gap-2 rounded border border-border p-3 wrap-anywhere">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <strong className="text-sm">{installation.accountLogin}</strong> <Hint>{installation.accountType}</Hint>
                         {installation.status === "linked"
-                          ? <Badge variant="secondary">linked</Badge>
+                          ? <Badge variant="secondary">Connected</Badge>
                           : installation.status === "unlinked"
-                            ? <Badge variant="outline">not connected: use Connect an account</Badge>
+                            ? <Badge variant="outline">Awaiting account connection</Badge>
                             : <Badge variant="outline">{installation.status}</Badge>}
-                      </td>
-                      <td>{installation.status === "linked" ? installation.repositoryCount : "-"}</td>
-                      <td>
+                      </div>
                         {installation.status === "linked" && (
-                          <div className="flex justify-end gap-2">
+                          <>
+                          <Hint>{installation.repositoryCount === 0 ? "No repositories available. Check access on GitHub and refresh." : installation.repositoryCount + (installation.repositoryCount === 1 ? " repository" : " repositories")}</Hint>
+                          <div className="form-actions">
                             <Button type="button" size="sm" variant="outline" disabled={busy !== ""}
+                              aria-label={"Import repositories from " + installation.accountLogin}
                               onClick={() => void run(`scan-${installation.installationId}`, async () => {
                                 const scan = await api.scanGithubInstallation(installation.installationId);
                                 setImportResult(null);
-                                setImporting({ installationId: installation.installationId, entries: scan.entries, truncated: scan.truncated, warning: scan.warning, chosen: scan.entries.filter((e) => e.composeFiles.length > 0 && !e.importedAs && !e.archived).map((e) => e.repositoryId) });
+                                setImporting({ installationId: installation.installationId, entries: scan.entries, truncated: scan.truncated, warning: scan.warning, chosen: scan.entries.filter((e) => e.composeFiles.length > 0 && !e.importedAs && !e.archived).slice(0, MAX_IMPORT).map((e) => e.repositoryId) });
                               })}>
                               {busy === `scan-${installation.installationId}` ? <Loader size={14} className="spin" /> : null} Import repositories
                             </Button>
                             <Button type="button" size="sm" variant="outline" disabled={busy !== ""}
+                              aria-label={"Refresh repositories for " + installation.accountLogin}
                               onClick={() => void run(`refresh-${installation.installationId}`, async () => { const result = await api.refreshGithubInstallation(installation.installationId); notify.success(`${result.repositories} repositories.`); })}>
-                              {busy === `refresh-${installation.installationId}` ? <Loader size={14} className="spin" /> : <RefreshCw size={14} />} Refresh
+                              {busy === `refresh-${installation.installationId}` ? <Loader size={14} className="spin" /> : <RefreshCw size={14} />} Refresh repositories
                             </Button>
                           </div>
+                          </>
                         )}
-                      </td>
-                    </tr>
+                    </li>
                   ))}
-                </tbody>
-              </table>
-            </div>
+            </ul>
           )}
-          <div className="flex flex-wrap gap-2">
+          <div className="form-actions">
             <Button type="button" variant={noInstallations ? "default" : "outline"} asChild>
               <a href={`${app.htmlUrl}/installations/new`} target="_blank" rel="noreferrer">Install on an account <ExternalLink size={13} /></a>
             </Button>
@@ -245,37 +252,41 @@ export default function GithubSection() {
 
       {importing && (
         <div className="card mb-0!">
-          <div className="card-title">Import repositories</div>
+          <h3 className="card-title" ref={importHeading} tabIndex={-1}>Import repositories</h3>
           <Stack gap={4}>
-            <Hint>Each ticked repository becomes a project on its default branch. Nothing is cloned or deployed: you decide when. {importing.warning}</Hint>
+            <Hint>Import creates a project using the repository's default branch. Deploy it from the project page. {importing.warning}</Hint>
             {importing.truncated && <Hint>Only the first 100 repositories were looked at.</Hint>}
-            <div className="table-wrap">
-              <table>
+            {importing.entries.length > MAX_IMPORT && <Hint>Import up to {MAX_IMPORT} repositories at a time.</Hint>}
+            {importing.entries.length === 0 ? <Hint>No repositories found in this installation.</Hint> : <div className="table-wrap">
+              <table role="table" className="record-table">
                 <thead><tr><th /><th>Repository</th><th>Compose file</th></tr></thead>
                 <tbody>
                   {importing.entries.map((entry) => {
+                    const checked = importing.chosen.includes(entry.repositoryId);
                     const importable = entry.composeFiles.length > 0 && !entry.importedAs;
                     return (
                       <tr key={entry.repositoryId}>
                         <td>
-                          <Checkbox disabled={!importable} aria-label={`Import ${entry.fullName}`}
-                            checked={importing.chosen.includes(entry.repositoryId)}
-                            onCheckedChange={(checked) => setImporting({ ...importing, chosen: checked === true ? [...importing.chosen, entry.repositoryId] : importing.chosen.filter((id) => id !== entry.repositoryId) })} />
+                          <label className="inline-grid min-h-11 min-w-11 place-items-center">
+                            <Checkbox disabled={!importable || busy !== "" || (!checked && importing.chosen.length >= MAX_IMPORT)} aria-label={`Import ${entry.fullName}`}
+                              checked={checked}
+                              onCheckedChange={(checked) => setImporting({ ...importing, chosen: checked === true ? [...importing.chosen, entry.repositoryId] : importing.chosen.filter((id) => id !== entry.repositoryId) })} />
+                          </label>
                         </td>
-                        <td className="mono">{entry.fullName}{entry.isPrivate ? " (private)" : ""}{entry.archived ? " (archived)" : ""}</td>
-                        <td>{entry.importedAs ? `already the project "${entry.importedAs.name}"` : entry.composeFiles.length > 0 ? entry.composeFiles.join(", ") : <span className="muted-text">{entry.note}</span>}</td>
+                        <td data-label="Repository" className="mono">{entry.fullName}{entry.isPrivate ? " (private)" : ""}{entry.archived ? " (archived)" : ""}</td>
+                        <td data-label="Compose file">{entry.importedAs ? `already the project "${entry.importedAs.name}"` : entry.composeFiles.length > 0 ? entry.composeFiles.join(", ") : <span className="muted-text">{entry.note}</span>}</td>
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
-            </div>
-            <div className="flex gap-2">
+            </div>}
+            <div className="form-actions">
               <Button type="button" disabled={busy !== "" || importing.chosen.length === 0}
                 onClick={() => void run("import", async () => { const result = await api.importGithubRepositories(importing.installationId, importing.chosen); setImportResult(result.outcomes); setImporting(null); })}>
                 {busy === "import" ? <Loader size={14} className="spin" /> : null} Import {importing.chosen.length}
               </Button>
-              <Button type="button" variant="outline" onClick={() => setImporting(null)}>Cancel</Button>
+              <Button type="button" variant="outline" disabled={busy !== ""} onClick={() => setImporting(null)}>Cancel</Button>
             </div>
           </Stack>
         </div>
@@ -294,34 +305,6 @@ export default function GithubSection() {
           </ul>
         </div>
       )}
-
-      <div className="card mb-0!">
-        <div className="card-title">Recent deliveries</div>
-        {deliveries.length === 0 ? (
-          <Hint>Nothing received yet. GitHub sends a delivery when someone pushes, or when an installation changes.</Hint>
-        ) : (
-          <div className="table-wrap">
-            <table>
-              <thead><tr><th>Received</th><th>Event</th><th>Result</th><th /></tr></thead>
-              <tbody>
-                {deliveries.slice(0, 20).map((delivery) => (
-                  <tr key={delivery.deliveryId}>
-                    <td className="mono">{delivery.receivedAt}</td>
-                    <td>{delivery.event}{delivery.action ? ` / ${delivery.action}` : ""}</td>
-                    <td><strong>{delivery.status}</strong>{delivery.detail ? `: ${delivery.detail}` : ""}{delivery.attempts > 1 ? ` (${delivery.attempts} attempts)` : ""}</td>
-                    <td className="text-right">
-                      <Button type="button" size="sm" variant="outline" disabled={busy !== ""}
-                        onClick={() => void run(`replay-${delivery.deliveryId}`, async () => { const result = await api.replayGithubDelivery(delivery.deliveryId); setDeliveries(result.deliveries); notify.success(`Replayed: ${result.status}.`); })}>
-                        Replay
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
 
       <Disclosure title="Rotate credentials">
         <Stack gap={4}>

@@ -13,7 +13,7 @@ import { emitGlobalEvent } from "../realtime";
 import {
   getNginxRuntime,
   readNginxDocument,
-  reloadNginx,
+  reloadNginx, reloadCurrentNginxConfig,
   hasUsableCertificate,
   writeNginxConfig,
   writeNginxTemplate,
@@ -237,13 +237,20 @@ router.get("/networks", requireAuth, async (_req: Request, res: Response): Promi
 /** Removes networks with nothing attached (Host > Networks). Each is checked again right before it goes. */
 router.post("/networks/remove", requireAuth, async (req: Request, res: Response): Promise<void> => {
   const names: unknown = req.body?.names;
+  const ids: unknown = req.body?.expectedNetworkIds;
   if (!Array.isArray(names) || names.length === 0 || names.length > MAX_REMOVALS || !names.every((n) => typeof n === "string" && n.length > 0 && n.length < 200)) {
     res.status(400).json({ error: `names must list 1 to ${MAX_REMOVALS} network names` });
     return;
   }
+  if (ids !== undefined && (!Array.isArray(ids) || ids.length !== names.length || !ids.every((id) => typeof id === "string" && /^[a-f0-9]{64}$/.test(id)))) {
+    res.status(400).json({ error: "expectedNetworkIds must contain one Docker network ID for each name" });
+    return;
+  }
+  const targets = ids === undefined ? names as string[] :
+    (names as string[]).map((name, index) => ({ name, id: (ids as string[]).at(index) as string }));
   const user = req.user ?? "unknown";
   try {
-    const results = await removeNetworks(names as string[]);
+    const results = await removeNetworks(targets);
     for (const result of results) auditLog(user, "docker.network-remove", result.name, result.removed ? "ok" : "fail", { reason: result.reason });
     res.json({ results });
   } catch (err) {
@@ -333,9 +340,9 @@ router.get("/update/check", requireAuth, async (_req: Request, res: Response): P
 
 router.post("/nginx/reload", requireAuth, async (req: Request, res: Response): Promise<void> => {
   try {
-    const result = await reloadNginx();
+    const result = req.body?.current === true ? await reloadCurrentNginxConfig() : await reloadNginx();
     auditLog(req.user ?? "unknown", "system.nginx-reload", "nginx", result.ok ? "ok" : "fail");
-    res.json({ ok: result.ok, output: result.output });
+    res.json({ ok: result.ok, output: result.output, ...("validationOk" in result ? { validationOk: result.validationOk } : {}) });
   } catch (err) {
     auditLog(req.user ?? "unknown", "system.nginx-reload", "nginx", "fail");
     res.status(500).json({ ok: false, output: err instanceof Error ? err.message : String(err) });

@@ -327,6 +327,9 @@ export function useChannelData<T>(
   data: T | null;
   connected: boolean;
   refresh: () => void;
+  loading: boolean;
+  fetching: boolean;
+  error: Error | null;
 } {
   const { subscribe, unsubscribe, connected, refresh: socketRefresh } = useSocket();
   const queryClient = useQueryClient();
@@ -335,7 +338,7 @@ export function useChannelData<T>(
   const fallbackRef = useRef(options?.fallback);
   fallbackRef.current = options?.fallback;
 
-  const { data } = useQuery({
+  const { data, isLoading, isFetching, error } = useQuery({
     queryKey: key,
     queryFn: () => (fallbackRef.current ? fallbackRef.current() : Promise.resolve(null as T)),
     // Pushes keep it current while subscribed; invalidation still refetches.
@@ -366,5 +369,5 @@ export function useChannelData<T>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [channel, socketRefresh, connected, queryClient]);
 
-  return { data: (data ?? null) as T | null, connected, refresh };
+  return { data: (data ?? null) as T | null, connected, refresh, loading: isLoading, fetching: isFetching, error };
 }

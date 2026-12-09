@@ -1,25 +1,26 @@
 import { useState } from "react";
 import { Copy, Plug } from "lucide-react";
+import { Link } from "react-router-dom";
 import { Button } from "../../components/ui/button";
 import { Stack } from "../../components/ui/stack";
 import { Hint, Prose } from "../../components/ui/text";
 import { copyText } from "../../components/ApiTokenRow";
 import mcp from "./McpSection.module.scss";
 
-type Client = "claude" | "codex";
+export type McpClient = "claude" | "codex";
 type Level = "local" | "project" | "user";
 type Auth = "oauth" | "token";
 
-const CLIENTS: { value: Client; label: string }[] = [
+const CLIENTS: { value: McpClient; label: string }[] = [
   { value: "claude", label: "Claude Code" },
   { value: "codex", label: "Codex" },
 ];
 
-const LEVELS: Record<Client, { value: Level; label: string; where: string }[]> = {
+const LEVELS: Record<McpClient, { value: Level; label: string; where: string }[]> = {
   claude: [
-    { value: "local", label: "This project, just me", where: "Stored in your Claude Code settings for the current project. Not shared." },
-    { value: "project", label: "This project, shared", where: "Written to .mcp.json in the project, so the team gets the same server. Each person signs in on their own, and a token never goes in that file." },
-    { value: "user", label: "All my projects", where: "Stored in your Claude Code settings and available in every project." },
+    { value: "local", label: "This project, just me", where: "Saved in ~/.claude.json for the current project on your machine." },
+    { value: "project", label: "This project, shared", where: "Saved in the project's .mcp.json file. Each teammate signs in or sets their own token." },
+    { value: "user", label: "All my projects", where: "Saved in ~/.claude.json and available in every project on your machine." },
   ],
   codex: [
     { value: "user", label: "All my projects", where: "Stored in ~/.codex/config.toml." },
@@ -30,7 +31,7 @@ const LEVELS: Record<Client, { value: Level; label: string; where: string }[]> =
 const SERVER = "stackport";
 
 /** The command or file contents that adds the server for one client at one level. A token is read from an environment variable, never written out. */
-export function connectSnippet(client: Client, level: Level, auth: Auth, endpoint: string): { text: string; steps: string } {
+export function connectSnippet(client: McpClient, level: Level, auth: Auth, endpoint: string): { text: string; steps: string } {
   if (client === "claude") {
     const scope = level === "local" ? "" : ` --scope ${level}`;
     if (auth === "oauth") {
@@ -40,24 +41,25 @@ export function connectSnippet(client: Client, level: Level, auth: Auth, endpoin
       };
     }
     return {
-      text: `claude mcp add --transport http${scope} ${SERVER} ${endpoint} --header "Authorization: Bearer $STACKPORT_TOKEN"`,
-      steps: "Create a token below and export it as STACKPORT_TOKEN first. Claude Code expands the variable when it starts, so the token stays out of any file you share.",
+      text: `claude mcp add --transport http${scope} ${SERVER} ${endpoint} --header 'Authorization: Bearer \${STACKPORT_TOKEN}'`,
+      steps: "Keep the single quotes when you run this command. Set STACKPORT_TOKEN in the environment that launches Claude Code.",
     };
   }
   if (auth === "oauth") {
     return level === "user"
-      ? { text: `codex mcp add ${SERVER} --url ${endpoint}\ncodex mcp login ${SERVER}`, steps: "The second command opens your browser to approve the connection." }
+      ? { text: `codex mcp add ${SERVER} --url ${endpoint}`, steps: "Approve access in your browser when prompted. To sign in or reconnect, run codex mcp login stackport." }
       : { text: `# .codex/config.toml\n[mcp_servers.${SERVER}]\nurl = "${endpoint}"`, steps: `Then run codex mcp login ${SERVER} from the project and approve in your browser.` };
   }
   return {
     text: `${level === "user" ? "# ~/.codex/config.toml" : "# .codex/config.toml"}\n[mcp_servers.${SERVER}]\nurl = "${endpoint}"\nbearer_token_env_var = "STACKPORT_TOKEN"`,
-    steps: "Create a token below and export it as STACKPORT_TOKEN before starting Codex.",
+    steps: "Set STACKPORT_TOKEN in the environment that launches Codex. Add this block to the configuration file above.",
   };
 }
 
 function Choice<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: { value: T; label: string }[]; onChange: (value: T) => void }) {
   return (
     <div className={mcp.filters} role="group" aria-label={label}>
+      <span className={mcp.choiceLabel}>{label}</span>
       {options.map((option) => (
         <button key={option.value} type="button" className={mcp.filter} aria-pressed={value === option.value} onClick={() => onChange(option.value)}>{option.label}</button>
       ))}
@@ -66,8 +68,12 @@ function Choice<T extends string>({ label, value, options, onChange }: { label: 
 }
 
 /** How to add this server to Claude Code and Codex, at each level they support. */
-export function McpConnect({ endpoint }: { endpoint: string }) {
-  const [client, setClient] = useState<Client>("claude");
+export function McpConnect({ endpoint, client, onClientChange, accessHref }: {
+  endpoint: string;
+  client: McpClient;
+  onClientChange: (client: McpClient) => void;
+  accessHref: string;
+}) {
   const [level, setLevel] = useState<Level>("local");
   const [auth, setAuth] = useState<Auth>("oauth");
 
@@ -76,8 +82,8 @@ export function McpConnect({ endpoint }: { endpoint: string }) {
   const snippet = connectSnippet(client, activeLevel.value, auth, endpoint);
   const insecure = auth === "oauth" && endpoint.startsWith("http://") && !/^http:\/\/(localhost|127\.0\.0\.1)/.test(endpoint);
 
-  function pickClient(next: Client) {
-    setClient(next);
+  function pickClient(next: McpClient) {
+    onClientChange(next);
     if (!LEVELS[next].some((option) => option.value === level)) setLevel(LEVELS[next][0]!.value);
   }
 
@@ -85,16 +91,17 @@ export function McpConnect({ endpoint }: { endpoint: string }) {
     <div className="card mb-0!">
       <div className="card-title"><Plug size={13} />Connect a client</div>
       <Stack gap={4}>
-        <Prose>Add <span className="mono">{endpoint}</span> to a coding agent. Signing in with OAuth needs no token: the client opens an approval page here and you choose what it may do.</Prose>
+        <Prose>Choose where your client loads Stackport. Choose its permissions when you approve OAuth or create an API token.</Prose>
         <Choice label="Client" value={client} options={CLIENTS} onChange={pickClient} />
-        <Choice label="Where to add it" value={activeLevel.value} options={levels.map(({ value, label }) => ({ value, label }))} onChange={setLevel} />
-        <Choice label="Sign in with" value={auth} options={[{ value: "oauth", label: "OAuth (browser)" }, { value: "token", label: "API token" }]} onChange={setAuth} />
+        <Choice label="Configuration location" value={activeLevel.value} options={levels} onChange={setLevel} />
         <Hint>{activeLevel.where}</Hint>
-        <pre className="mono" style={{ margin: 0, padding: 12, overflowX: "auto", border: "1px solid var(--border)", borderRadius: 6, fontSize: 12, whiteSpace: "pre-wrap", wordBreak: "break-all" }}>{snippet.text}</pre>
+        <Choice label="Authentication" value={auth} options={[{ value: "oauth", label: "OAuth (browser)" }, { value: "token", label: "API token" }]} onChange={setAuth} />
+        <pre className="output-block whitespace-pre-wrap wrap-anywhere text-xs">{snippet.text}</pre>
         <Hint>{snippet.steps}</Hint>
         {insecure && <Hint>OAuth needs Stackport to be reached over HTTPS. Use an API token until the admin hostname has a certificate.</Hint>}
-        <div>
-          <Button type="button" variant="outline" size="sm" onClick={() => void copyText(snippet.text, "Command")}><Copy size={13} />Copy</Button>
+        <div className="form-actions">
+          <Button type="button" variant="outline" size="sm" onClick={() => void copyText(snippet.text, "Setup snippet")}><Copy size={13} />Copy setup</Button>
+          {auth === "token" && <Button asChild variant="secondary" size="sm"><Link to={accessHref}>Manage access</Link></Button>}
         </div>
       </Stack>
     </div>

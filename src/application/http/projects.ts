@@ -14,6 +14,8 @@ import { disableWebhook, enableWebhook, getWebhookDetails, pingWebhook, reinstal
 import { healthChecker } from "../../modules/deployments/health";
 import { writeNginxConfig } from "../../modules/ingress/nginx/configWriter";
 import { emitGlobalEvent, emitProjectDataUpdate } from "../realtime";
+import { publishProjectOrganization } from "../projectOrganizationUpdates";
+import { updateOrganizationBatch } from "../../modules/projects/organizationBatch";
 import {
   buildProject,
   cleanOrphanFolder,
@@ -765,7 +767,7 @@ router.put("/:id/github-auth", requireAuth, async (req: Request<{ id: string }>,
     let repositoryId: unknown = req.body?.repositoryId;
     if (installationId === undefined || repositoryId === undefined) {
       const matches = candidatesForRepo(project.githubRepo);
-      if (matches.length === 0) { res.status(404).json({ error: `No connected installation can use ${project.githubRepo}. Install the App on its owner and connect the account in Settings > GitHub.` }); return; }
+      if (matches.length === 0) { res.status(404).json({ error: `No connected installation can use ${project.githubRepo}. Install the App on its owner and connect the account in Settings > Source control.` }); return; }
       if (matches.length > 1) { res.status(409).json({ error: `More than one installation can use ${project.githubRepo}. Choose one.`, candidates: matches.map((m) => ({ installationId: m.installationId, repositoryId: m.repositoryId })) }); return; }
       installationId = matches[0].installationId;
       repositoryId = matches[0].repositoryId;
@@ -1325,6 +1327,11 @@ router.post("/:id/actions/cancel", requireAuth, (req: Request<{ id: string }>, r
 
   const key = projectRepoKey(id);
   const record = actionRegistry.get(key);
+  const expectedActionId = req.body?.actionId;
+  if (expectedActionId !== undefined && expectedActionId !== record?.id) {
+    res.status(409).json({ ok: false, error: "The selected operation has already ended" });
+    return;
+  }
   if (!record || record.status !== "running" || !CANCELABLE_ACTION_KINDS.has(record.kind)) {
     res.status(409).json({ ok: false, error: "No cancelable action is running for this project" });
     return;
@@ -1433,6 +1440,22 @@ router.delete("/:id/action-logs", requireAuth, (req: Request<{ id: string }>, re
   res.json({ deleted });
 });
 
+router.post("/organization/batch", requireAuth, (req: Request, res: Response): void => {
+  try {
+    const { updated, unchanged } = updateOrganizationBatch(req.body);
+    if (updated.length > 0) {
+      auditLog(req.user ?? "unknown", "project.organization.bulk", `${updated.length} projects`, "ok", {
+        projects: updated.map(({ id, fields }) => ({ id, fields })),
+      });
+      publishProjectOrganization(updated.map(({ id }) => id), new Set(updated.filter(({ groupChanged }) => groupChanged).map(({ id }) => id)));
+    }
+    res.json({ updated: updated.map(({ id, fields }) => ({ id, fields })), unchanged });
+  } catch (error) {
+    if (error instanceof ProjectAdminError) { res.status(error.statusCode).json({ error: error.message }); return; }
+    throw error;
+  }
+});
+
 router.patch("/:id", requireAuth, async (req: Request<{ id: string }>, res: Response): Promise<void> => {
   const id = parseInt(req.params.id, 10);
   if (isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }
@@ -1442,9 +1465,11 @@ router.patch("/:id", requireAuth, async (req: Request<{ id: string }>, res: Resp
     if (error instanceof ProjectAdminError) { res.status(error.statusCode).json({ error: error.message }); return; }
     throw error;
   }
-  const { project, nginxFieldsChanged } = result;
-  healthChecker.schedule(project);
+  const { project, nginxFieldsChanged, organizationChanged, groupChanged } = result;
+  const fields = Object.keys(req.body ?? {});
+  if (fields.length === 0 || fields.some((field) => field !== "groupName" && field !== "classification")) healthChecker.schedule(project);
   auditLog(req.user ?? "unknown", "project.update", project.name, "ok");
+  if (organizationChanged) publishProjectOrganization([project.id], new Set(groupChanged ? [project.id] : []));
   res.json(project);
   if (nginxFieldsChanged) void runProjectNginxFlow("project.update", project);
 });

@@ -69,6 +69,8 @@ export interface UpdateProjectInput {
 export interface UpdateProjectResult {
   project: Project;
   nginxFieldsChanged: boolean;
+  organizationChanged: boolean;
+  groupChanged: boolean;
 }
 
 export function listProjects(): Project[] {
@@ -152,7 +154,9 @@ export function updateProject(projectId: number, input: UpdateProjectInput, opti
   const name = input.name !== undefined ? parseProjectName(input.name) : existing.name;
   const groupName = input.groupName !== undefined ? parseProjectGroupName(input.groupName) : existing.group_name;
   const classification = input.classification !== undefined ? parseClassification(input.classification) : existing.classification_json ?? null;
-  if (existing.branch_parent_id && classification !== (existing.classification_json ?? null)) {
+  const groupChanged = groupName !== existing.group_name;
+  const classificationChanged = classification !== (existing.classification_json ?? null);
+  if (existing.branch_parent_id && classificationChanged) {
     throw new ProjectAdminError(409, "Branch deployments inherit classification from their parent project.");
   }
   const internalPort = input.internalPort !== undefined
@@ -198,7 +202,7 @@ export function updateProject(projectId: number, input: UpdateProjectInput, opti
   if (existing.branch_parent_id && (autoDeployBranch !== existing.auto_deploy_branch || githubRepo !== existing.github_repo)) {
     throw new ProjectAdminError(409, "A branch deployment keeps its repository and branch. Add another deployment to use a different branch.");
   }
-  if (existing.branch_parent_id && groupName !== existing.group_name) {
+  if (existing.branch_parent_id && groupChanged) {
     throw new ProjectAdminError(409, "Change the group on the primary project to move its branch deployments with it.");
   }
   if (existing.branch_parent_id && (githubCredentialId !== existing.github_credential_id || credentialId !== existing.credential_id)) {
@@ -232,10 +236,10 @@ export function updateProject(projectId: number, input: UpdateProjectInput, opti
            auto_deploy_branch = ?, nginx_extra_config = ?, nginx_extra_blocks = ?, updated_at = ?
        WHERE id = ?`
     ).run(name, groupName, classification, internalPort, healthCheckEndpoint, healthCheckDomainId, healthCheckIntervalS, deployHealthGraceS, autoRollbackUnhealthy ? 1 : 0, githubRepo, credentialId, githubCredentialId, autoDeployBranch, nginxExtraConfig, nginxExtraBlocks, now, projectId);
-    if (classification !== (existing.classification_json ?? null)) {
+    if (classificationChanged) {
       db.prepare("UPDATE projects SET classification_json = ?, updated_at = ? WHERE branch_parent_id = ?").run(classification, now, projectId);
     }
-    if (groupName !== existing.group_name || githubCredentialId !== existing.github_credential_id || credentialId !== existing.credential_id) {
+    if (groupChanged || githubCredentialId !== existing.github_credential_id || credentialId !== existing.credential_id) {
       db.prepare("UPDATE projects SET group_name = ?, github_credential_id = ?, credential_id = ?, updated_at = ? WHERE branch_parent_id = ?")
         .run(groupName, githubCredentialId, credentialId, now, projectId);
     }
@@ -249,6 +253,8 @@ export function updateProject(projectId: number, input: UpdateProjectInput, opti
   const routed = internalPort != null;
   return {
     project: getProjectOrThrow(projectId),
+    organizationChanged: groupChanged || classificationChanged,
+    groupChanged,
     nginxFieldsChanged: existing.internal_port !== internalPort ||
       (routed && (existing.nginx_extra_config ?? null) !== nginxExtraConfig) ||
       (routed && (existing.nginx_extra_blocks ?? null) !== nginxExtraBlocks),

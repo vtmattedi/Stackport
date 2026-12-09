@@ -163,7 +163,20 @@ router.post("/import", requireAuth, async (req: Request, res: Response): Promise
 });
 
 router.get("/deliveries", requireAuth, (req: Request, res: Response): void => {
-  res.json({ deliveries: listDeliveries(Number(req.query["limit"]) || 50) });
+  const limit = Number(req.query["limit"]) || 50;
+  const installation = req.query["installationId"];
+  const repository = req.query["repositoryId"];
+  if (installation === undefined && repository === undefined) {
+    res.json({ deliveries: listDeliveries(limit) });
+    return;
+  }
+  const installationId = typeof installation === "string" ? Number(installation) : NaN;
+  const repositoryId = typeof repository === "string" ? Number(repository) : NaN;
+  if (!Number.isSafeInteger(installationId) || installationId <= 0 || !Number.isSafeInteger(repositoryId) || repositoryId <= 0) {
+    res.status(400).json({ error: "Choose an installation and repository." });
+    return;
+  }
+  res.json({ deliveries: listDeliveries(limit, { installationId, repositoryId }) });
 });
 
 /** Handles a stored delivery again, for one that failed or was ignored for a reason that has since been fixed. */

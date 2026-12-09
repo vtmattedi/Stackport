@@ -148,6 +148,7 @@ export default function NginxCode({ value, mode, onChange, className = "" }: Ngi
         <HighlightedCode value={value} />
       </pre>
       <textarea
+        aria-label="Nginx template"
         className={styles.nginxCodeTextarea}
         value={value}
         spellCheck={false}

@@ -117,6 +117,8 @@
   color: var(--dim);
   text-align: center;
   margin-bottom: 20px;
+
+  strong { overflow-wrap: anywhere; }
 }
 
 @media (max-width: 880px) {

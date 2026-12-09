@@ -367,7 +367,7 @@ export async function finishProjects(passphrase: string, db: Database.Database =
         if (branch && !parent?.completed) throw new Error("Restore the primary project before its branch deployment.");
         if (!project.imported && !fs.existsSync(file)) throw new Error("The project's archive is missing; it has not been restored.");
         const result = project.imported ?? await importProject({
-          archivePath: file, passphrase, name: project.projectName, engine, requireVerified: true, allowRawNginx: true, db,
+          archivePath: file, passphrase, name: project.projectName, engine, requireVerified: true, allowRawNginx: true, accessGroup: "preserve", db,
           // The same hostnames as on the source, without TLS until a certificate exists here.
           domains: project.hostnames.map((h) => ({ domain: h.domain, from: h.domain, useSsl: false })),
         });

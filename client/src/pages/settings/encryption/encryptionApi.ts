@@ -1,4 +1,4 @@
-/** The Settings > Encryption page keeps its own API calls: nothing else in the client uses them. */
+/** Account > Key rotation API. */
 import { ApiError, sessionHeaders } from "../../../api/client";
 
 export type ReportStatus = "ok" | "warn" | "error" | "info";
@@ -15,7 +15,10 @@ export interface MigrationJob {
   error: string | null;
 }
 
-export interface MigrationInfo { id: string; title: string; description: string; executeWarning: string; destructive: boolean; job: MigrationJob }
+export interface MigrationInfo {
+  id: string; title: string; description: string; executeWarning: string; destructive: boolean;
+  executeUnavailableReason?: string | null; job: MigrationJob;
+}
 
 async function call<T>(path: string, method: "GET" | "POST"): Promise<T> {
   const res = await fetch(`/api/encryption${path}`, {

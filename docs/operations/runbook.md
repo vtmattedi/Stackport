@@ -13,7 +13,7 @@ Run the host commands as root (`sudo`). Container names are fixed: `stackport` (
 |---|---|---|
 | Warnings and errors | `docker logs stackport` | Since 1.3.7 the app repeats warnings and errors on the console, so this is the first place to look. Lines are JSON; the `msg` field says what happened. |
 | Everything the app logs | `/var/lib/stackport/logs/app.log` on the host (`/app/logs/app.log` in the container) | Info level and above (`LOG_LEVEL`). A line that is only here is routine. |
-| Who did what | `/var/lib/stackport/logs/audit.log` | Also shown in the app under Logs. |
+| Who did what | `/var/lib/stackport/logs/audit.log` | Also shown in the app under Audit log. |
 | nginx | `docker logs stackport-nginx` and `/var/lib/stackport/nginx/` | `failed.conf` is the last generated config nginx refused. |
 | One deploy | The project's Deploys tab | Build and `compose` output for that action. |
 
@@ -49,7 +49,7 @@ docker exec stackport-nginx sh -c 'nc -w 3 sp7-web 80 </dev/null; echo exit=$?'
 - `exit=1` after about 3 seconds: something answers the name but drops the connection.
 - `exit=0`: nginx can reach it, so look at the application and at `nginx -t`.
 
-The same check is in the app: the project's **Domains** tab shows *Routing*, and an MCP token can call
+The same check is in the app under the project's **HTTP hostnames**. Select **Check routes** to see reachability from Nginx. An MCP token can call
 `stackport_get_project_ingress_health`.
 
 **3. Which ingress network should contain the service?**
@@ -105,9 +105,9 @@ From 1.4.10, server startup checks Stackport's saved hostname when publishing an
 
 When you add or rename a routed hostname, Stackport requests a certificate and redirects HTTP to HTTPS once it is ready. Set **Allow non-secure HTTP** to serve the hostname over plain HTTP instead. A new HTTPS route serves the HTTP-01 challenge and returns 503 for other HTTP requests until it has a certificate. Point every name on the route at this server, including both the bare domain and `www` if they share a route. If issuance fails, check DNS and the Certbot email, then use **Issue cert** on the domain. If a hostname rename fails before the new route is ready, Stackport keeps the old route so you can retry. Stackport also obtains a certificate before switching its own address.
 
-Use **Branch deployments** on a GitHub project to add one deployment per branch. Each deployment builds and runs independently and gets a generated hostname under the default base domain. Point wildcard DNS for that base domain at Stackport, or create a DNS record for each generated hostname. Stackport uses the primary route if the branch exposes the same service and port, or the branch's sole available target. Choose the route in **Domains** when several targets remain.
+Use **Deployments → Branch deployments** on a GitHub project to add one deployment per branch. Each deployment builds and runs independently and gets a generated hostname under the default base domain. Point wildcard DNS for that base domain at Stackport, or create a DNS record for each generated hostname. Stackport uses the primary route if the branch exposes the same service and port, or the branch's sole available target. Choose the route in **Domains** when several targets remain.
 
-Choose **Separate env files** to enter branch-specific values, or **Shared env files** to use the primary deployment's managed values on each deploy. Branch deployments start with manual deployment enabled. Their checkouts and Docker data use separate names, so Compose files must omit fixed container names and use deployment-specific tags for built images. A full backup carries the parent and its branch deployments together.
+Choose **Separate env files** to enter branch-specific values under **Environment**, or **Share primary env files** to use the primary deployment's managed values on each deploy. The Environment page links back to the owner of inherited files. Branch deployments start with manual deployment enabled. Their checkouts and Docker data use separate names, so Compose files must omit fixed container names and use deployment-specific tags for built images. A full backup carries the parent and its branch deployments together.
 
 For GitHub App projects, choose **Post the preview URL on the pull request** to publish the HTTPS link to a matching open PR after deployment. Grant the App **Pull requests: Read and write** if the installation does not already have it. GitHub permission failures appear in the action log.
 
@@ -172,7 +172,7 @@ replaced directories and `secrets.env` are kept under `/var/lib/stackport/data/b
 
 ## Hostinger domains and traffic
 
-Save the API token as a **Hostinger** credential in **Settings → Credentials**, then select it under **Settings → Domains → Hostinger** and enable the integration. With Hostinger enabled, the **Domains** tab shows **Domain availability** for checking registration status. Add the base domains you want Stackport to manage, then enable Hostinger DNS on each zone where Stackport may read or change records. A DNS change replaces or deletes one complete set of values for a name and type. Review the preview before applying it. Use **Verify** to check Hostinger access and get the TXT value when proof is required.
+Save the API token as a **Hostinger** credential in **Settings → Credentials**, then select it in **Settings → Hostinger** and enable the integration. With Hostinger enabled, **Settings → Domains** shows **Check availability**. Add the base domains you want Stackport to manage, then enable Hostinger DNS on each zone where Stackport may read or change records. A DNS change replaces or deletes one complete set of values for a name and type. Review the preview before applying it. Use **Verify** to check Hostinger access and get the TXT value when proof is required.
 
 In **Settings → MCP**, grant DNS read and DNS write independently when creating an instance-wide API token. DNS write tokens submit change requests. A signed-in administrator reviews the current and proposed values in **Settings → Domains → DNS requests awaiting approval** and applies or rejects the change there. Requests expire after five minutes. After a write, Stackport reads the provider's record set to verify the result. If the outcome is uncertain, review the current records before submitting another change.
 

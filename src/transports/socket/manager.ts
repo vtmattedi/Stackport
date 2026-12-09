@@ -3,7 +3,7 @@ import { getDatabase } from "../../config/database";
 import { rowToProject, type ProjectRow } from "../../modules/projects/types";
 import { getSystemSnapshot } from "../../modules/observability/snapshots/system";
 import { getHardwareSnapshot } from "../../modules/observability/snapshots/hardware";
-import { setRealtimeServer } from "../../application/realtime";
+import { onProjectInventoryChanged, setRealtimeServer } from "../../application/realtime";
 import { verifyStoredAuthToken } from "../../modules/identity/sessions";
 import { isSameOrigin, readCookie, SESSION_COOKIE } from "../../modules/identity/sessionCookie";
 import { actionRegistry, dockerPruneKey, nginxKey, projectRepoKey, projectSslKeyPrefix } from "../../modules/actions/registry";
@@ -55,10 +55,12 @@ export class SocketManager {
   private sessionSweep: NodeJS.Timeout;
   private homeSubscribers = new Set<Socket>();
   private stopHomeReports: (() => void) | null = null;
+  private stopInventoryChanges: () => void;
 
   constructor(io: SocketIOServer) {
     this.io = io;
     setRealtimeServer(io);
+    this.stopInventoryChanges = onProjectInventoryChanged(() => { void this.pushToRoom("projects"); });
     this.applyAuth();
     this.bindEvents();
     this.sessionSweep = setInterval(() => { sweepEndedSessions(this.io.sockets.sockets.values()); }, SESSION_SWEEP_MS);
@@ -257,6 +259,7 @@ export class SocketManager {
   // ── Shutdown ──────────────────────────────────────────────────────────────
 
   stop(): void {
+    this.stopInventoryChanges();
     this.homeSubscribers.clear();
     this.stopHomeReports?.();
     this.stopHomeReports = null;

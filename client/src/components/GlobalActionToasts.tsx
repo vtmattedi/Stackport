@@ -3,15 +3,13 @@ import { api } from "../api/client";
 import type { ActionSummary } from "../api/types";
 import { actionTracker } from "../context/ActionTracker";
 import { jsonEqual, useSystemSelector } from "../context/SystemContext";
-import { actionLabel } from "../lib/actionLabels";
+import { actionLabel, isCancelableProjectAction } from "../lib/actionLabels";
 import { truncateLabel } from "../lib/format";
 import { notify } from "../lib/notify";
 import { BuildProgressToast } from "./BuildProgressToast";
 
 type ToastId = string | number;
 
-/** Kinds the server can cancel mid-run (long-lived docker/git processes). */
-const CANCELABLE_KINDS = new Set(["pull", "compose", "deploy", "build", "recreate", "force-rebuild", "redeploy-service", "rollback"]);
 /** Kinds that run a docker compose build/up, shown with a progress bar. */
 const BUILD_PROGRESS_KINDS = new Set(["build", "compose", "deploy", "recreate", "force-rebuild", "rollback", "redeploy-service"]);
 /** Kinds whose server flow already sends step-by-step nginx:flow / docker:flow events,
@@ -57,12 +55,15 @@ export function GlobalActionToasts() {
       if (toasts.has(record.id) || FLOW_TOASTED_KINDS.has(record.kind)) return;
       const title = titleOf(record);
       let toastId: ToastId = "";
-      const cancel = record.projectId !== undefined && CANCELABLE_KINDS.has(record.kind)
+      const projectId = record.projectId;
+      const cancel = projectId !== undefined && isCancelableProjectAction(record.kind)
         ? {
             label: "Cancel",
             onClick: () => {
               notify.loading(`${title}: cancelling...`, { id: toastId });
-              void api.cancelProjectAction(record.projectId!).catch(() => {});
+              void api.cancelProjectAction(projectId, record.id)
+                .then((result) => { if (!result.ok) throw new Error("The operation could not be interrupted at this stage."); })
+                .catch((error) => notify.error(error, "Could not cancel the operation", { id: toastId }));
             },
           }
         : undefined;

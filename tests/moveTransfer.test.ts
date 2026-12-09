@@ -18,6 +18,7 @@ import { issuePairingCode, registerTarget, remoteCall } from "../src/modules/pee
 import { sealEnvVariables } from "../src/modules/projects/envFiles";
 
 const PASS = "a long enough passphrase for archives";
+const organization = { purpose: "Client", environment: "production", tags: ["ops"] };
 const made: string[] = [];
 after(() => { for (const dir of made) { try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* temp */ } } });
 
@@ -43,7 +44,8 @@ function controller(name: string): Database.Database {
 /** A project to move and its archive, made from B's own database (the same process stands in for the source). */
 async function archiveOf(db: Database.Database): Promise<{ file: string; digest: string; dir: string }> {
   for (const table of ["project_domains", "project_env_files", "network_group_services", "tcp_exposures", "project_transfers_in", "projects"]) db.exec(`DELETE FROM ${table}`);
-  const id = Number(db.prepare("INSERT INTO projects (name, source_type, internal_port) VALUES ('Shop','github', 3000)").run().lastInsertRowid);
+  const id = Number(db.prepare("INSERT INTO projects (name, source_type, internal_port, group_name, classification_json) VALUES ('Shop','github', 3000, 'Customer', ?)")
+    .run(JSON.stringify(organization)).lastInsertRowid);
   const sealed = sealEnvVariables([{ key: "DB_PASSWORD", value: "s3cret-value" }]);
   db.prepare("INSERT INTO project_env_files (project_id, relative_path, variables_json, variables_enc) VALUES (?, '.env', ?, ?)").run(id, sealed.json, sealed.enc);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stackport-move-"));
@@ -94,6 +96,9 @@ test("a project arrives chunk by chunk, is checked, imported and verified agains
     assert.equal(done.digest, sealed.digest, "what the target wrote has the digest the source recorded");
     const row = b.db.prepare("SELECT name, paused FROM projects WHERE id = ?").get(done.projectId) as { name: string; paused: number };
     assert.deepEqual(row, { name: "Shop moved", paused: 1 });
+    assert.deepEqual(b.db.prepare("SELECT group_name, classification_json FROM projects WHERE id = ?").get(done.projectId), {
+      group_name: null, classification_json: JSON.stringify(organization),
+    });
     assert.equal(fs.existsSync(path.join(currentVolumeRoots().containerDataRoot, "transfers", ticket.transferId)), false, "the archive holding the secrets is gone once imported");
 
     // aborting removes what the move created

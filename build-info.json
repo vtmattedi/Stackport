@@ -1,8 +1,8 @@
 {
   "name": "stackport",
-  "version": "1.7.3",
-  "builtAt": "2026-12-07T05:17:57.468Z",
-  "gitCommit": "e39e08a",
-  "gitBranch": "1.7.3",
-  "gitMessage": "Merge pull request #70 from vtmattedi/1.7.2"
+  "version": "1.7.4",
+  "builtAt": "2026-12-08T23:33:06.165Z",
+  "gitCommit": "4cf5366",
+  "gitBranch": "woi/07work",
+  "gitMessage": "Merge pull request #71 from vtmattedi/1.7.3"
 }

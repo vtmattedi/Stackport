@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NavLink, Link, useNavigate, useLocation } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "../lib/queryKeys";
@@ -92,7 +92,7 @@ function PeersSubmenu({ peers }: { peers: PeerTarget[] }) {
         ))}
       </div>
       <div className={styles.submenuFooter}>
-        <Link to="/fleet" className={styles.submenuFooterLink}>All instances</Link>
+        <Link to="/fleet" className={styles.submenuFooterLink}>Instance overview</Link>
         <Link to="/settings/peers" className={styles.submenuFooterLink}>Manage peers</Link>
       </div>
     </>
@@ -161,6 +161,8 @@ export default function Nav() {
   const peersActive = location.pathname.startsWith("/peers") || location.pathname === "/fleet";
   const peerAlerts = peers.reduce((sum, peer) => sum + (peer.status.state === "online" ? peer.summary?.alerts.total ?? 0 : 0), 0);
   const [moreOpen, setMoreOpen] = useState(false);
+  const moreTrigger = useRef<HTMLButtonElement>(null);
+  const searchFromMore = useRef(false);
   const moreActive = peersActive || location.pathname === "/logs" || location.pathname.startsWith("/settings");
   const [expanded, setExpanded] = useState(() => {
     return localStorage.getItem("sidebar-expanded") === "true";
@@ -213,7 +215,7 @@ export default function Nav() {
           type="button"
           className={styles.navLink}
           title={`Search (${PALETTE_SHORTCUT})`}
-          onClick={openCommandPalette}
+          onClick={(event) => openCommandPalette(event.currentTarget)}
         >
           <Search size={16} />
           <span className={styles.linkText}>Search</span>
@@ -275,34 +277,32 @@ export default function Nav() {
           </HoverCard.Portal>
         </HoverCard.Root>
 
-        {peers.length > 0 && (
-          <HoverCard.Root openDelay={SUBMENU_OPEN_DELAY_MS} closeDelay={150}>
-            <HoverCard.Trigger asChild>
-              <NavLink
-                to="/fleet"
-                title="Instances"
-                className={cn(styles.navLink, styles.hasSubmenu, peersActive && styles.active)}
-              >
-                <Server size={16} />
-                <span className={styles.linkText}>Instances</span>
-                {peerAlerts > 0 && <span className={styles.submenuBadge} title="Alerts on peers">{peerAlerts}</span>}
-              </NavLink>
-            </HoverCard.Trigger>
-            <HoverCard.Portal>
-              <HoverCard.Content side="right" align="start" sideOffset={0} collisionPadding={8} className={styles.submenu}>
-                <PeersSubmenu peers={peers} />
-              </HoverCard.Content>
-            </HoverCard.Portal>
-          </HoverCard.Root>
-        )}
+        <HoverCard.Root openDelay={SUBMENU_OPEN_DELAY_MS} closeDelay={150}>
+          <HoverCard.Trigger asChild>
+            <NavLink
+              to="/fleet"
+              title="Instances"
+              className={cn(styles.navLink, styles.hasSubmenu, peersActive && styles.active)}
+            >
+              <Server size={16} />
+              <span className={styles.linkText}>Instances</span>
+              {peerAlerts > 0 && <span className={styles.submenuBadge} title="Alerts on peers">{peerAlerts}</span>}
+            </NavLink>
+          </HoverCard.Trigger>
+          <HoverCard.Portal>
+            <HoverCard.Content side="right" align="start" sideOffset={0} collisionPadding={8} className={styles.submenu}>
+              <PeersSubmenu peers={peers} />
+            </HoverCard.Content>
+          </HoverCard.Portal>
+        </HoverCard.Root>
 
         <NavLink
           to="/logs"
-          title="Logs"
+          title="Audit log"
           className={({ isActive }) => cn(styles.navLink, isActive && styles.active)}
         >
           <ScrollText size={16} />
-          <span className={styles.linkText}>Logs</span>
+          <span className={styles.linkText}>Audit log</span>
         </NavLink>
         <NavLink
           to="/insights"
@@ -343,7 +343,7 @@ export default function Nav() {
       <NavLink to="/insights" className={mobileLink}><BarChart2 size={18} /><span>Insights</span></NavLink>
       <Popover open={moreOpen} onOpenChange={setMoreOpen}>
         <PopoverTrigger asChild>
-          <button type="button" className={cn(styles.mobileLink, (moreOpen || moreActive) && styles.mobileLinkActive)} aria-label="More pages">
+          <button ref={moreTrigger} type="button" className={cn(styles.mobileLink, (moreOpen || moreActive) && styles.mobileLinkActive)} aria-label="More pages">
             <span className={styles.mobileIconWrap}>
               {running.length > 0 ? <Loader size={18} className="spin" /> : <Menu size={18} />}
               {running.length > 0 && <span className={styles.mobileBadge}>{running.length}</span>}
@@ -351,7 +351,17 @@ export default function Nav() {
             <span>More</span>
           </button>
         </PopoverTrigger>
-        <PopoverContent side="top" align="end" className={styles.moreMenu}>
+        <PopoverContent side="top" align="end" className={styles.moreMenu} onCloseAutoFocus={(event) => {
+          if (!searchFromMore.current) return;
+          searchFromMore.current = false;
+          event.preventDefault();
+          if (moreTrigger.current) openCommandPalette(moreTrigger.current);
+        }}>
+          <button type="button" className={styles.submenuItem} onClick={() => { searchFromMore.current = true; setMoreOpen(false); }}>
+            <Search size={15} />
+            <span className={styles.submenuItemLabel}>Search</span>
+          </button>
+          <div className={styles.moreSeparator} />
           <ActionsPanel onNavigate={() => setMoreOpen(false)} />
           <div className={styles.moreSeparator} />
           <HostPanel onNavigate={() => setMoreOpen(false)} />
@@ -362,12 +372,10 @@ export default function Nav() {
               <span className={styles.submenuItemLabel}>{peer.name}</span>
             </NavLink>
           ))}
-          {peers.length > 0 && <>
-            <NavLink to="/fleet" className={({ isActive }) => cn(styles.submenuItem, isActive && styles.moreItemActive)} onClick={() => setMoreOpen(false)}><Server size={15} /><span className={styles.submenuItemLabel}>All instances</span></NavLink>
-            <div className={styles.moreSeparator} />
-          </>}
+          <NavLink to="/fleet" className={({ isActive }) => cn(styles.submenuItem, isActive && styles.moreItemActive)} onClick={() => setMoreOpen(false)}><Server size={15} /><span className={styles.submenuItemLabel}>Instances</span></NavLink>
+          <div className={styles.moreSeparator} />
           {([
-            ["/logs", "Logs", ScrollText],
+            ["/logs", "Audit log", ScrollText],
             ["/settings", "Settings", SettingsIcon],
           ] as const).map(([to, label, Icon]) => (
             <NavLink key={to} to={to} className={({ isActive }) => cn(styles.submenuItem, isActive && styles.moreItemActive)} onClick={() => setMoreOpen(false)}>
@@ -375,10 +383,6 @@ export default function Nav() {
               <span className={styles.submenuItemLabel}>{label}</span>
             </NavLink>
           ))}
-          <button type="button" className={styles.submenuItem} onClick={() => { setMoreOpen(false); openCommandPalette(); }}>
-            <Search size={15} />
-            <span className={styles.submenuItemLabel}>Search</span>
-          </button>
           <div className={styles.moreSeparator} />
           <div className={styles.moreFooter}>
             <ConnectionRow inMenu />

@@ -1,11 +1,11 @@
 /** Human names for action kinds, shared by the project page's result line and the running-actions list. */
 export const ACTION_LABEL: Record<string, string> = {
-  deploy: "Redeploy",
-  pull: "Pull",
-  compose: "Compose up",
+  deploy: "Deploy",
+  pull: "Fetch source",
+  compose: "Rebuild current source",
   build: "Rebuild",
-  recreate: "Force recreate",
-  "force-rebuild": "Force rebuild",
+  recreate: "Rebuild and recreate containers",
+  "force-rebuild": "Rebuild without cache",
   rollback: "Roll back",
   upload: "Upload",
   stop: "Stop",
@@ -24,4 +24,10 @@ export const ACTION_LABEL: Record<string, string> = {
 
 export function actionLabel(kind: string): string {
   return ACTION_LABEL[kind] ?? (kind || "Action");
+}
+
+const CANCELABLE_PROJECT_ACTIONS = new Set(["build", "deploy", "pull", "compose", "recreate", "force-rebuild", "redeploy-service"]);
+
+export function isCancelableProjectAction(kind: string): boolean {
+  return CANCELABLE_PROJECT_ACTIONS.has(kind);
 }

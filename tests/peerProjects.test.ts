@@ -39,21 +39,26 @@ test("a controller with projects:read sees the peer's projects, status, domains,
     b.db.prepare("INSERT INTO projects (name, source_type, github_repo, auto_deploy_branch, credential_id, hook_secret_enc) VALUES ('Shop', 'github', 'acme/shop', 'main', NULL, 'SECRET-ENC')").run();
     const projectId = (b.db.prepare("SELECT id FROM projects WHERE name = 'Shop'").get() as { id: number }).id;
     b.db.prepare("INSERT INTO project_domains (project_id, domain) VALUES (?, 'shop.example.com')").run(projectId);
+    const classification = { purpose: "Storefront", environment: "Production", tags: ["customer-facing"] };
+    b.db.prepare("UPDATE projects SET group_name = ?, classification_json = ? WHERE id = ?").run("Customers", JSON.stringify(classification), projectId);
 
     const { code } = issuePairingCode({ endpoint: b.url, grants: ["projects:read"] }, b.db);
     const target = await registerTarget(code, a);
 
-    const list = await remoteGet<{ projects: { id: number; name: string; status: { state: string } | null; domains: { domain: string }[] }[] }>(target.id, "/control/v1/projects", {}, a);
+    const list = await remoteGet<{ projects: import("../src/modules/peers/remoteProjects").RemoteProject[] }>(target.id, "/control/v1/projects", {}, a);
     assert.equal(list.stale, false);
     assert.equal(list.data.projects.length, 1);
     assert.equal(list.data.projects[0].name, "Shop");
+    assert.equal(list.data.projects[0].group, "Customers");
+    assert.deepEqual(list.data.projects[0].classification, classification);
     assert.ok(list.data.projects[0].status, "the status the live stream reports");
     assert.deepEqual(list.data.projects[0].domains.map((d) => d.domain), ["shop.example.com"]);
     assert.ok(!JSON.stringify(list.data).includes("SECRET-ENC"), "no stored secret is part of the answer");
     assert.ok(!("credentialId" in list.data.projects[0]) && !("hookSecret" in list.data.projects[0]));
 
-    const detail = await remoteGet<{ id: number; healthCheck: unknown }>(target.id, `/control/v1/projects/${projectId}`, {}, a);
+    const detail = await remoteGet<import("../src/modules/peers/remoteProjects").RemoteProjectDetail>(target.id, `/control/v1/projects/${projectId}`, {}, a);
     assert.equal(detail.data.id, projectId);
+    assert.deepEqual(detail.data.classification, classification);
     assert.ok(detail.data.healthCheck);
 
     const deploys = await remoteGet<{ deploys: unknown[] }>(target.id, `/control/v1/projects/${projectId}/deploys`, {}, a);

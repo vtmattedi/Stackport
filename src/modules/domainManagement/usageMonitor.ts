@@ -52,7 +52,7 @@ async function collect(): Promise<void> {
         const title = `Hostinger VPS traffic reached ${threshold}%`;
         const body = `Estimated monthly bandwidth usage is ${percent.toFixed(1)}% of the allowance for VPS ${vpsId}.`;
         const event: StackportNotification = { type: "hostinger_traffic_quota", eventKey: `hostinger_traffic_quota:${vpsId}:${usage.period}:${threshold}`,
-          severity: threshold >= 90 ? "error" : "warning", title, body, url: "/settings/domains?domainTab=hostinger", createdAt: usage.observedAt,
+          severity: threshold >= 90 ? "error" : "warning", title, body, url: "/host/hardware?view=vps-traffic", createdAt: usage.observedAt,
           email: { subject: title, html: `<p>${body}</p>` } };
         enqueueNotificationTx(db, event);
         notifications.push(event);

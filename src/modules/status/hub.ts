@@ -1,6 +1,6 @@
 import { logger } from "../../shared/logger";
 import { collectStatus, type CollectedState } from "./collect";
-import { STATUS_SECTIONS, type Alert, type StatusSection, type StatusSnapshot } from "./types";
+import { clean, STATUS_SECTIONS, type Alert, type StatusSection, type StatusSnapshot } from "./types";
 
 /**
  * The one place the live status is computed. It looks at the app every `INTERVAL_MS` and tells each
@@ -34,6 +34,7 @@ export class StatusHub {
   private sent = new Map<StatusSection, string>();
   private firstSeen = new Map<string, string>();
   private inFlight: Promise<void> | null = null;
+  private groupChangesDuringCollection: Map<number, string | null> | null = null;
   private alwaysOn = false;
 
   constructor(
@@ -118,13 +119,49 @@ export class StatusHub {
 
   /** Collects once (several callers share it) and notifies the subscribers of what changed. */
   refresh(): Promise<void> {
-    this.inFlight ??= this.collect().then(() => {
-      for (const listener of this.reportListeners) {
-        try { listener(); }
-        catch (err) { logger.warn({ err }, "status.report-listener-failed"); }
-      }
-    }).finally(() => { this.inFlight = null; });
+    this.inFlight ??= this.collect().then(() => this.publishReport()).finally(() => { this.inFlight = null; });
     return this.inFlight;
+  }
+
+  /** Metadata can change between samples. Apply committed membership immediately and keep sample age intact. */
+  organizationChanged(groupChanges: ReadonlyMap<number, string | null>): void {
+    if (groupChanges.size > 0) {
+      for (const [id, group] of groupChanges) this.groupChangesDuringCollection?.set(id, group);
+      this.applyGroups(groupChanges);
+      this.publishSection("projects");
+    }
+    this.publishReport();
+  }
+
+  private applyGroups(changes: ReadonlyMap<number, string | null>): void {
+    if (!this.latest || changes.size === 0) return;
+    const projects = this.latest.projects.map((project) => {
+      if (!changes.has(project.id)) return project;
+      const group = changes.get(project.id) ?? null;
+      this.groups.set(project.id, group);
+      return { ...project, group: group ? clean(group) : null };
+    });
+    this.latest = { ...this.latest, projects };
+  }
+
+  private publishReport(): void {
+    for (const listener of this.reportListeners) {
+      try { listener(); }
+      catch (err) { logger.warn({ err }, "status.report-listener-failed"); }
+    }
+  }
+
+  private publishSection(section: StatusSection): void {
+    if (!this.latest) return;
+    // eslint-disable-next-line security/detect-object-injection -- the key is one of the fixed section names.
+    const data = this.latest[section];
+    const serialized = JSON.stringify(section === "projects" ? [data, [...this.groups]] : data);
+    if (this.sent.get(section) === serialized) return;
+    this.sent.set(section, serialized);
+    for (const listener of this.listeners) {
+      try { listener({ section, data } as SectionUpdate); }
+      catch (err) { logger.warn({ err: err instanceof Error ? err.message : String(err) }, "status.listener-failed"); }
+    }
   }
 
   private async withTimeout(): Promise<CollectedState> {
@@ -139,6 +176,8 @@ export class StatusHub {
 
   private async collect(): Promise<void> {
     const generation = this.generation;
+    const changes = new Map<number, string | null>();
+    this.groupChangesDuringCollection = changes;
     this.lastAttemptAt = Date.now();
     try {
       const { snapshot, conditions, groups } = await this.withTimeout();
@@ -152,25 +191,17 @@ export class StatusHub {
 
       this.latest = { ...snapshot, alerts };
       this.groups = groups;
+      this.applyGroups(changes);
       this.collectedAt = Date.now();
       this.collectionFailed = false;
-      for (const section of STATUS_SECTIONS) {
-        // eslint-disable-next-line security/detect-object-injection -- the key is one of the fixed section names.
-        const data = this.latest[section];
-        const serialized = JSON.stringify(section === "projects" ? [data, [...groups]] : data);
-        if (this.sent.get(section) === serialized) continue;
-        this.sent.set(section, serialized);
-        // One listener failing must not stop the others, or the sections after this one, from hearing about the change.
-        for (const listener of this.listeners) {
-          try { listener({ section, data } as SectionUpdate); }
-          catch (err) { logger.warn({ err: err instanceof Error ? err.message : String(err) }, "status.listener-failed"); }
-        }
-      }
+      for (const section of STATUS_SECTIONS) this.publishSection(section);
     } catch (err) {
       if (generation !== this.generation) return;
       this.collectionFailed = true;
       // Keep the last good state (its age grows); the next tick tries again.
       logger.warn({ err: err instanceof Error ? err.message : String(err) }, "status.collect-failed");
+    } finally {
+      if (this.groupChangesDuringCollection === changes) this.groupChangesDuringCollection = null;
     }
   }
 }

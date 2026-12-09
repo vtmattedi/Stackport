@@ -110,13 +110,22 @@ export function RevisionPreview({ queryKey, load, direction }: {
 
 /** Deploy with the preview confirmation: used by the project page and the command
  *  palette. Resolves once the deploy has started, or was cancelled. */
-export function useDeployWithPreview(): (project: Pick<Project, "id" | "autoDeployBranch">, branch?: string) => Promise<void> {
+export function useDeployWithPreview(): (project: Pick<Project, "id" | "sourceType" | "autoDeployBranch">, branch?: string) => Promise<void> {
   const confirm = useConfirm();
   const { startProjectAction } = useSystemActions();
   return useCallback(async (project, branch) => {
+    if (project.sourceType === "upload") {
+      const ok = await confirm({
+        title: "Deploy uploaded files?",
+        description: "Builds from the files already on this host and starts or updates the project's containers.",
+        confirmLabel: "Deploy",
+      });
+      if (ok) await startProjectAction(project.id, "compose");
+      return;
+    }
     const ok = await confirm({
       title: `Deploy ${branch ?? project.autoDeployBranch ?? "the branch"}?`,
-      description: "Pulls the branch head, then runs docker compose up -d --build.",
+      description: "Fetches the latest code on this branch, rebuilds images, and starts or updates the project's containers.",
       confirmLabel: "Deploy",
       body: (
         <RevisionPreview

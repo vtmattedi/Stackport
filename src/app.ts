@@ -61,6 +61,8 @@ app.use("/api/hooks", githubHooksRouter);
 app.use("/control", controlLimiter, createControlRouter(undefined, { api: router }));
 app.use(globalLimiter);
 app.use("/mcp", mcpRouter);
+// Bulk edits submit the reviewed organization values for every selected project.
+app.post("/api/projects/organization/batch", express.json({ limit: "512kb" }));
 app.use(
   express.json({
     limit: "10kb",

@@ -6,11 +6,12 @@ What an admin needs after the App is registered. The earlier 1.3.7 implementatio
 
 | Where | What |
 |---|---|
-| Settings > GitHub | Preflight, register from a manifest, install and connect accounts, installations and their repository counts, delivery log with replay, credential rotation, forget the App |
+| Settings > Source control > Connection | Register, install, and connect the App. Review installations, repository counts, and credential rotation |
+| Settings > Source control > Deliveries | Review webhook results and confirm replay of a stored delivery |
 | New-project wizard | "The GitHub App" as a way to reach a repository: pick from the connected repositories; no token is typed |
 | Project > Settings > GitHub access | Move a project to the App (after a real read of its repository) or back to its token |
 | Project > Settings > GitHub access > Deploy when | A push (default), a push once its checks pass (M2), or a published release (M3) |
-| Settings > GitHub > Import repositories | Scan an installation for repositories with a Compose file, then create projects from the ones ticked |
+| Settings > Source control > Connection > Import repositories | Scan an installation for repositories with a Compose file and turn selected repositories into projects |
 | `/api/hooks/github/app` | The App's one webhook: pushes, installation and repository changes, finished checks, releases |
 | MCP | `stackport_list_github_repositories` (read) and `stackport_create_project_from_repository` (two-step, destructive-marked) |
 
@@ -37,7 +38,7 @@ A mode the App was not registered for, or (for CI) whose permissions the install
 
 ## Importing
 
-Settings > GitHub > an installation > **Import repositories** looks at the default branch of each repository for a Compose file,
+Settings > Source control > Connection > an installation > **Import repositories** looks at the default branch of each repository for a Compose file,
 shows the result, and creates a project for each one ticked: bound by repository id, on the default branch, named after the
 repository (numbered if taken), with a reserved hostname when a default managed domain is set. **Nothing is cloned or deployed.** A
 repository that is already a project, has no Compose file, or has no default branch is skipped with the reason and does not stop the
@@ -45,15 +46,15 @@ others. At most 100 repositories are looked at, and 50 imported, at a time.
 
 ## Before you start
 
-- The Stackport domain is set (Settings > Domains), served over HTTPS with a certificate GitHub trusts, reachable from the internet. The page says what is missing.
+- The Stackport hostname in Settings > Instance access is reachable over HTTPS with a certificate GitHub trusts. Connection shows any missing requirements.
 - **Anyone who can push to a connected repository controls what runs on this host.** S11 (Docker socket containment) is not done.
 
 ## Registering and connecting
 
-1. Settings > GitHub > **Register on GitHub**. GitHub shows the App with this server's addresses in it; confirm.
+1. In Settings > Source control > Connection, select **Register on GitHub**. Confirm the App details and this server's addresses on GitHub.
 2. **Install on an account** (GitHub's page), choose the repositories.
 3. **Connect an account**. GitHub asks you to authorize; Stackport uses that one call to list the installations you can access, links this App's, and drops the token. An installation Stackport only hears about (from GitHub's webhook) stays **unlinked** and unusable until this step.
-4. **Refresh** an installation to read its repositories, then use them in the wizard, or move an existing project (Project > Settings > GitHub access).
+4. Select **Refresh repositories** for an installation. Use those repositories in the wizard or move an existing project through Project > Settings > GitHub access.
 
 ## Moving a project
 
@@ -64,19 +65,19 @@ others. At most 100 repositories are looked at, and 50 imported, at a time.
 
 ## Rotating credentials
 
-**The App's private key** (Settings > GitHub > Rotate credentials): generate a new key in the App's settings on GitHub, paste it. Stackport signs a JWT with
+**The App's private key** (Source control > Connection > Rotate credentials). Generate a new key in the App's settings on GitHub and paste it. Stackport signs a JWT with
 it and asks GitHub who it is; only if GitHub answers with this App's id is the key stored. The old key keeps working on GitHub until you delete it there:
 do that after the new one is accepted.
 
 **The webhook secret:** set the new secret in the App's settings on GitHub and in Stackport (same dialog). Stackport cannot check it, so a mismatch shows as
 deliveries refused with 401 (GitHub's *Recent Deliveries* tab on the App shows them). Use a value of at least 16 characters.
 
-**The encryption key (`ENCRYPTION_KEY`):** the App's three secrets are on the re-encryption list, so Settings > Encryption > Re-encrypt moves them with the
+**The encryption key (`ENCRYPTION_KEY`).** Account > Key rotation re-encrypts the App's three secrets with the
 rest. Rotate that key as described in [../1.3/security.md](../engineering/security-boundaries.md) (S7); the App needs no extra step, and `tests/githubAppHardening.test.ts` rotates them and signs with the result.
 
 ## When the domain changes
 
-GitHub cannot edit a manifest-registered App's addresses from Stackport. Settings > GitHub shows **"registered for X, but this server is now at Y"**. In the
+GitHub cannot edit a manifest-registered App's addresses from Stackport. Source control > Connection shows when the registered origin differs from this server's current address. In the
 App's settings on GitHub, change the webhook URL, the callback URL and the setup URL to the new domain. Stackport never registers a second App on its own.
 
 ## Restoring on another host
@@ -95,7 +96,7 @@ until you move them back, and the webhook address answers 404 (it reads `app` as
 
 | Symptom | Look at |
 |---|---|
-| Pushes do not deploy | Settings > GitHub > Recent deliveries: the result column says why (not linked, no access, wrong branch, paused, manual, no project bound). GitHub's *Recent Deliveries* on the App shows what it sent and what we answered |
+| Pushes do not deploy | Open **GitHub deliveries** from the project's Deployments tab to see the result for its repository. GitHub's *Recent Deliveries* on the App page shows the original request and response |
 | Deliveries refused with 401 | The webhook secret differs between GitHub and Stackport (rotate it) |
 | A project's deploy says the App no longer has access | Add the repository to the installation on GitHub, **Refresh**; or move the project back to its token |
 | "No connected installation can use owner/name" | Install the App on that owner and **Connect an account** |

@@ -4,25 +4,40 @@ import { ChevronRight, Globe, Radar, Route, ScrollText, ShieldAlert } from "luci
 import { AreaChart, Area, CartesianGrid, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer } from "recharts";
 import { CHART_GRID_COLOR, CHART_TICK } from "../../lib/charts";
 import { cn } from "../../lib/utils";
-import { Badge } from "../../components/ui/badge";
-import { useInsights, useScope, STACKPORT_SCOPE } from "./InsightsContext";
+import { AppSelect } from "../../components/AppSelect";
+import { Field } from "../../components/ui/field";
+import { useInsights, useScope } from "./InsightsContext";
 import { useRequestSample, useTraffic } from "./data";
 import {
   ChartState, formatBytes, formatDay, formatHourBucket, formatMs, formatPct, Notice, Panel, SeriesLegend,
-  SeriesTooltip, StatRow, StatTile, STATUS_COLORS, CoverageNote,
+  SeriesTooltip, StatRow, StatTile, STATUS_COLORS, CoverageNote, TrafficFreshness,
 } from "./shared";
-import { maskIp, splitSeries, statusClasses, statusRates } from "./traffic";
-import { HealthCheckToggle } from "./RequestsSection";
+import { maskIp, splitSeries, statusClasses, statusRates, trafficDetailsHref } from "./traffic";
+import { HealthCheckToggle, MaskIpsButton } from "./RequestsSection";
 import styles from "./Insights.module.scss";
 
+const HOST_SORTS = [
+  { value: "requests", label: "Most requests" },
+  { value: "errors", label: "Highest server error rate" },
+  { value: "latency", label: "Highest P95 latency" },
+  { value: "name", label: "Hostname A–Z" },
+];
+
 export default function TrafficSection() {
-  const { periodLabel, hours, maskIps, setScope } = useInsights();
+  const { periodLabel, hours, maskIps } = useInsights();
   const { hostOwner, appDomain } = useScope();
   const traffic = useTraffic();
   const sample = useRequestSample();
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [hostSort, setHostSort] = useState("requests");
 
   const t = traffic.totals;
+  const domains = [...t.domains].sort((a, b) => {
+    if (hostSort === "errors") return statusRates(b.statusCodes).rate5xx - statusRates(a.statusCodes).rate5xx;
+    if (hostSort === "latency") return (b.p95ResponseMs ?? -1) - (a.p95ResponseMs ?? -1);
+    if (hostSort === "name") return a.host.localeCompare(b.host);
+    return b.requests - a.requests;
+  });
   const rates = statusRates(t.statusCodes);
   const classes = statusClasses(t.statusCodes);
   const series = splitSeries(t.timeSeries);
@@ -50,12 +65,6 @@ export default function TrafficSection() {
     return map;
   }, [sample.entries, sample.flagged]);
 
-  function scopeTo(host: string) {
-    const owner = hostOwner.get(host);
-    if (owner) setScope([String(owner.id)]);
-    else if (appDomain && host === appDomain) setScope([STACKPORT_SCOPE]);
-  }
-
   if (traffic.error || (traffic.data && !traffic.data.available)) {
     return <Notice tone="bad">Nginx access log not available{traffic.data?.error ? `: ${traffic.data.error}` : "."}</Notice>;
   }
@@ -64,8 +73,10 @@ export default function TrafficSection() {
     <>
       <div className={styles.sectionTools}>
         <HealthCheckToggle />
+        <MaskIpsButton />
       </div>
       <CoverageNote coverage={traffic.data?.coverage} hours={hours} periodLabel={periodLabel} />
+      <TrafficFreshness fetchedAt={traffic.fetchedAt} />
 
       <StatRow>
         <StatTile label="Requests" value={traffic.loading ? "—" : t.requests.toLocaleString()} sub={peak > 0 ? `peak ${peak.toLocaleString()} / ${granularity === "hour" ? "hour" : "day"}` : `last ${periodLabel}`} />
@@ -129,31 +140,28 @@ export default function TrafficSection() {
         </Panel>
       </div>
 
-      <Panel title="By host" icon={Globe} meta="click a row for top paths and sources" flush>
+      <Panel title="By host" icon={Globe} flush
+        actions={<Field label="Sort hosts" htmlFor="insights-host-sort"><AppSelect id="insights-host-sort" value={hostSort} onValueChange={setHostSort} options={HOST_SORTS} size="sm" /></Field>}>
         {traffic.loading ? (
           <ChartState loading empty={false} emptyText="" height={120}>{null}</ChartState>
         ) : t.domains.length === 0 ? (
           <div className={styles.emptyText}>No per-host traffic in this window.</div>
         ) : (
           <div className="table-wrap">
-            <table className={styles.dataTable}>
+            <table role="table" className={cn(styles.dataTable, styles.trafficTable)}>
               <thead>
                 <tr>
                   <th>Host</th>
                   <th className={styles.num}>Requests</th>
-                  <th className={cn(styles.num, styles.hideNarrow)}>Visitors</th>
-                  <th className={styles.num}>5xx</th>
-                  <th className={cn(styles.num, styles.hideNarrow)}>4xx</th>
-                  <th className={cn(styles.num, styles.hideNarrow)}>P95</th>
-                  <th className={cn(styles.num, styles.hideNarrow)}>Egress</th>
-                  <th className={styles.num}>Flagged</th>
+                  <th className={styles.num}>Server error rate</th>
+                  <th className={styles.num}>P95 latency</th>
                 </tr>
               </thead>
               <tbody>
-                {t.domains.map((d) => {
+                {domains.map((d) => {
                   const host = d.host.toLowerCase();
                   const owner = hostOwner.get(host);
-                  const isStackPort = !!appDomain && host === appDomain;
+                  const isStackPort = host === appDomain;
                   const r = statusRates(d.statusCodes);
                   const open = expanded === d.host;
                   const hostSample = sampleByHost.get(host);
@@ -161,32 +169,26 @@ export default function TrafficSection() {
                   const dMax = d.topPaths[0]?.count ?? 1;
                   return (
                     <React.Fragment key={d.host}>
-                      <tr className={cn(styles.clickRow, open && styles.clickRowActive)} onClick={() => setExpanded(open ? null : d.host)}>
+                      <tr role="row" className={cn(styles.trafficHost, open && styles.clickRowActive)}>
                         <td>
-                          <div className={styles.hostRow}>
+                          <button type="button" className={styles.hostRow} aria-expanded={open} onClick={() => setExpanded(open ? null : d.host)}>
                             <ChevronRight size={13} className={cn(styles.chevron, open && styles.chevronOpen)} />
                             <span className={cn(styles.healthDot, (isStackPort || owner?.lastStatus === "up") && styles.healthUp, owner?.lastStatus === "down" && styles.healthDown)} />
                             <span className={styles.hostCell}>
-                              <span>{isStackPort ? "StackPort" : owner?.name ?? d.host}</span>
-                              {(owner || isStackPort) && <small>{d.host}</small>}
+                              <span>{d.host}</span>
+                              {(owner || isStackPort) && <small>{isStackPort ? "Stackport console" : owner?.name}</small>}
                             </span>
-                          </div>
+                          </button>
                         </td>
-                        <td className={cn("mono", styles.num)}>{d.requests.toLocaleString()}</td>
-                        <td className={cn("mono", styles.num, styles.dim, styles.hideNarrow)}>{(d.uniqueIps ?? 0).toLocaleString()}</td>
-                        <td className={cn("mono", styles.num)}>
-                          <span className={r.rate5xx > 1 ? styles.pillBad : styles.pillMuted}>{r.count5xx.toLocaleString()}</span>
+                        <td data-label="Requests" className={cn("mono", styles.num)}>{d.requests.toLocaleString()}</td>
+                        <td data-label="Server errors" className={cn("mono", styles.num)}>
+                          <span className={r.rate5xx > 1 ? styles.pillBad : styles.pillMuted}>{formatPct(r.rate5xx)}</span>
                         </td>
-                        <td className={cn("mono", styles.num, styles.dim, styles.hideNarrow)}>{formatPct(r.rate4xx)}</td>
-                        <td className={cn("mono", styles.num, styles.dim, styles.hideNarrow)}>{formatMs(d.p95ResponseMs)}</td>
-                        <td className={cn("mono", styles.num, styles.dim, styles.hideNarrow)}>{formatBytes(d.bytes)}</td>
-                        <td className={styles.num}>
-                          {hostSample?.flagged ? <Badge variant="destructive">{hostSample.flagged}</Badge> : <span className={cn("mono", styles.dim)}>0</span>}
-                        </td>
+                        <td data-label="P95 latency" className={cn("mono", styles.num)}>{formatMs(d.p95ResponseMs)}</td>
                       </tr>
                       {open && (
-                        <tr className={styles.detailRow}>
-                          <td colSpan={8}>
+                        <tr role="row" className={styles.detailRow}>
+                          <td colSpan={4}>
                             <div className={styles.hostDetail}>
                               <div>
                                 <div className={styles.miniTitle}>Top paths</div>
@@ -207,9 +209,12 @@ export default function TrafficSection() {
                                 ))}
                               </div>
                               <div className={styles.hostActions}>
-                                <div className={styles.miniTitle}>Drill in</div>
-                                <Link to="/insights/requests" className="btn btn-ghost btn-sm" onClick={() => scopeTo(host)}><ScrollText size={12} />Requests</Link>
-                                <Link to="/insights/anomalies" className="btn btn-ghost btn-sm" onClick={() => scopeTo(host)}><ShieldAlert size={12} />Anomalies</Link>
+                                <div className={styles.miniTitle}>Host totals</div>
+                                <span className={styles.dim}>{(d.uniqueIps ?? 0).toLocaleString()} visitors · {formatPct(r.rate4xx)} client errors</span>
+                                <span className={styles.dim}>{r.count5xx.toLocaleString()} server errors · {formatBytes(d.bytes)} sent</span>
+                                <span className={styles.dim}>{hostSample?.flagged ?? 0} flagged in sample</span>
+                                <Link to={trafficDetailsHref("requests", { host })} className="btn btn-ghost btn-sm"><ScrollText size={12} />Requests</Link>
+                                <Link to={trafficDetailsHref("anomalies", { host })} className="btn btn-ghost btn-sm"><ShieldAlert size={12} />Anomalies</Link>
                                 {owner && <Link to={`/projects/${owner.id}`} className="btn btn-ghost btn-sm"><Globe size={12} />Project</Link>}
                               </div>
                             </div>

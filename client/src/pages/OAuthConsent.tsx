@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Loader, ShieldCheck } from "lucide-react";
 import { AppSelect } from "../components/AppSelect";
 import { Button } from "../components/ui/button";
@@ -71,13 +71,14 @@ export default function OAuthConsent() {
               <span>{info.local ? "This client runs on this computer." : <>Your approval will be sent to <span className="mono">{info.redirectHost}</span>.</>}</span>
               <span className="mono" style={{ wordBreak: "break-all", fontSize: 12 }}>{info.redirectUri}</span>
             </div>
-            <Hint>Only approve a connection you started yourself, just now. If someone sent you a link to this page, deny it. You decide what the client can do below; it cannot ask for more later, and you can disconnect it under Settings, MCP.</Hint>
-            <Field label="Access">
-              <AppSelect value={access} onValueChange={setAccess} options={ACCESS_OPTIONS} />
+            <Hint>Approve only a connection you just started. You can disconnect this client in <Link className="ext-link" to="/settings/mcp?view=access">MCP access settings</Link>.</Hint>
+            <Field label="Base access" htmlFor="oauth-client-access" hint="Read only includes project and host metadata. Read and write also allows project changes.">
+              <AppSelect id="oauth-client-access" value={access} onValueChange={setAccess} options={ACCESS_OPTIONS} />
             </Field>
             {(access === "write" || logs || actionLogs) && (
-              <Field label="Projects">
+              <Field label="Projects for writes and logs" htmlFor="oauth-client-group" hint="Basic project and host metadata stays available across the instance.">
                 <AppSelect
+                  id="oauth-client-group"
                   value={group}
                   onValueChange={setGroup}
                   options={[{ value: ALL_PROJECTS, label: "All projects" }, ...info.groups.map((name) => ({ value: name, label: `Group: ${name}` }))]}
@@ -100,7 +101,7 @@ export default function OAuthConsent() {
                 title={<>I recognise <span className="mono">{info.redirectHost}</span> and started this connection</>}
               />
             )}
-            <div className="flex flex-wrap gap-2">
+            <div className="form-actions">
               <Button type="button" disabled={busy !== null || (!info.local && !recognised)} onClick={() => void answer("approve")}>
                 {busy === "approve" && <Loader size={13} className="spin" />}Approve
               </Button>

@@ -16,6 +16,7 @@ export interface SelfUpdateStatus {
   id: string;
   status: "running" | "success" | "failed" | "rolled-back";
   output: string;
+  startedAt?: string;
 }
 
 export class SelfUpdateBusyError extends Error {}
@@ -26,6 +27,7 @@ async function docker(args: string[]) {
 
 interface UpdaterContainer {
   Id: string;
+  Created?: string;
   Config: {Labels?: Record<string, string>};
   State: {Running: boolean; ExitCode: number; Status: string};
 }
@@ -54,7 +56,7 @@ export async function getSelfUpdateStatus(): Promise<SelfUpdateStatus | null> {
   const output = [logs.stdout, logs.stderr].filter(Boolean).join("\n").slice(-120_000);
   const status = active(info) ? "running" : info.State.ExitCode !== 0 ? "failed"
     : /^\[stackport\] rollback complete$/m.test(output) ? "rolled-back" : "success";
-  return {id: info.Id, status, output};
+  return {id: info.Id, status, output, startedAt: info.Created};
 }
 
 /** The image the running Stackport container was started from; the updater runs from it. */
@@ -89,7 +91,7 @@ export async function startSelfUpdate(): Promise<SelfUpdateStatus> {
     if (previous && active(previous)) throw new SelfUpdateBusyError("A Stackport update is already running.");
     if (previous) await docker(["rm", NAME]);
     const started = await docker(updaterRunArgs(await currentImage(), NAME, ["/usr/local/bin/stackport", "update"], {detach: true}));
-    return {id: started.stdout.trim(), status: "running", output: "Stackport update started."};
+    return {id: started.stdout.trim(), status: "running", output: "Stackport update started.", startedAt: new Date().toISOString()};
   } catch (error) {
     if (!(error instanceof SelfUpdateBusyError)) {
       try { await notifySystemUpdateFailed(launchId); }

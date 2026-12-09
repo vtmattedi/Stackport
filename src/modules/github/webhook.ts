@@ -319,12 +319,33 @@ export function replayDelivery(deliveryId: string): Promise<DeliveryStatus | nul
   return processDeliveryAsync(deliveryId);
 }
 
-export interface DeliveryView { deliveryId: string; event: string; action: string | null; installationId: number | null; status: DeliveryStatus; attempts: number; receivedAt: string; processedAt: string | null; detail: string | null }
+export interface DeliveryView {
+  deliveryId: string; event: string; action: string | null; installationId: number | null;
+  repository: string | null; ref: string | null;
+  status: DeliveryStatus; attempts: number; receivedAt: string; processedAt: string | null; detail: string | null;
+}
 
-export function listDeliveries(limit = 50): DeliveryView[] {
-  return (getDatabase().prepare("SELECT delivery_id, event, action, installation_id, status, attempts, received_at, processed_at, last_error FROM github_app_deliveries ORDER BY received_at DESC, rowid DESC LIMIT ?").all(Math.min(Math.max(limit, 1), 200)) as
-    { delivery_id: string; event: string; action: string | null; installation_id: number | null; status: string; attempts: number; received_at: string; processed_at: string | null; last_error: string | null }[])
-    .map((r) => ({ deliveryId: r.delivery_id, event: r.event, action: r.action, installationId: r.installation_id, status: (["received", "processed", "ignored", "failed"] as const).find((s) => s === r.status) ?? "received", attempts: r.attempts, receivedAt: r.received_at, processedAt: r.processed_at, detail: r.last_error }));
+export function listDeliveries(limit = 50, binding?: { installationId: number; repositoryId: number }): DeliveryView[] {
+  const rows = getDatabase().prepare(`
+    SELECT delivery_id, event, action, installation_id, status, attempts, received_at, processed_at, last_error,
+      CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.repository.fullName') END AS repository,
+      CASE WHEN json_valid(payload_json) THEN COALESCE(
+        json_extract(payload_json, '$.ref'), json_extract(payload_json, '$.release.tag'), json_extract(payload_json, '$.check.sha')
+      ) END AS ref
+    FROM github_app_deliveries
+    WHERE ? IS NULL OR (installation_id = ? AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.repository.id') END = ?)
+    ORDER BY received_at DESC, rowid DESC LIMIT ?
+  `).all(binding?.installationId ?? null, binding?.installationId ?? null, binding?.repositoryId ?? null, Math.min(Math.max(Math.trunc(limit), 1), 200)) as {
+    delivery_id: string; event: string; action: string | null; installation_id: number | null;
+    status: string; attempts: number; received_at: string; processed_at: string | null; last_error: string | null;
+    repository: unknown; ref: unknown;
+  }[];
+  return rows.map((row) => ({
+    deliveryId: row.delivery_id, event: row.event, action: row.action, installationId: row.installation_id,
+    repository: clip(row.repository), ref: clip(row.ref),
+    status: (["received", "processed", "ignored", "failed"] as const).find((status) => status === row.status) ?? "received",
+    attempts: row.attempts, receivedAt: row.received_at, processedAt: row.processed_at, detail: row.last_error,
+  }));
 }
 
 /** 14 days for handled deliveries, 30 for failed ones. */

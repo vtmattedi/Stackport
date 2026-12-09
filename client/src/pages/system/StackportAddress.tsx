@@ -14,8 +14,7 @@ import { useSystem } from "../../context/SystemContext";
 import { formatShortDateTime } from "../../lib/format";
 import { OutputBlock } from "./OutputBlock";
 
-/** Where Stackport itself is reachable: a hostname Nginx serves it on, with or without HTTPS. GitHub needs this to deliver webhooks and
- *  to send people back after registering the App, so it lives with the other domain settings. */
+/** Where Nginx serves the console and GitHub sends its webhooks and registration callbacks. */
 export function StackportAddress() {
   const { system: data, refreshSystem: refresh, updateNginxAppConfig, certbotAction } = useSystem();
   const confirm = useConfirm();
@@ -78,7 +77,7 @@ export function StackportAddress() {
     refresh();
   }
 
-  const certEntry = certbot?.entries.find((entry) => entry.domain === app?.domain) ?? null;
+  const certEntry = certbot?.entries?.find((entry) => entry.domain === app?.domain) ?? null;
   const showCert = !!app?.enabled && !!app.domain && app.useSsl;
 
   return (
@@ -109,7 +108,7 @@ export function StackportAddress() {
                 <span className="text-xs text-[var(--dim)]">{certEntry?.expiresAt ? `Ends ${formatShortDateTime(certEntry.expiresAt)}` : "Not issued yet"}</span>
                 <div className="flex gap-1.5">
                   <Button type="button" size="xs" variant={certEntry?.hasCertificate ? "outline" : "default"} disabled={certOp !== null || !!certEntry?.hasCertificate || !certbot?.emailConfigured}
-                    title={certbot?.emailConfigured ? undefined : "Set a certificate email on Host > Certbot first"} onClick={() => void runCert("issue")}>
+                    title={certbot?.emailConfigured ? undefined : "Set an account email in Host > Certificates first"} onClick={() => void runCert("issue")}>
                     {certOp === "issue" ? <Loader size={12} className="spin" /> : <KeyRound size={12} />} Issue certificate
                   </Button>
                   <Button type="button" size="xs" variant="outline" disabled={certOp !== null || !certEntry?.hasCertificate} onClick={() => void runCert("renew")}>

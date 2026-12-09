@@ -13,15 +13,14 @@ import { Stack } from "../../components/ui/stack";
 import { Switch } from "../../components/ui/switch";
 import { Hint, Prose } from "../../components/ui/text";
 import { notify } from "../../lib/notify";
-import { SecretInput } from "./BackupPassphrase";
-import { ExternalBackupArchives } from "./ExternalBackupArchives";
+import { SecretInput } from "../../components/SecretInput";
 
 export const B2_PROVIDER = "backblaze-b2";
 
 export function ExternalBackupProviders() {
   const status = useQuery({ queryKey: ["backup", "scheduled"], queryFn: api.getScheduledBackups });
   return <section className="card">
-    <div className="card-title"><Cloud size={14} />External backup providers</div>
+    <div className="card-title"><Cloud size={14} />Offsite destination</div>
     {status.error ? <Alert variant="destructive"><AlertDescription>{status.error.message}</AlertDescription></Alert>
       : status.data ? <BackblazeConnection connection={status.data.settings.b2} reload={status.refetch} /> : <Hint>Loading providers…</Hint>}
   </section>;
@@ -116,9 +115,9 @@ function BackblazeConnection({ connection, reload }: { connection: BackupSchedul
             <Field label="Region or S3 endpoint" htmlFor="b2-region"><Input id="b2-region" required placeholder="us-west-004" value={region} onChange={(event) => setRegion(event.target.value)} /></Field>
             <Field label="Bucket" htmlFor="b2-bucket"><Input id="b2-bucket" required value={bucket} onChange={(event) => setBucket(event.target.value)} /></Field>
             <Field label="Object prefix (optional)" htmlFor="b2-prefix"><Input id="b2-prefix" value={prefix} onChange={(event) => setPrefix(event.target.value)} /></Field>
-            <Field label="Backblaze B2 credential">
+            <Field label="Backblaze B2 credential" htmlFor="b2-credential">
               <div className="flex flex-wrap gap-2">
-                <AppSelect disabled={busy} value={credential} options={[{ value: "", label: "Select credential", disabled: true }, ...options]}
+                <AppSelect id="b2-credential" disabled={busy} value={credential} options={[{ value: "", label: "Select credential", disabled: true }, ...options]}
                   onValueChange={(value) => { if (value) setCredential(value); }} />
                 {!adding && <Button type="button" variant="outline" size="sm" onClick={() => setAdding(true)}><KeyRound size={14} />New credential</Button>}
               </div>
@@ -136,7 +135,5 @@ function BackblazeConnection({ connection, reload }: { connection: BackupSchedul
         </Stack>
       </fieldset>
     </form>
-    {connection && <ExternalBackupArchives key={connection.revision} provider={B2_PROVIDER} revision={connection.revision} refreshConnection={reload}
-      location={`Saved destination · ${[connection.bucket, connection.prefix].filter(Boolean).join("/")}`} busy={busy} />}
   </Stack>;
 }

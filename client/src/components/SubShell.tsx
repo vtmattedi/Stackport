@@ -2,6 +2,7 @@ import { Fragment, type ReactNode } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "../lib/utils";
+import { SectionPicker } from "./SectionPicker";
 import styles from "./SubShell.module.scss";
 
 export interface SubShellSection {
@@ -31,15 +32,16 @@ interface SubShellProps {
 
 /**
  * Shared layout for pages split into sections (Settings, System, Infrastructure…):
- * a title row, a section list beside (or, on phones, above) the active section.
+ * a title row, a mobile section picker, and a desktop section list beside the active section.
  */
 export default function SubShell({ title, icon: TitleIcon, basePath, sections, actions, children, className }: SubShellProps) {
   return (
     <main className={cn("main main-wide", className)}>
-      <div className={styles.header}>
+      <header className={styles.header}>
         <h1 className="page-title"><TitleIcon size={20} />{title}</h1>
-        {actions && <div className={styles.headerActions}>{actions}</div>}
-      </div>
+        <SectionPicker label={`${title} sections`} sections={sections.map(({ path, ...section }) => ({ ...section, href: `${basePath}/${path}` }))} />
+        {actions && <div className={cn(styles.headerActions, styles.pageActions)}>{actions}</div>}
+      </header>
       <div className={styles.shell}>
         <nav className={styles.sectionNav} aria-label={`${title} sections`}>
           {sections.map(({ path, label, icon: Icon, status, badge, group }, index) => (

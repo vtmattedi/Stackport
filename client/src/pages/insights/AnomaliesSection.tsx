@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { ShieldAlert, SlidersHorizontal } from "lucide-react";
+import { Link, useSearchParams } from "react-router-dom";
+import { ShieldAlert, SlidersHorizontal, X } from "lucide-react";
 import type { NginxLogEntry } from "../../api/types";
 import { cn } from "../../lib/utils";
 import { Badge } from "../../components/ui/badge";
@@ -7,25 +8,27 @@ import { Switch } from "../../components/ui/switch";
 import { ExpandableCard } from "../../components/ExpandableCard";
 import { useInsights } from "./InsightsContext";
 import { useRequestSample } from "./data";
-import { ChartState, formatClock, Panel, StatRow, StatTile } from "./shared";
-import { LOG_LIMIT, maskIp, RULES, severityVariant, statusColor, type RuleId } from "./traffic";
+import { ChartState, CoverageNote, formatClock, Notice, Panel, StatRow, StatTile, TrafficFreshness } from "./shared";
+import { displayRequest, LOG_LIMIT, RULES, severityVariant, statusColor, trafficDetailsHref, type Flag, type RuleId } from "./traffic";
 import { HealthCheckToggle, MaskIpsButton, RequestDetail } from "./RequestsSection";
 import styles from "./Insights.module.scss";
 
 const SEV_CLASS = { high: styles.sevHigh, med: styles.sevMed, low: styles.sevLow } as const;
 
 export default function AnomaliesSection() {
-  const { maskIps, rules, setRules } = useInsights();
-  const sample = useRequestSample();
+  const { maskIps, rules, setRules, hours, periodLabel } = useInsights();
+  const [params] = useSearchParams();
+  const host = params.get("host")?.toLowerCase();
+  const sample = useRequestSample(host);
   const [selected, setSelected] = useState<NginxLogEntry | null>(null);
   const [showRules, setShowRules] = useState(false);
 
   const groups = useMemo(() => {
-    const map = new Map<RuleId, NginxLogEntry[]>();
+    const map = new Map<RuleId, Array<{ entry: NginxLogEntry; flag: Flag }>>();
     for (const { entry, flags } of sample.flagged) {
       for (const f of flags) {
         const list = map.get(f.ruleId) ?? [];
-        if (!list.includes(entry)) list.push(entry);
+        list.push({ entry, flag: f });
         map.set(f.ruleId, list);
       }
     }
@@ -47,9 +50,12 @@ export default function AnomaliesSection() {
           <SlidersHorizontal size={13} />Rules {enabled}/{RULES.length}
         </button>
       </div>
+      {host && <div className="form-actions"><Link className="btn btn-ghost btn-sm" to="/insights/anomalies"><X size={12} />Clear host filter</Link></div>}
+      <CoverageNote coverage={sample.data?.coverage} hours={hours} periodLabel={periodLabel} />
+      <TrafficFreshness fetchedAt={sample.fetchedAt} latest={sample.entries[0]?.time} />
 
       {showRules && (
-        <Panel title="Detection rules" meta="run in your browser over the recent request sample">
+        <Panel title="Detection rules" meta="Applied to the recent request sample">
           <div className={styles.ruleGrid}>
             {RULES.map((r) => (
               <label key={r.id} className={styles.ruleItem}>
@@ -74,9 +80,11 @@ export default function AnomaliesSection() {
 
       {sample.loading ? (
         <ChartState loading empty={false} emptyText="" height={160}>{null}</ChartState>
+      ) : sample.error || (sample.data && !sample.data.available) ? (
+        <Notice tone="bad">{sample.data?.error ?? "Couldn't load the Nginx request sample."}</Notice>
       ) : groups.length === 0 ? (
-        <Panel title="No anomalies" icon={ShieldAlert}>
-          <div className={styles.emptyText}>Nothing in the recent sample matches the enabled rules.</div>
+        <Panel title={sample.entries.length ? "No rule matches" : "No sampled requests"} icon={ShieldAlert}>
+          <div className={styles.emptyText}>{sample.entries.length ? "The sampled requests did not match any enabled rules." : "No requests are available for this scope and period."}</div>
         </Panel>
       ) : (
         <div className={styles.groupList}>
@@ -93,15 +101,23 @@ export default function AnomaliesSection() {
               }
               summary={<span className={styles.dim}>{items.length} req</span>}
             >
-              {items.slice(0, 10).map((e) => (
-                <button type="button" key={`${e.time}-${e.ip}-${e.path}`} className={styles.anomalyRow} onClick={() => setSelected(e)}>
-                  <span className={styles.dim}>{formatClock(e.time)}</span>
-                  <span className={styles.dim}>{maskIp(e.ip, maskIps)}</span>
-                  <span className={styles.trunc}>{e.method} {e.host ? <span className={styles.dim}>{e.host}</span> : null}{e.path}</span>
-                  <span style={{ color: statusColor(e.status) }}>{e.status}</span>
-                </button>
-              ))}
-              {items.length > 10 && <div className={styles.metaLine}>and {items.length - 10} more. Use Requests → Flagged only to see them all.</div>}
+              {items.slice(0, 10).map(({ entry: e, flag }, index) => {
+                const display = displayRequest(e, maskIps);
+                return (
+                  <button type="button" key={`${e.time}-${index}`} className={styles.anomalyRow} onClick={() => setSelected(e)}>
+                    <span className={styles.dim}>{formatClock(e.time)}</span>
+                    <span className={styles.dim}>{display.ip}</span>
+                    <span className={styles.matchedRequest}>
+                      <span className={styles.trunc}>{e.method} {display.host ? <span className={styles.dim}>{display.host}</span> : null}{display.path}</span>
+                      <span className={styles.matchedField}>Matched field · {flag.field}{flag.field === "HTTP status" ? ` ${e.status}` : ""}</span>
+                    </span>
+                    <span style={{ color: statusColor(e.status) }}>{e.status}</span>
+                  </button>
+                );
+              })}
+              <div className="form-actions mt-2">
+                <Link className="btn btn-ghost btn-sm" to={trafficDetailsHref("requests", { rule: rule.id, host })}>Matching requests ({items.length})</Link>
+              </div>
             </ExpandableCard>
           ))}
         </div>

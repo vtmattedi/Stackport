@@ -1,103 +1,95 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
   FolderDot,
-  GitBranch,
-  Loader,
+  ChevronRight,
   Plus,
-  RefreshCw,
-  Settings2,
-  Star,
-  Upload,
   Search,
 } from "lucide-react";
 import styles from "./Projects.module.scss";
 import { ProjectPicker } from "../components/ProjectPicker";
-import { ProjectClassificationFilters } from "../components/ProjectClassificationFields";
-import { emptyClassification, matchesClassification } from "../lib/projectClassification";
-import { useLocalStorageState } from "../hooks/useLocalStorageState";
+import { AppSelect } from "../components/AppSelect";
+import { Field } from "../components/ui/field";
+import { OrganizationFilterButton, OrganizationFilterChips } from "../components/OrganizationFilters";
+import { deriveOrganization, GROUP_BY_OPTIONS, inventoryOrganization, ORGANIZATION_DIMENSIONS, summarizeOrganization, type GroupBy } from "../lib/projectOrganization";
+import { useProjectInventoryView } from "../hooks/useProjectInventoryView";
 import { Alert, AlertDescription, AlertTitle } from "../components/ui/alert";
 import { Button } from "../components/ui/button";
 import { NewProjectWizard } from "../components/project-wizard/NewProjectWizard";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "../components/ui/tooltip";
+import { TooltipProvider } from "../components/ui/tooltip";
 import { api } from "../api/client";
 import type { Credential, Project } from "../api/types";
 import { useSystem } from "../context/SystemContext";
-import { explainProjectStatus, projectStatusLabel, type ProjectStatusKind } from "../lib/projectStatus";
+import { projectStatusLabel } from "../lib/projectStatus";
 import { useLocalTelemetry } from "../hooks/useLocalTelemetry";
 import { projectNeedsAttention } from "../lib/homeStatus";
 import { notify } from "../lib/notify";
 import { cn } from "../lib/utils";
-import { TimeAgo } from "../components/TimeAgo";
+import { useDeployWithPreview } from "../components/RevisionPreview";
 import { FirstRun } from "./projects/FirstRun";
+import { ProjectInventoryRow } from "./projects/ProjectInventoryRow";
+import { BulkOrganizationDialog } from "./projects/BulkOrganizationDialog";
 
-const STATUS_PILL_CLASS: Record<ProjectStatusKind, string> = {
-  ready: styles.statusReady,
-  down: styles.statusDown,
-  problem: styles.statusWarn,
-  "not-deployed": styles.statusIdle,
-  paused: styles.statusWarn,
-  unknown: styles.statusIdle,
-};
-
-function StatusPill({ status, reason }: { status: ProjectStatusKind; reason: string }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span className={cn(styles.statusPill, STATUS_PILL_CLASS[status])} tabIndex={0}>
-          <span className={styles.statusPillDot} />
-          {projectStatusLabel(status)}
-        </span>
-      </TooltipTrigger>
-      <TooltipContent side="top">{reason}</TooltipContent>
-    </Tooltip>
-  );
-}
-
-function githubTokenLabel(project: Project, githubCredentials: Credential[]): string {
-  if (project.githubCredentialId) {
-    const credential = githubCredentials.find((item) => item.id === project.githubCredentialId);
-    return credential ? `GitHub token: ${credential.alias}` : `GitHub token: #${project.githubCredentialId}`;
-  }
-  const defaultCredential = githubCredentials.find((item) => item.isDefault);
-  return defaultCredential ? `GitHub token: ${defaultCredential.alias} (default)` : "No GitHub token selected";
-}
+const EMPTY_PROJECTS: Project[] = [];
 
 export default function Projects() {
-  const { projects: projectsData, refreshProjects: refresh, startProjectAction } = useSystem();
+  const { projects: projectsData, refreshProjects: refresh } = useSystem();
+  const deployWithPreview = useDeployWithPreview();
   const telemetry = useLocalTelemetry();
-  const projects = projectsData ?? [];
+  const projects = projectsData ?? EMPTY_PROJECTS;
   const loading = projectsData === null;
-  const [scope, setScope] = useLocalStorageState<string[]>("projects-scope", []);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const { groupBy, setGroupBy, scope, scopeIds, changeScope, filters, setFilters, clearFilters, collapsed, toggleSection } = useProjectInventoryView();
+  const sectionId = useId();
   const scopeItems = useMemo(() => projects.map(project => ({ value: String(project.id), label: project.name, group: project.groupName })), [projects]);
-  const scopeIds = new Set(scope.filter(id => scopeItems.some(item => item.value === id)));
-  const [search, setSearch] = useState("");
-  const [classificationFilter, setClassificationFilter] = useState(emptyClassification);
-  const searchTerm = search.trim().toLowerCase();
-  const visibleProjects = projects
-    .filter(project => scopeIds.size === 0 || scopeIds.has(String(project.id)))
-    .filter(project => matchesClassification(project.classification, classificationFilter))
-    .filter(project => !searchTerm
-      || project.name.toLowerCase().includes(searchTerm)
-      || (project.githubRepo ?? "").toLowerCase().includes(searchTerm)
-      || (project.domains ?? []).some(domain => domain.domain.toLowerCase().includes(searchTerm)));
+  const filtered = !!(scopeIds.size || filters.query.trim() || filters.tags.kind !== "any"
+    || ORGANIZATION_DIMENSIONS.some((dimension) => filters[dimension].kind !== "any"));
+  const authorizedInventory = useMemo(() => [...projects].sort((a, b) =>
+    Number(b.favorite) - Number(a.favorite) || a.name.localeCompare(b.name) || a.id - b.id).map(inventoryOrganization), [projects]);
+  const organization = useMemo(() => deriveOrganization(authorizedInventory, {
+    groupBy,
+    scope: scopeIds,
+    filters,
+  }), [authorizedInventory, scopeIds, filters, groupBy]);
+  const visibleProjects = organization.items.map(({ project }) => project);
+  const signals = useMemo(() => new Map([...telemetry.projects].map(([id, observed]) => [id, {
+    state: observed.displayState, needsAttention: projectNeedsAttention(observed),
+  }])), [telemetry.projects]);
+
   const [credentials, setCredentials] = useState<Credential[]>([]);
   const githubCredentials = credentials.filter((credential) => credential.type === "github");
   const [togglingFavoriteId, setTogglingFavoriteId] = useState<number | null>(null);
   const [redeployingIds, setRedeployingIds] = useState<ReadonlySet<number>>(new Set());
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
+  const [editing, setEditing] = useState(false);
+  const selectionTrigger = useRef<HTMLButtonElement>(null);
+  const editTrigger = useRef<HTMLButtonElement>(null);
+  const visibleIds = new Set(organization.sections.flatMap(({ key, items }) => collapsed.has(key) && groupBy !== "none" ? [] : items.map(({ project }) => project.id)));
+  const selectedProjects = projects.filter(({ id }) => selected.has(id));
+  const hiddenCount = selectedProjects.filter(({ id }) => !visibleIds.has(id)).length;
+  const unavailableCount = selected.size - selectedProjects.length;
 
-  /** Row Redeploy: the same action as the project page's Redeploy (or Rebuild for uploads),
-   *  tracked by the shared action toast so the list stays usable meanwhile. */
+  function selectProject(id: number, checked: boolean) {
+    setSelected((current) => {
+      const next = new Set(current);
+      if (checked) next.add(id); else next.delete(id);
+      return next;
+    });
+  }
+
+  function endSelection() {
+    setEditing(false);
+    setSelecting(false);
+    setSelected(new Set());
+  }
+
+  /** Use the same preview and confirmation as the project details page. */
   async function redeployFromList(p: Project) {
     setRedeployingIds((ids) => new Set(ids).add(p.id));
     try {
-      await startProjectAction(p.id, p.sourceType === "upload" ? "build" : "deploy");
+      await deployWithPreview(p);
     } finally {
       setRedeployingIds((ids) => { const next = new Set(ids); next.delete(p.id); return next; });
       refresh();
@@ -118,10 +110,9 @@ export default function Projects() {
   }
 
   const [wizard, setWizard] = useState<{ key: number; resume: Project | null } | null>(null);
-  const [searchParams, setSearchParams] = useSearchParams();
 
   useEffect(() => {
-    void api.listCredentials().then(setCredentials);
+    void api.listCredentials().then(setCredentials).catch(() => {});
   }, []);
 
   function openWizard(resume: Project | null = null) {
@@ -139,7 +130,11 @@ export default function Projects() {
   useEffect(() => {
     if (!setupProject) return;
     openWizard(setupProject);
-    setSearchParams((params) => { params.delete("setup"); return params; }, { replace: true });
+    setSearchParams((params) => {
+      const next = new URLSearchParams(params);
+      next.delete("setup");
+      return next;
+    }, { replace: true });
   }, [setupProject, setSearchParams]);
 
   // The projects that are down or whose health check fails, named above the list so they are not found by scanning the table.
@@ -148,16 +143,28 @@ export default function Projects() {
     return observed && projectNeedsAttention(observed) ? [{ project, observed }] : [];
   });
 
+  function renderProjectRow(project: Project) {
+    return <ProjectInventoryRow key={project.id} project={project} observed={telemetry.projects.get(project.id)}
+      groupBy={groupBy} githubCredentials={githubCredentials} favoriteBusy={togglingFavoriteId === project.id} deployBusy={redeployingIds.has(project.id)}
+      selection={selecting ? { checked: selected.has(project.id), onChange: (checked) => selectProject(project.id, checked) } : undefined}
+      onFavorite={(item) => void toggleFavorite(item)} onDeploy={(item) => void redeployFromList(item)} onResume={openWizard} />;
+  }
+
   return (
     <>
-      <main className="main">
-        <div className="page-title" style={{ justifyContent: "space-between", alignItems: "center" }}>
-          <span style={{ display: "flex", alignItems: "center", gap: 8 }}><FolderDot size={20} />Projects</span>
-          <button type="button" className="btn btn-primary btn-sm" onClick={() => openWizard()}>
-            <Plus size={14} />
-            Add new project
-          </button>
-        </div>
+      <main className="main main-wide">
+        <header className={styles.heading}>
+          <div>
+            <h1 className="page-title mb-1!"><FolderDot size={20} />Projects</h1>
+            {!loading && <p className="muted-text" role="status">{filtered
+              ? `${visibleProjects.length} of ${organization.scopedTotal} projects${scope.length ? " in scope" : ""}`
+              : `${projects.length} ${projects.length === 1 ? "project" : "projects"}`}</p>}
+          </div>
+          {projects.length > 0 && <div className="form-actions">
+            {!selecting && <Button ref={selectionTrigger} type="button" variant="outline" onClick={() => setSelecting(true)}>Select projects</Button>}
+            <Button type="button" onClick={() => openWizard()}><Plus size={14} />Add project</Button>
+          </div>}
+        </header>
 
         {projects.length > 0 && telemetry.stale && <Alert className="mb-4">
           <AlertDescription>{telemetry.query.isPending && telemetry.query.isFetching ? "Collecting project status…" : "Current project status is unavailable."}
@@ -180,27 +187,43 @@ export default function Projects() {
 
         <TooltipProvider>
           <div className="card">
-            <div className={styles.listToolbar}>
-              <label className={styles.searchBox}>
-                <Search size={13} />
-                <input
-                  type="search"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search by name, repo or domain"
-                  aria-label="Search projects"
-                />
-              </label>
-              <ProjectPicker items={scopeItems} selected={scope} onChange={setScope} align="end" />
-            </div>
-            <ProjectClassificationFilters projects={projects} value={classificationFilter} onChange={setClassificationFilter} />
+            {projects.length > 0 && <div className={styles.filters}>
+              <div className={styles.listToolbar}>
+                <label className={styles.searchBox}>
+                  <Search size={13} />
+                  <input type="search" value={filters.query} onChange={(e) => setFilters({ ...filters, query: e.target.value }, true)}
+                    placeholder="Search by name, repo or domain" aria-label="Search projects" />
+                </label>
+                <ProjectPicker items={scopeItems} selected={scope} onChange={changeScope} align="end" />
+                <OrganizationFilterButton filters={filters} facets={organization.facets} onChange={setFilters} />
+                <Field label="Group by" htmlFor="projects-group-by">
+                  <AppSelect id="projects-group-by" value={groupBy} options={GROUP_BY_OPTIONS} onValueChange={(value) => setGroupBy(value as GroupBy)} />
+                </Field>
+              </div>
+              <OrganizationFilterChips filters={filters} facets={organization.facets} onChange={setFilters} onClear={clearFilters}
+                scopeLabel={scope.length ? `Project scope · ${organization.scopedTotal} of ${organization.inventoryTotal}` : undefined} />
+              {selecting && <div className={styles.selectionBar} aria-label="Project selection" role="group">
+                <p role="status">{selected.size} selected{hiddenCount > 0 ? ` · ${hiddenCount} outside the current view` : ""}{unavailableCount > 0 ? ` · ${unavailableCount} unavailable` : ""}</p>
+                <div className="form-actions">
+                  <Button type="button" size="sm" variant="outline" disabled={visibleIds.size === 0 || [...visibleIds].every((id) => selected.has(id))}
+                    onClick={() => setSelected((current) => new Set([...current, ...visibleIds]))}>Select all visible ({visibleIds.size})</Button>
+                  {unavailableCount > 0 && <Button type="button" size="sm" variant="outline" onClick={() => setSelected(new Set(selectedProjects.map(({ id }) => id)))}>Remove unavailable</Button>}
+                  <Button ref={editTrigger} type="button" size="sm" disabled={selectedProjects.length === 0 || unavailableCount > 0} onClick={() => setEditing(true)}>Edit organization</Button>
+                  <Button type="button" size="sm" variant="ghost" disabled={selected.size === 0} onClick={() => setSelected(new Set())}>Clear selection</Button>
+                  <Button type="button" size="sm" variant="ghost" onClick={() => { endSelection(); requestAnimationFrame(() => selectionTrigger.current?.focus()); }}>Exit selection</Button>
+                </div>
+              </div>}
+            </div>}
             {loading ? (
               <div className="empty">Loading...</div>
             ) : visibleProjects.length === 0 ? (
-              !projects.length ? <FirstRun onAdd={() => openWizard()} /> : <div className="empty">{searchTerm ? `No projects match "${search.trim()}".` : "No projects in this selection."}</div>
+              !projects.length ? <FirstRun onAdd={() => openWizard()} /> : <div className="empty">
+                <p>No projects match these filters.</p>
+                <Button type="button" size="sm" variant="outline" className="mt-3" onClick={clearFilters}>Reset filters</Button>
+              </div>
             ) : (
               <div className="table-wrap">
-                <table className={styles.projectTable}>
+                <table role="table" className={styles.projectTable}>
                   <thead>
                     <tr>
                       <th>Project</th>
@@ -210,112 +233,32 @@ export default function Projects() {
                       <th><span className="sr-only">Actions</span></th>
                     </tr>
                   </thead>
-                  <tbody>
-                    {visibleProjects.map((p) => {
-                      const tokenLabel = githubTokenLabel(p, githubCredentials);
-                      const observed = telemetry.projects.get(p.id);
-                      const pStatus = observed?.displayState ?? "unknown";
-                      const pStatusReason = explainProjectStatus(observed);
-                      const isGithub = p.sourceType !== "upload" && !!p.githubRepo;
-                      const canRebuild = isGithub || p.sourceType === "upload";
-                      return (
-                        <tr key={p.id}>
-                          <td data-label="Project">
-                            <div className={styles.nameCell}>
-                              <button
-                                type="button"
-                                className="btn-icon"
-                                aria-label={p.favorite ? `Unfavorite ${p.name}` : `Favorite ${p.name}`}
-                                disabled={togglingFavoriteId === p.id}
-                                onClick={(e) => { e.preventDefault(); e.stopPropagation(); void toggleFavorite(p); }}
-                              >
-                                <Star
-                                  size={14}
-                                  fill={p.favorite ? "currentColor" : "none"}
-                                  style={p.favorite ? { color: "var(--brand)" } : undefined}
-                                />
-                              </button>
-                              <div className={styles.nameStack}>
-                                <Link className={cn("ext-link", styles.projectName)} to={`/projects/${p.id}`}>{p.name}</Link>
-                                <span className={styles.subLine}>
-                                  {p.githubRepo ? (
-                                    <Tooltip>
-                                      <TooltipTrigger asChild>
-                                        <span className={styles.repo} tabIndex={0} aria-label={`${p.githubRepo}, ${tokenLabel}`}>
-                                          <GitBranch size={11} />
-                                          <span className="mono">{p.githubRepo}</span>
-                                        </span>
-                                      </TooltipTrigger>
-                                      <TooltipContent side="top">{tokenLabel}</TooltipContent>
-                                    </Tooltip>
-                                  ) : p.sourceType === "upload" ? (
-                                    <span className={styles.repo}><Upload size={11} />Uploaded files</span>
-                                  ) : <span>No source set</span>}
-                                  {p.groupName && <span>· {p.groupName}</span>}
-                                  {p.classification?.purpose && <span>· {p.classification.purpose}</span>}
-                                  {p.classification?.environment && <span>· {p.classification.environment}</span>}
-                                </span>
-                              </div>
-                            </div>
-                          </td>
-                          <td data-label="Status">
-                            <StatusPill status={pStatus} reason={pStatusReason} />
-                          </td>
-                          <td data-label="Deployed">
-                            {p.lastCommitSha ? (
-                              <div className={styles.commitCell}>
-                                <span>
-                                  <span className="mono">{p.lastCommitSha.slice(0, 7)}</span>
-                                  {p.lastCommitMessage && <span className={styles.commitMessage} title={p.lastCommitMessage}> {p.lastCommitMessage}</span>}
-                                </span>
-                                {p.lastCommitAt && <span className={styles.subLine}><TimeAgo ts={p.lastCommitAt} />{p.lastCommitAuthor ? ` · ${p.lastCommitAuthor}` : ""}</span>}
-                              </div>
-                            ) : <span className="muted-text">{p.sourceType === "upload" ? "Uploaded" : "Not deployed yet"}</span>}
-                          </td>
-                          <td data-label="Domain">
-                            {(p.domains?.length ?? 0) > 0 ? (
-                              <span className="url-row">
-                                <a
-                                  className="ext-link mono"
-                                  href={`${p.domains![0].useSsl ? "https" : "http"}://${p.domains![0].domain}`}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                >
-                                  {p.domains![0].domain}
-                                </a>
-                                {p.domains!.length > 1 && (
-                                  <span className="muted-text" style={{ fontSize: "0.85em" }}>+{p.domains!.length - 1} more</span>
-                                )}
+                  {organization.sections.map((section, index) => {
+                    const flat = groupBy === "none";
+                    const open = flat || !collapsed.has(section.key);
+                    const id = `${sectionId}-${index}`;
+                    const { ready, attention, unconfirmed } = summarizeOrganization(section.items, signals);
+                    const count = section.items.length;
+                    return <Fragment key={section.key}>
+                      {!flat && <tbody>
+                        <tr className={styles.sectionRow}>
+                          <th colSpan={5}>
+                            <button type="button" aria-expanded={open} aria-controls={id} className={styles.sectionToggle} onClick={() => toggleSection(section.key)}>
+                              <ChevronRight size={14} className={cn(styles.sectionChevron, open && styles.sectionChevronOpen)} />
+                              <strong>{section.label}</strong>
+                              <span className={styles.sectionCounts}>
+                                <span>{count} {count === 1 ? "project" : "projects"}</span>
+                                <span>{unconfirmed === count ? "Unconfirmed" : `${ready}/${count} ready`}</span>
+                                {unconfirmed > 0 && unconfirmed < count && <span>{unconfirmed} unconfirmed</span>}
+                                {attention > 0 && <span className={styles.sectionAttention}>{attention} {telemetry.stale ? "last known" : "need attention"}</span>}
                               </span>
-                            ) : <span className="muted-text">No domain</span>}
-                          </td>
-                          <td className={styles.actionsCell}>
-                            {(p.importPending || (pStatus === "not-deployed" && (p.domains?.length ?? 0) === 0)) && (
-                              <Button type="button" variant="outline" size="xs" onClick={() => openWizard(p)} title="Pick up the setup wizard where it stopped">
-                                <Settings2 size={12} />
-                                Finish setup
-                              </Button>
-                            )}
-                            {canRebuild && (
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="xs"
-                                onClick={() => void redeployFromList(p)}
-                                disabled={p.paused || redeployingIds.has(p.id)}
-                                title={p.paused ? "Resume the project to deploy it"
-                                  : isGithub ? "Pull the checked-out branch, then rebuild and restart"
-                                  : "Rebuild and restart from the uploaded files"}
-                              >
-                                {redeployingIds.has(p.id) ? <Loader size={12} className="spin" /> : <RefreshCw size={12} />}
-                                {isGithub ? "Redeploy" : "Rebuild"}
-                              </Button>
-                            )}
-                          </td>
+                            </button>
+                          </th>
                         </tr>
-                      );
-                    })}
-                  </tbody>
+                      </tbody>}
+                      <tbody id={id} hidden={!open}>{open && section.items.map(({ project }) => renderProjectRow(project))}</tbody>
+                    </Fragment>;
+                  })}
                 </table>
               </div>
             )}
@@ -332,6 +275,9 @@ export default function Projects() {
           onClose={closeWizard}
         />
       )}
+      {editing && <BulkOrganizationDialog selected={selectedProjects} inventory={projects} hiddenCount={hiddenCount}
+        onClose={() => setEditing(false)} onSaved={refresh} onDone={endSelection}
+        focusAfterClose={() => requestAnimationFrame(() => (editTrigger.current ?? selectionTrigger.current)?.focus())} />}
     </>
   );
 }

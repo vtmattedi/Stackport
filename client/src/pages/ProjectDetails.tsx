@@ -1,43 +1,45 @@
 import { PolicyViolations } from "./project/PolicyViolations";
 import { RevisionPreview, useDeployWithPreview } from "../components/RevisionPreview";
 import { lazy, memo, Suspense, useEffect, useState } from "react";
-import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
 import {
-  ArrowLeft, Box, EllipsisVertical, ExternalLink, FileText, FolderDot, GitBranch,
-  Hammer, Loader, Pause, Play, Plus, RefreshCw, ScrollText, Square, Trash2, Upload, X, GitCommit, Activity, Zap, FlameKindling,
+  ArrowLeft, Box, ExternalLink, FileText, FolderDot, GitBranch,
+  Loader, Pause, Play, Plus, RefreshCw, ScrollText, Square, Trash2, Upload, X, GitCommit, Activity,
   SquareTerminal, Radio, KeyRound, Rocket,
 } from "lucide-react";
 import { AppSelect } from "../components/AppSelect";
-import { DeployTriggerControl } from "../components/DeployTriggerControl";
+import { SectionPicker } from "../components/SectionPicker";
 import { ServiceError } from "../components/ServiceError";
 import { ExpandableCard } from "../components/ExpandableCard";
+import { ProjectOrganizationMeta } from "../components/ProjectOrganizationMeta";
 import { ProjectResourceCharts as ProjectResourceChartsBase } from "../components/ProjectResourceCharts";
 // The terminal dialogs pull in xterm (~90 KB gzipped); load it only when one opens.
 const ContainerShellDialog = lazy(() => import("../components/ContainerShellDialog").then((m) => ({ default: m.ContainerShellDialog })));
 const ContainerLogDialog = lazy(() => import("../components/ContainerLogDialog").then((m) => ({ default: m.ContainerLogDialog })));
-import { EnvManagerDialog } from "../components/EnvManagerDialog";
-import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "../components/ui/tooltip";
 import { useConfirm } from "../components/ConfirmDialog";
 import { Button } from "../components/ui/button";
+import { Hint } from "../components/ui/text";
 import { api, ApiError } from "../api/client";
 import type {
   ContainerInfo,
   ProjectResourceData,
   ProjectResourceSampleEvent,
-  GitHubBranch,
   ProjectDeploymentRevision,
 } from "../api/types";
 import { useSocket } from "../context/SocketContext";
 import { jsonEqual, useSystemActions, useSystemSelector } from "../context/SystemContext";
 import { waitForActionResult } from "../context/ActionTracker";
 import { formatShortDateTime, formatTimeAgo } from "../lib/format";
+import { formatMemory } from "../lib/charts";
 import { parseAnsi } from "../lib/ansi";
 import { expectedComposeProjectName, explainProjectStatus, findProjectStack, healthMonitoredContainers, projectStatusLabel, type ProjectStatusKind } from "../lib/projectStatus";
 import { useLocalTelemetry } from "../hooks/useLocalTelemetry";
 import { sampleIsStale } from "../lib/homeStatus";
+import { projectTriggerLabel, sourceControlPath } from "../lib/sourceControl";
 import { cn } from "../lib/utils";
+import { actionLabel, isCancelableProjectAction } from "../lib/actionLabels";
 import { notify } from "../lib/notify";
 import styles from "./ProjectDetails.module.scss";
 import { TimeAgo } from "../components/TimeAgo";
@@ -46,17 +48,17 @@ import {
   useCredentials,
   useProjectDeploys,
   useProjectDomains,
-  useProjectEnvFiles,
   useProjectQuery,
   useProjectRepoAction,
   useProjectRevisions,
 } from "./project/useProjectData";
 import { DeploymentsCard } from "./project/DeploymentsCard";
+import { EnvironmentSection } from "./project/EnvironmentSection";
 import { SettingsTab } from "./project/SettingsTab";
 import { BranchDeploymentsTab } from "./project/BranchDeploymentsTab";
 import { DomainsTab } from "./project/DomainsTab";
+import { PublicTcpSection } from "./project/PublicTcpSection";
 import { DetailRow } from "./project/shared";
-import { IngressHealthCard } from "./project/IngressHealthCard";
 
 
 
@@ -73,6 +75,7 @@ function ResourceUsageCard({ projectId }: { projectId: number }) {
   const [loadState, setLoadState] = useState<"collecting" | "ready" | "failed">("collecting");
   const [now, setNow] = useState(Date.now);
   const stale = latest ? sampleIsStale(latest.sampledAt, now) : false;
+  const sampleMessage = loadState === "collecting" ? "Collecting samples…" : loadState === "failed" ? "Samples unavailable" : "No samples yet";
 
   // Latest cpu/mem/net numbers arrive live over WS the instant the sampler writes
   // them (see project:resource-sample) — no more independent client poll timer
@@ -124,23 +127,23 @@ function ResourceUsageCard({ projectId }: { projectId: number }) {
       summary={(
         <span className="mono" style={{ fontSize: 12 }}>
           {latest
-            ? `${stale ? "Last sample · " : ""}CPU ${latest.cpuPercent.toFixed(1)}% · Memory ${Math.round(latest.memUsedMb)} MiB`
-            : loadState === "collecting" ? "Collecting samples" : loadState === "failed" ? "Samples unavailable" : "No samples yet"}
+            ? `${stale ? "Last sample · " : ""}CPU ${latest.cpuPercent.toFixed(1)}% · Memory ${formatMemory(latest.memUsedMb)}`
+            : sampleMessage}
         </span>
       )}
     >
-      <div className={styles.detailGrid} style={{ marginBottom: 12 }}>
-        {latest && <DetailRow label={stale ? "Last sample (stale)" : "Sampled"} value={<TimeAgo ts={latest.sampledAt} />} />}
+      {!latest ? <Hint role="status">{sampleMessage}</Hint> : <div className={styles.detailGrid} style={{ marginBottom: 12 }}>
+        <DetailRow label={stale ? "Last sample (stale)" : "Sampled"} value={<TimeAgo ts={latest.sampledAt} />} />
         {loadState === "failed" && <DetailRow label="History" value="Could not load project history" />}
-        <DetailRow label="CPU" value={latest ? `${latest.cpuPercent.toFixed(1)}%` : "—"} />
-        <DetailRow label="Memory used" value={latest ? `${Math.round(latest.memUsedMb)} MiB` : "—"} />
-        {latest && <DetailRow label="Share of Docker host memory" value={latest.memHostPercent == null ? "Unavailable" : `${latest.memHostPercent.toFixed(1)}%`} />}
-        {latest && <DetailRow label="Configured memory limits"
+        <DetailRow label="CPU" value={`${latest.cpuPercent.toFixed(1)}%`} />
+        <DetailRow label="Memory used" value={formatMemory(latest.memUsedMb)} />
+        <DetailRow label="Share of Docker host memory" value={latest.memHostPercent == null ? "Unavailable" : `${latest.memHostPercent.toFixed(1)}%`} />
+        <DetailRow label="Configured memory limits"
           value={latest.memConfiguredUsedMb != null && latest.memConfiguredLimitMb != null
-            ? `${Math.round(latest.memConfiguredUsedMb)} of ${Math.round(latest.memConfiguredLimitMb)} MiB${latest.memLimitScope === "some" ? " (limited containers only)" : ""}`
-            : latest.memLimitScope === "none" ? "No running containers have a configured limit" : "Unavailable"} />}
-      </div>
-      <ProjectResourceCharts resources={history} chartHeight={180} />
+            ? `${formatMemory(latest.memConfiguredUsedMb)} of ${formatMemory(latest.memConfiguredLimitMb)}${latest.memLimitScope === "some" ? " (limited containers only)" : ""}`
+            : latest.memLimitScope === "none" ? "No running containers have a configured limit" : "Unavailable"} />
+      </div>}
+      {history && <ProjectResourceCharts resources={history} chartHeight={180} />}
     </ExpandableCard>
   );
 }
@@ -258,9 +261,10 @@ function DockerContainerRow({
 /** The project page's sections, each at /projects/:id/:tab. */
 const PROJECT_TABS = [
   { id: "overview", label: "Overview" },
-  { id: "deploys", label: "Deploys" },
-  { id: "domains", label: "Domains" },
-  { id: "branches", label: "Branch deployments" },
+  { id: "deploys", label: "Deployments" },
+  { id: "environment", label: "Environment" },
+  { id: "domains", label: "HTTP hostnames" },
+  { id: "tcp", label: "Public TCP" },
   { id: "settings", label: "Settings" },
 ] as const;
 type ProjectTab = (typeof PROJECT_TABS)[number]["id"];
@@ -268,6 +272,7 @@ type ProjectTab = (typeof PROJECT_TABS)[number]["id"];
 export default function ProjectDetails() {
   const telemetry = useLocalTelemetry();
   const { id, tab: tabParam } = useParams();
+  const [params] = useSearchParams();
   const tab = PROJECT_TABS.some((t) => t.id === tabParam) ? (tabParam as ProjectTab) : "overview";
   const navigate = useNavigate();
   const confirm = useConfirm();
@@ -281,6 +286,7 @@ export default function ProjectDetails() {
   const error = projectError ? (projectError instanceof ApiError ? projectError.message : projectError.message || "Failed to load project") : "";
   const [domains, setDomains] = useProjectDomains(projectId, projectValid);
   const repoAction = useProjectRepoAction(projectId, projectValid);
+  const runningAction = repoAction.running;
   const repoKind = repoAction.running?.kind ?? null;
   const runningService = typeof repoAction.running?.meta?.["service"] === "string" ? repoAction.running.meta["service"] as string : null;
 
@@ -299,16 +305,10 @@ export default function ProjectDetails() {
     };
   }, jsonEqual);
   const [credentials] = useCredentials();
-  const [envFiles, setEnvFiles] = useProjectEnvFiles(projectId, projectValid);
-  const [envManagerOpen, setEnvManagerOpen] = useState(false);
   // What the build/deploy slot is doing comes from the running action itself, so it is
   // right after a reload or when the action was started elsewhere.
-  const deploying = repoKind === "deploy";
-  const pullingRepo = repoKind === "pull";
-  const [pullBranch, setPullBranch] = useState("");
-  const composingProject = repoKind === "compose";
-  const recreatingProject = repoKind === "recreate";
-  const forceRebuilding = repoKind === "force-rebuild";
+  const [pickedBranch, setPickedBranch] = useState<{ projectId: number; branch: string } | null>(null);
+  const [cancelRequested, setCancelRequested] = useState<string | null>(null);
   const redeployingService = repoKind === "redeploy-service" ? runningService : null;
   const droppingVolumesService = repoKind === "drop-volumes" ? runningService : null;
   const [togglingProject, setTogglingProject] = useState(false);
@@ -328,31 +328,38 @@ export default function ProjectDetails() {
   const [deletingProject, setDeletingProject] = useState(false);
   const [checkingHealth, setCheckingHealth] = useState(false);
   const last = repoAction.last;
-  const finishedAction: FinishedAction | null = last ? { kind: last.kind, ok: last.ok, at: last.completedAt } : null;
-  const [branches, setBranches] = useState<GitHubBranch[]>([]);
-  const [loadingBranches, setLoadingBranches] = useState(false);
-  const [branchError, setBranchError] = useState("");
+  const finishedAction: FinishedAction | null = last ? {
+    kind: last.kind, ok: last.ok, at: last.completedAt, cancelled: last.meta?.["cancelledByUser"] === true,
+  } : null;
+  const branches = project?.branches ?? [];
+  const [branchRequest, setBranchRequest] = useState<{ projectId: number; loading: boolean; error: string } | null>(null);
+  const currentBranchRequest = branchRequest?.projectId === projectId ? branchRequest : null;
+  const loadingBranches = currentBranchRequest?.loading ?? false;
+  const branchError = currentBranchRequest?.error ?? "";
+  const branchTimestamp = project?.branchesFetchedAt ? formatShortDateTime(project.branchesFetchedAt, "") : "";
+  const branchRefreshTitle = branchTimestamp ? `Last successful refresh ${branchTimestamp}` : "Branches have not been fetched yet";
   const [deploys, , loadingDeploys] = useProjectDeploys(projectId, projectValid);
   const [revisions] = useProjectRevisions(projectId, projectValid);
   const [rollingBack, setRollingBack] = useState(false);
 
 
   async function loadBranches(refresh = true) {
-    if (!project?.githubRepo) return;
-    setLoadingBranches(true);
-    setBranchError("");
+    if (!project?.githubRepo || loadingBranches) return;
+    const id = project.id;
+    setBranchRequest({ projectId: id, loading: true, error: "" });
+    let error = "";
     try {
-      const data = await api.getProjectBranches(project.id, refresh);
-      setBranches(data.branches);
+      const data = await api.getProjectBranches(id, refresh);
+      setProject(current => current && { ...current, branches: data.branches, branchesFetchedAt: data.fetchedAt });
     } catch (err) {
-      setBranchError(err instanceof ApiError ? err.message : "Failed to load branches");
+      error = err instanceof ApiError ? err.message : "Failed to load branches";
     } finally {
-      setLoadingBranches(false);
+      setBranchRequest(current => current?.projectId === id ? { projectId: id, loading: false, error } : current);
     }
   }
 
   async function handleRollback(target?: ProjectDeploymentRevision) {
-    if (!project) return;
+    if (!project || repoBusy || project.paused) return;
     const ok = await confirm({
       title: target?.commitSha ? `Restore revision ${target.commitSha.slice(0, 7)}?` : "Roll back to the previous deployment?",
       description: target
@@ -379,13 +386,9 @@ export default function ProjectDetails() {
     }
   }
 
-  async function runProjectCommand(action: "pull" | "compose" | "deploy" | "recreate" | "force-rebuild", opts?: { branch?: string }) {
+  async function runProjectCommand(action: "pull" | "compose" | "recreate" | "force-rebuild", opts?: { branch?: string }) {
     if (!project) return;
     await startProjectAction(project.id, action, opts);
-  }
-
-  async function handleDeploy(branch: string | undefined) {
-    if (project) await deployWithPreview(project, branch);
   }
 
   async function redeployService(service: string) {
@@ -442,6 +445,18 @@ export default function ProjectDetails() {
     setReuploadSupportFiles((files) => files.filter((_, i) => i !== index));
   }
 
+  async function cancelCurrentAction(actionId: string) {
+    if (!project || cancelRequested === actionId) return;
+    setCancelRequested(actionId);
+    try {
+      const result = await api.cancelProjectAction(project.id, actionId);
+      if (!result.ok) throw new Error("The operation could not be interrupted at this stage.");
+    } catch (error) {
+      setCancelRequested(null);
+      notify.error(error, "Could not cancel the operation");
+    }
+  }
+
   async function triggerHealthCheck() {
     if (!project) return;
     setCheckingHealth(true);
@@ -457,17 +472,22 @@ export default function ProjectDetails() {
 
   async function toggleProjectPaused() {
     if (!project) return;
-    const toastId = notify.loading(project.paused ? `Starting ${project.name}...` : `Pausing ${project.name}...`);
+    if (!project.paused && !(await confirm({
+      title: `Pause ${project.name}?`,
+      description: "Suspends automatic deploys, health checks, and HTTP routing. Existing containers keep running.",
+      confirmLabel: "Pause project",
+    }))) return;
+    const toastId = notify.loading(project.paused ? `Resuming ${project.name}...` : `Pausing ${project.name}...`);
     setTogglingProject(true);
     try {
       const updated = project.paused
         ? await api.resumeProject(project.id)
         : await api.pauseProject(project.id);
       setProject(updated);
-      notify.success(project.paused ? `${project.name} started.` : `${project.name} paused.`, { id: toastId });
+      notify.success(project.paused ? `${project.name} resumed.` : `${project.name} paused.`, { id: toastId });
       refreshSystem();
     } catch (err) {
-      notify.error(err, project.paused ? `Failed to start ${project.name}` : `Failed to pause ${project.name}`, { id: toastId });
+      notify.error(err, project.paused ? `Failed to resume ${project.name}` : `Failed to pause ${project.name}`, { id: toastId });
     } finally {
       setTogglingProject(false);
     }
@@ -477,7 +497,7 @@ export default function ProjectDetails() {
     if (!project) return;
     const ok = await confirm({
       title: `Stop ${project.name}?`,
-      description: "This runs docker compose down for the project repository.",
+      description: "Stops and removes the project's Compose containers. Named volumes and their data stay on this host.",
       confirmLabel: "Stop",
       destructive: true,
     });
@@ -502,8 +522,8 @@ export default function ProjectDetails() {
     if (!project) return;
     const ok = await confirm({
       title: `Delete all data for ${project.name}?`,
-      description: "This runs docker compose down -v — all containers, networks, and volumes for this project will be permanently deleted.",
-      confirmLabel: "Delete Data",
+      description: "Stops the workload and removes the Compose containers and their non-external volumes. Data in those volumes is permanently deleted.",
+      confirmLabel: "Delete data",
       destructive: true,
       requireText: project.name,
     });
@@ -515,7 +535,9 @@ export default function ProjectDetails() {
     if (!project) return;
     const ok = await confirm({
       title: `Delete ${project.name}?`,
-      description: "This removes the project from Stackport: its settings, env files, domains (they stop routing), TCP ports, webhook, deploy history and logs. Its containers keep running and its checkout stays on disk (Settings → Maintenance finds leftover folders); stop the project first if you want them gone.",
+      description: project.branchParentId
+        ? "Stops branch containers and removes the branch deployment, routes, and history from Stackport. Volume data stays on this host."
+        : "Removes project settings, environment files, routes, and history from Stackport. Use Stop workload first to take down the containers. The checkout and volume data stay on this host.",
       confirmLabel: "Delete",
       destructive: true,
       requireText: project.name,
@@ -527,7 +549,7 @@ export default function ProjectDetails() {
     try {
       await api.deleteProject(project.id);
       notify.success(`${projectName} deleted.`, { id: toastId });
-      navigate(project.branchParentId ? `/projects/${project.branchParentId}/branches` : "/projects");
+      navigate(project.branchParentId ? `/projects/${project.branchParentId}/deploys?view=branches` : "/projects");
     } catch (err) {
       notify.error(err, `Failed to delete ${projectName}`, { id: toastId });
       setDeletingProject(false);
@@ -536,11 +558,6 @@ export default function ProjectDetails() {
 
 
 
-
-  // The project carries the branch list the poller cached; use it when there is one.
-  useEffect(() => {
-    if (project && project.branches.length > 0) setBranches(project.branches);
-  }, [project?.branches]);
 
   useEffect(() => {
     if (!project) return;
@@ -551,11 +568,12 @@ export default function ProjectDetails() {
 
 
 
-  const repoBusy = pullingRepo || deploying || composingProject || recreatingProject || forceRebuilding ||
-    stoppingProject || purgingProject || uploadingFiles || redeployingService !== null || droppingVolumesService !== null;
-  /** Branch a Pull/Redeploy will check out: the explicit pick, else the auto-deploy branch. */
-  const selectedBranch = (project?.branchParentId ? project.autoDeployBranch : pullBranch || project?.autoDeployBranch) || "";
-  const checkoutBranch = project?.branchParentId ? undefined : pullBranch || undefined;
+  const repoBusy = !!repoAction.running || uploadingLocal || rollingBack || deletingProject;
+  const checkoutBranch = !project?.branchParentId && pickedBranch?.projectId === projectId ? pickedBranch.branch || undefined : undefined;
+  const selectedBranch = checkoutBranch ?? project?.autoDeployBranch;
+  const sourceUnavailable = repoBusy || !!project?.paused || (project?.sourceType === "github" && !project.githubRepo);
+  const deployUnavailable = sourceUnavailable || (project?.sourceType === "github" && !selectedBranch);
+  const activeRevision = revisions.find((revision) => revision.status === "active");
   const expectedStackName = project ? expectedComposeProjectName(project) : "";
   const dockerStack = docker?.stack ?? null;
   const monitoredContainers = healthMonitoredContainers(dockerStack);
@@ -578,23 +596,26 @@ export default function ProjectDetails() {
   const displayStatusReason = explainProjectStatus(observed);
 
   const supportsBranches = project?.sourceType === "github" && !project.branchParentId;
-  if (tabParam !== undefined && (tabParam !== tab || (project && tab === "branches" && !supportsBranches))) return <Navigate to={`/projects/${projectId}/overview`} replace />;
+  const branchDeployments = supportsBranches && params.get("view") === "branches";
+  if (tabParam === "branches") return <Navigate to={`/projects/${projectId}/deploys?view=branches`} replace />;
+  if (tabParam !== undefined && tabParam !== tab) return <Navigate to={`/projects/${projectId}/overview`} replace />;
 
   return (
     <>
       <main className="main">
-        <div className={cn("page-title", styles.pageTitle)}>
-          <span className={styles.titleName}>
+        <header className={styles.pageTitle}>
+          <h1 className={styles.titleName}>
             <FolderDot size={20} />
-            {project?.branchParentId ? project.autoDeployBranch : project?.name ?? "Project"}
-          </span>
+            <span>{project?.branchParentId ? project.autoDeployBranch : project?.name ?? "Project"}</span>
+          </h1>
+          {project && <SectionPicker label="Project sections" sections={PROJECT_TABS.map(({ id, label }) => ({ label, href: `/projects/${project.id}/${id}` }))} />}
           <div className={styles.titleActions}>
-            <Link className="btn btn-ghost btn-sm" to={project?.branchParentId ? `/projects/${project.branchParentId}/branches` : "/projects"}>
+            <Link className="btn btn-ghost btn-sm" to={project?.branchParentId ? `/projects/${project.branchParentId}/deploys?view=branches` : "/projects"}>
               <ArrowLeft size={13} />
               {project?.branchParentId ? "Branch deployments" : "Projects"}
             </Link>
           </div>
-        </div>
+        </header>
 
         {loading ? (
           <div className="empty" style={{ padding: 48 }}>
@@ -604,6 +625,12 @@ export default function ProjectDetails() {
           <div className="alert alert-error">{error}</div>
         ) : project ? (
           <>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <ProjectOrganizationMeta group={project.groupName} classification={project.classification} />
+              <Link className="ext-link text-xs" to={`/projects/${project.branchParentId ?? project.id}/settings#project-organization`}>
+                Edit organization
+              </Link>
+            </div>
             {/* ── Status card ─────────────────────────────────────────── */}
             <div className="card">
               <div className={styles.statusRow}>
@@ -618,7 +645,7 @@ export default function ProjectDetails() {
                   </Tooltip>
                 </TooltipProvider>
                 {domains.length > 0 ? (
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                  <span className={styles.projectAddress}>
                     <a
                       className={cn("mono", styles.domainLink)}
                       href={`${domains[0].useSsl ? "https" : "http"}://${domains[0].domain}`}
@@ -634,270 +661,196 @@ export default function ProjectDetails() {
                 ) : (
                   <span className="muted-text" style={{ fontSize: 13 }}>No domain</span>
                 )}
-                {project.lastCommitSha && (
-                  <span className={styles.statusCommit} title={project.lastCommitMessage ?? undefined}>
-                    <GitCommit size={12} />
-                    <span className="mono">{project.lastCommitSha.slice(0, 7)}</span>
-                    {project.lastCommitAt && <span className="muted-text"><TimeAgo ts={project.lastCommitAt} /></span>}
-                  </span>
-                )}
+                <span className={styles.statusCommit}>
+                  <GitCommit size={12} aria-hidden />
+                  {activeRevision?.commitSha ? (
+                      <>Last deployed <span className="mono">{activeRevision.commitSha.slice(0, 7)}</span>{activeRevision.branch && <span>{activeRevision.branch}</span>}</>
+                  ) : activeRevision ? <>Deployed from files <TimeAgo ts={activeRevision.createdAt} /></> : "No recorded deployment"}
+                </span>
               </div>
-
-              <div className={styles.toolbar}>
-                {project.sourceType === "github" && (
-                  <div className={styles.branchGroup} role="group" aria-label="Branch">
-                    <GitBranch size={13} className={styles.branchGroupIcon} />
-                    <AppSelect
-                      value={project.branchParentId ? "" : pullBranch}
-                      onValueChange={setPullBranch}
-                      disabled={repoBusy || project.paused || !!project.branchParentId}
-                      triggerClassName={styles.branchSelect}
-                      placeholder="Select a branch"
-                      options={[
-                        ...(project.autoDeployBranch
-                          ? [{ value: "", label: `${project.autoDeployBranch} (auto-deploy)` }]
-                          : [{ value: "", label: "Select a branch", disabled: true }]),
-                        ...branches
-                          .filter((b) => b.name !== project.autoDeployBranch)
-                          .map((b) => ({ value: b.name, label: b.name })),
-                      ]}
-                    />
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      onClick={() => void loadBranches(true)}
-                      disabled={loadingBranches || !project.githubRepo || !!project.branchParentId}
-                      title="Refresh branch list from GitHub"
-                      aria-label="Refresh branch list"
-                    >
-                      {loadingBranches ? <Loader size={13} className="spin" /> : <RefreshCw size={13} />}
-                    </Button>
-                    <span className={styles.toolbarDivider} />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => void runProjectCommand("pull", checkoutBranch ? { branch: checkoutBranch } : undefined)}
-                      disabled={repoBusy || !project.githubRepo || !selectedBranch || project.paused}
-                      title={selectedBranch ? `Pull ${selectedBranch} from GitHub (no rebuild)` : "Pick a branch first"}
-                    >
-                      {pullingRepo ? <Loader size={13} className="spin" /> : <GitBranch size={13} />}
-                      Pull
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={() => void handleDeploy(checkoutBranch)}
-                      disabled={repoBusy || !project.githubRepo || !selectedBranch || project.paused}
-                      title={selectedBranch ? `Pull ${selectedBranch}, then docker compose up -d --build` : "Pick a branch first"}
-                    >
-                      {deploying ? <Loader size={13} className="spin" /> : <Rocket size={13} />}
-                      {project.branchParentId && !project.lastCommitSha ? "Deploy branch" : "Redeploy"}
-                    </Button>
-                  </div>
-                )}
-                {project.sourceType === "upload" && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setReuploadOpen((open) => !open)}
-                    disabled={repoBusy || project.paused}
-                  >
-                    {uploadingFiles ? <Loader size={13} className="spin" /> : <Upload size={13} />}
-                    Re-upload files
-                  </Button>
-                )}
-                <div className={styles.toolbarActions}>
-                  <Button type="button" variant="outline" size="sm" onClick={() => project.branchShareEnv ? navigate(`/projects/${project.branchParentId}`) : setEnvManagerOpen(true)}>
-                    <KeyRound size={13} />
-                    {project.branchShareEnv ? "Shared env" : "Env"}
-                    <span className={styles.actionCount}>{envFiles.length}</span>
-                  </Button>
-                  <Button
-                    type="button"
-                    variant={project.sourceType === "github" ? "outline" : "default"}
-                    size="sm"
-                    onClick={() => void runProjectCommand("compose")}
-                    disabled={repoBusy || (project.sourceType === "github" && !project.githubRepo) || project.paused}
-                    title="docker compose up -d --build on the current checkout (no git pull)"
-                  >
-                    {composingProject ? <Loader size={13} className="spin" /> : <Box size={13} />}
-                    Compose up
-                  </Button>
-                  <Popover>
-                    <PopoverTrigger asChild>
-                      <Button type="button" variant="outline" size="sm">
-                        <EllipsisVertical size={13} />
-                        Actions
-                      </Button>
-                    </PopoverTrigger>
-                    <PopoverContent align="end" className={styles.actionsMenu}>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className={styles.actionsMenuItem}
-                        onClick={() => void runProjectCommand("compose")}
-                        disabled={composingProject || recreatingProject || forceRebuilding || deploying || pullingRepo || stoppingProject || (project.sourceType === "github" && !project.githubRepo) || project.paused}
-                      >
-                        {composingProject ? <Loader size={13} className="spin" /> : <Hammer size={13} />}
-                        Rebuild
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className={styles.actionsMenuItem}
-                        onClick={() => void runProjectCommand("recreate")}
-                        disabled={recreatingProject || forceRebuilding || deploying || pullingRepo || composingProject || stoppingProject || (project.sourceType === "github" && !project.githubRepo) || project.paused}
-                        title="docker compose up -d --build --force-recreate — forces containers to recreate even if Compose thinks nothing changed (e.g. after an env file edit)"
-                      >
-                        {recreatingProject ? <Loader size={13} className="spin" /> : <Zap size={13} />}
-                        Force Recreate
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className={styles.actionsMenuItem}
-                        onClick={() => void runProjectCommand("force-rebuild")}
-                        disabled={forceRebuilding || recreatingProject || deploying || pullingRepo || composingProject || stoppingProject || (project.sourceType === "github" && !project.githubRepo) || project.paused}
-                        title="docker compose build --no-cache, then up -d --force-recreate — ignores Docker's build cache entirely. Slower, but the real fix when a rebuild keeps reusing a stale cached layer (e.g. a baked-in env file)."
-                      >
-                        {forceRebuilding ? <Loader size={13} className="spin" /> : <FlameKindling size={13} />}
-                        Force Rebuild
-                      </Button>
-                      {project.healthCheckIntervalS > 0 && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          className={styles.actionsMenuItem}
-                          onClick={() => void triggerHealthCheck()}
-                          disabled={checkingHealth || deploying || stoppingProject}
-                          title={project.lastCheckedAt ? `Last checked ${formatTimeAgo(project.lastCheckedAt)}` : "Run health check now"}
-                        >
-                          {checkingHealth ? <Loader size={13} className="spin" /> : <Activity size={13} />}
-                          Check
-                        </Button>
-                      )}
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className={styles.actionsMenuItem}
-                        onClick={() => void toggleProjectPaused()}
-                        disabled={togglingProject || deploying || pullingRepo || composingProject || recreatingProject || forceRebuilding || stoppingProject}
-                      >
-                        {togglingProject ? <Loader size={13} className="spin" /> : project.paused ? <Play size={13} /> : <Pause size={13} />}
-                        {project.paused ? "Start" : "Pause"}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className={cn(styles.actionsMenuItem, styles.dangerAction)}
-                        onClick={() => void stopCurrentProject()}
-                        disabled={stoppingProject || purgingProject || deploying || pullingRepo || composingProject || recreatingProject || forceRebuilding || (project.sourceType === "github" && !project.githubRepo)}
-                      >
-                        {stoppingProject ? <Loader size={13} className="spin" /> : <Square size={13} />}
-                        Stop
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className={cn(styles.actionsMenuItem, styles.dangerAction)}
-                        onClick={() => void stopAndPurgeCurrentProject()}
-                        disabled={purgingProject || stoppingProject || deploying || pullingRepo || composingProject || recreatingProject || forceRebuilding || (project.sourceType === "github" && !project.githubRepo)}
-                        title="docker compose down -v — removes containers and all volumes"
-                      >
-                        {purgingProject ? <Loader size={13} className="spin" /> : <Trash2 size={13} />}
-                        Stop & Delete Data
-                      </Button>
-                      <div className={styles.actionsMenuSeparator} role="separator" />
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className={cn(styles.actionsMenuItem, styles.dangerAction)}
-                        onClick={() => void deleteCurrentProject()}
-                        disabled={deletingProject || repoBusy}
-                        title={repoBusy ? "Wait for the running action to finish" : "Remove this project from Stackport"}
-                      >
-                        {deletingProject ? <Loader size={13} className="spin" /> : <Trash2 size={13} />}
-                        Delete project
-                      </Button>
-                    </PopoverContent>
-                  </Popover>
-                </div>
-              </div>
-
-              {reuploadOpen && project.sourceType === "upload" && (
-                <div className={styles.commitInfo} style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
-                  <div className="field field-wide">
-                    <label><FileText size={12} />docker-compose.yml</label>
-                    <input
-                      type="file"
-                      accept=".yml,.yaml"
-                      disabled={uploadingFiles}
-                      onChange={(e) => setReuploadComposeFile(e.target.files?.[0] ?? null)}
-                    />
-                  </div>
-                  <div className="field field-wide">
-                    <label>Support files <span className="hint mono">(re-upload replaces the whole directory — include every file this project needs, not just the ones that changed)</span></label>
-                    {reuploadSupportFiles.map((supportFile, index) => (
-                      <div key={index} style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 6 }}>
-                        <input
-                          type="file"
-                          disabled={uploadingFiles}
-                          onChange={(e) => updateReuploadSupportFile(index, { file: e.target.files?.[0] ?? null })}
-                        />
-                        <input
-                          type="text"
-                          placeholder="relative path, e.g. nginx/nginx.conf"
-                          value={supportFile.path}
-                          disabled={uploadingFiles}
-                          onChange={(e) => updateReuploadSupportFile(index, { path: e.target.value })}
-                        />
-                        <button type="button" className="btn-icon" onClick={() => removeReuploadSupportFile(index)} disabled={uploadingFiles} aria-label="Remove file">
-                          <X size={14} />
-                        </button>
-                      </div>
-                    ))}
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={addReuploadSupportFile} disabled={uploadingFiles}>
-                      <Plus size={13} />
-                      Add support file
-                    </button>
-                  </div>
-                  <div className="wizard-actions">
-                    <button type="button" className="btn btn-ghost" onClick={() => setReuploadOpen(false)} disabled={uploadingFiles}>Cancel</button>
-                    <button type="button" className="btn btn-primary" onClick={() => void runReupload()} disabled={uploadingFiles || !reuploadComposeFile}>
-                      {uploadingFiles ? <Loader size={14} className="spin" /> : <Upload size={14} />}
-                      Upload &amp; deploy
-                    </button>
-                  </div>
-                </div>
-              )}
 
               <ActionResult
                 actionId={repoAction.running?.id ?? last?.id ?? null}
-                running={repoBusy}
+                runningLabel={repoKind ? actionLabel(repoKind) : uploadingLocal ? "Upload project files" : null}
                 finished={finishedAction}
-                latestRevision={revisions[0] ?? null}
+                latestRevision={activeRevision ?? null}
+                cancel={runningAction && isCancelableProjectAction(runningAction.kind) ? {
+                  requested: cancelRequested === runningAction.id,
+                  run: () => void cancelCurrentAction(runningAction.id),
+                } : undefined}
               />
+
+              <section className={styles.deployControls} aria-labelledby="deploy-project-heading">
+                <div className={styles.deployHeading}>
+                  <h2 id="deploy-project-heading">Deploy project</h2>
+                  {project.paused && <span className="muted-text">Resume this project to deploy.</span>}
+                </div>
+                {project.sourceType === "github" && (
+                  <div className={styles.branchField}>
+                    <label htmlFor="deploy-branch">Branch to deploy</label>
+                    <div className={styles.branchGroup}>
+                      <AppSelect
+                        id="deploy-branch"
+                        value={checkoutBranch ?? ""}
+                        onValueChange={(branch) => setPickedBranch({ projectId: project.id, branch })}
+                        disabled={repoBusy || project.paused || !!project.branchParentId}
+                        triggerClassName={styles.branchSelect}
+                        placeholder="Select a branch"
+                        options={[
+                          ...(project.autoDeployBranch
+                            ? [{ value: "", label: project.branchParentId ? project.autoDeployBranch : project.autoDeployBranch + " (auto-deploy)" }]
+                            : [{ value: "", label: "Select a branch", disabled: true }]),
+                          ...branches
+                            .filter((branch) => branch.name !== project.autoDeployBranch)
+                            .map((branch) => ({ value: branch.name, label: branch.name })),
+                        ]}
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon-sm"
+                        onClick={() => void loadBranches(true)}
+                        disabled={loadingBranches || !project.githubRepo || !!project.branchParentId}
+                        title={branchRefreshTitle}
+                        aria-label="Refresh branches"
+                        aria-describedby="deploy-branch-refresh-status"
+                      >
+                        {loadingBranches ? <Loader size={13} className="spin" /> : <RefreshCw size={13} />}
+                      </Button>
+                    </div>
+                    <div id="deploy-branch-refresh-status" className="muted-text" role="status">
+                      {loadingBranches ? "Refreshing branches…" : branchError ? `Could not refresh branches. ${branchError}` : ""}
+                    </div>
+                  </div>
+                )}
+                <div className={styles.commandRow}>
+                  <Button type="button" onClick={() => void deployWithPreview(project, checkoutBranch)} disabled={deployUnavailable}>
+                    {repoKind === "deploy" || repoKind === "compose" ? <Loader size={14} className="spin" /> : <Rocket size={14} />}
+                    Deploy
+                  </Button>
+                  <p>{project.sourceType === "github"
+                    ? "Fetches the selected GitHub branch, rebuilds images, and applies the new deployment."
+                    : "Builds from the uploaded files and starts or replaces the project's containers."}</p>
+                </div>
+
+                <details className={styles.advancedActions}>
+                  <summary>Source and build options</summary>
+                  <div className={styles.commandList}>
+                    {project.sourceType === "github" && (
+                      <div className={styles.commandRow}>
+                        <Button type="button" variant="outline" onClick={() => void runProjectCommand("pull", checkoutBranch ? { branch: checkoutBranch } : undefined)}
+                          disabled={deployUnavailable}>Fetch source only</Button>
+                        <p>Updates the checkout of the selected branch. Running containers stay as they are.</p>
+                      </div>
+                    )}
+                    {project.sourceType === "upload" ? (
+                      <div className={styles.commandRow}>
+                        <Button type="button" variant="outline" aria-expanded={reuploadOpen}
+                          onClick={() => setReuploadOpen((open) => !open)} disabled={sourceUnavailable}>
+                          <Upload size={13} /> Replace source files
+                        </Button>
+                        <p>Upload a replacement set of project files to deploy.</p>
+                      </div>
+                    ) : (
+                      <div className={styles.commandRow}>
+                        <Button type="button" variant="outline" onClick={() => void runProjectCommand("compose")} disabled={sourceUnavailable}>
+                          Rebuild current checkout
+                        </Button>
+                        <p>Builds from the code already on this host and updates the containers.</p>
+                      </div>
+                    )}
+                    <div className={styles.commandRow}>
+                      <Button type="button" variant="outline" onClick={() => void runProjectCommand("recreate")} disabled={sourceUnavailable}>
+                        Rebuild and recreate containers
+                      </Button>
+                      <p>Builds from the current source and replaces every container even when its configuration is unchanged.</p>
+                    </div>
+                    <div className={styles.commandRow}>
+                      <Button type="button" variant="outline" onClick={() => void runProjectCommand("force-rebuild")} disabled={sourceUnavailable}>
+                        Rebuild without cache
+                      </Button>
+                      <p>Builds the current source with an empty build cache, then replaces every container.</p>
+                    </div>
+                  </div>
+                {reuploadOpen && project.sourceType === "upload" && (
+                  <div className={styles.commitInfo} style={{ flexDirection: "column", alignItems: "stretch", gap: 8 }}>
+                    <div className="field field-wide">
+                      <label htmlFor="replacement-compose"><FileText size={12} />Compose file</label>
+                      <input
+                        type="file"
+                        id="replacement-compose"
+                        accept=".yml,.yaml"
+                        disabled={uploadingFiles}
+                        onChange={(e) => setReuploadComposeFile(e.target.files?.[0] ?? null)}
+                      />
+                    </div>
+                    <div className="field field-wide">
+                      <label>Support files <span className="hint mono">(re-upload replaces the whole directory — include every file this project needs, not just the ones that changed)</span></label>
+                      {reuploadSupportFiles.map((supportFile, index) => (
+                        <div key={index} style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", marginBottom: 6 }}>
+                          <input
+                            type="file"
+                            disabled={uploadingFiles}
+                            onChange={(e) => updateReuploadSupportFile(index, { file: e.target.files?.[0] ?? null })}
+                          />
+                          <input
+                            type="text"
+                            placeholder="relative path, e.g. nginx/nginx.conf"
+                            value={supportFile.path}
+                            disabled={uploadingFiles}
+                            onChange={(e) => updateReuploadSupportFile(index, { path: e.target.value })}
+                          />
+                          <button type="button" className="btn-icon" onClick={() => removeReuploadSupportFile(index)} disabled={uploadingFiles} aria-label="Remove file">
+                            <X size={14} />
+                          </button>
+                        </div>
+                      ))}
+                      <button type="button" className="btn btn-ghost btn-sm" onClick={addReuploadSupportFile} disabled={uploadingFiles}>
+                        <Plus size={13} />
+                        Add support file
+                      </button>
+                    </div>
+                    <div className="wizard-actions">
+                      <button type="button" className="btn btn-ghost" onClick={() => setReuploadOpen(false)} disabled={uploadingFiles}>Cancel</button>
+                      <button type="button" className="btn btn-primary" onClick={() => void runReupload()} disabled={uploadingFiles || !reuploadComposeFile}>
+                        {uploadingFiles ? <Loader size={14} className="spin" /> : <Upload size={14} />}
+                        Upload &amp; deploy
+                      </button>
+                    </div>
+                  </div>
+                )}
+                </details>
+              </section>
+
+              <div className={styles.runtimeControls} role="group" aria-label="Workload controls">
+                <span className={styles.runtimeStatus}>Workload <strong>{docker?.available ? dockerStackStatus : "Docker status unavailable"}</strong></span>
+                <div className={styles.runtimeActions}>
+                  <Button type="button" variant="outline" onClick={() => void stopCurrentProject()} disabled={repoBusy || !dockerStack || !docker?.available}>
+                    {stoppingProject ? <Loader size={13} className="spin" /> : <Square size={13} />} Stop workload
+                  </Button>
+                  <Button type="button" variant="outline" onClick={() => void toggleProjectPaused()} disabled={togglingProject || repoBusy}
+                    title="Controls public routing, automatic deploys, and health checks">
+                    {togglingProject ? <Loader size={13} className="spin" /> : project.paused ? <Play size={13} /> : <Pause size={13} />}
+                    {project.paused ? "Resume project" : "Pause project"}
+                  </Button>
+                  {project.healthCheckIntervalS > 0 && (
+                    <Button type="button" variant="outline" onClick={() => void triggerHealthCheck()} disabled={checkingHealth || repoBusy || project.paused}
+                      title={project.lastCheckedAt ? `Last checked ${formatTimeAgo(project.lastCheckedAt)}` : "Run health check now"}>
+                      {checkingHealth ? <Loader size={13} className="spin" /> : <Activity size={13} />} Check health
+                    </Button>
+                  )}
+                </div>
+              </div>
               <PolicyViolations projectId={project.id} />
             </div>
 
-            <Tabs value={tab} onValueChange={(next) => navigate(`/projects/${project.id}/${next}`)} className={styles.projectTabs}>
-              <TabsList variant="line" aria-label="Project sections">
-                {PROJECT_TABS.filter(({ id: value }) => value !== "branches" || supportsBranches).map(({ id: value, label }) => (
-                  <TabsTrigger key={value} value={value}>{label}</TabsTrigger>
-                ))}
-              </TabsList>
-            </Tabs>
+            <div className={styles.projectTabs}>
+              <Tabs value={tab} onValueChange={(next) => navigate(`/projects/${project.id}/${next}`)}>
+                <TabsList variant="line" aria-label="Project sections">
+                  {PROJECT_TABS.map(({ id, label }) => <TabsTrigger key={id} value={id}>{label}</TabsTrigger>)}
+                </TabsList>
+              </Tabs>
+            </div>
 
             {tab === "overview" && (
               <>
@@ -953,16 +906,10 @@ export default function ProjectDetails() {
                           onOpenLogs={setLogStreamContainer}
                           onRedeploy={dockerStack.containers.length > 1 ? (c) => void redeployService(c.service ?? c.name) : undefined}
                           redeploying={redeployingService === (container.service ?? container.name)}
-                          redeployDisabled={
-                            redeployingService !== null || droppingVolumesService !== null || pullingRepo || deploying ||
-                            composingProject || recreatingProject || forceRebuilding || stoppingProject || purgingProject
-                          }
+                          redeployDisabled={repoBusy || project.paused}
                           onDropVolumes={dockerStack.containers.length > 1 ? (c) => void dropServiceVolumes(c.service ?? c.name) : undefined}
                           droppingVolumes={droppingVolumesService === (container.service ?? container.name)}
-                          dropVolumesDisabled={
-                            droppingVolumesService !== null || redeployingService !== null || pullingRepo || deploying ||
-                            composingProject || recreatingProject || forceRebuilding || stoppingProject || purgingProject
-                          }
+                          dropVolumesDisabled={repoBusy}
                         />
                       ))}
                     </div>
@@ -1020,10 +967,31 @@ export default function ProjectDetails() {
 
             {tab === "deploys" && (
               <>
+              <nav aria-label="Deployment sections" className="form-actions mb-3">
+                {supportsBranches && <>
+                  <Button asChild variant={branchDeployments ? "outline" : "default"}>
+                    <Link to={`/projects/${project.id}/deploys`} aria-current={!branchDeployments ? "page" : undefined}>History</Link>
+                  </Button>
+                  <Button asChild variant={branchDeployments ? "default" : "outline"}>
+                    <Link to={`/projects/${project.id}/deploys?view=branches`} aria-current={branchDeployments ? "page" : undefined}>Branch deployments</Link>
+                  </Button>
+                </>}
+                <Button asChild variant="outline"><Link to={`/projects/${project.id}/environment`}><KeyRound size={13} />Review environment</Link></Button>
+              </nav>
+              {project.sourceType === "github" && project.githubRepo && !branchDeployments && (
+                <section className="card grid gap-2" aria-label="Automatic deployment source">
+                  <Hint className="wrap-anywhere">{projectTriggerLabel(project)}{project.paused ? " · Project paused" : ""}</Hint>
+                  <div className="form-actions">
+                    <Button asChild size="sm" variant="outline"><Link to={sourceControlPath("triggers", project.id)}>Deploy trigger settings</Link></Button>
+                    <Button asChild size="sm" variant="outline"><Link to={sourceControlPath("deliveries", project.id)}>GitHub deliveries</Link></Button>
+                  </div>
+                </section>
+              )}
+              {branchDeployments ? <BranchDeploymentsTab key={project.id} project={project} domains={domains} /> : <>
               {project.githubRepo && (
                 <ExpandableCard
                   icon={<GitBranch size={13} />}
-                  title="GitHub"
+                  title="Repository and branches"
                   storageKey="project.github"
                   defaultOpen
                   summary={(
@@ -1033,29 +1001,25 @@ export default function ProjectDetails() {
                       {project.lastCommitSha && ` @ ${project.lastCommitSha.slice(0, 7)}`}
                     </span>
                   )}
-                  actions={(
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="xs"
-                      onClick={() => void loadBranches(true)}
-                      disabled={loadingBranches}
-                      title={project.branchesFetchedAt ? `Branch list updated $<TimeAgo ts={project.branchesFetchedAt} />` : "Fetch branches from GitHub"}
-                    >
+                  actions={<>
+                    <Button type="button" variant="ghost" size="xs" onClick={() => void loadBranches(true)}
+                      disabled={loadingBranches} title={branchRefreshTitle} aria-describedby="project-branch-refresh-status">
                       {loadingBranches ? <Loader size={12} className="spin" /> : <RefreshCw size={12} />}
                       Refresh branches
                     </Button>
-                  )}
+                    <span className="sr-only" id="project-branch-refresh-status" role="status">
+                      {loadingBranches ? "Refreshing branches…" : branchError ? `Could not refresh branches. ${branchError}` : branchRefreshTitle}
+                    </span>
+                  </>}
                 >
 
+                  <p className="muted-text mb-3">
+                    {loadingBranches ? "Refreshing branches…" : branchRefreshTitle}
+                  </p>
+                  {branchError && <div role="alert" className="alert alert-error">Could not refresh branches. {branchError}</div>}
                   <div className={styles.detailGrid}>
                     <DetailRow label="Repository" value={<a className="ext-link mono" href={`https://github.com/${project.githubRepo}`} target="_blank" rel="noopener noreferrer">{project.githubRepo} <ExternalLink size={10} /></a>} />
                     <DetailRow label="Auto-deploy branch" value={project.autoDeployBranch ? <span className="mono">{project.autoDeployBranch}</span> : <span className="muted-text">Off</span>} />
-                    {project.githubAuthMode !== "app" && (
-                      <div className={styles.detailRowWide}>
-                        <DetailRow label="Deploy trigger" value={<DeployTriggerControl project={project} onChange={setProject} />} />
-                      </div>
-                    )}
                     {project.lastCommitSha && (
                       <>
                         <DetailRow label="Last commit" value={<span className="mono" style={{ fontSize: "0.82em" }}>{project.lastCommitSha.slice(0, 7)}</span>} />
@@ -1070,7 +1034,6 @@ export default function ProjectDetails() {
                     <div className={styles.historyBlock}>
                       <div className={styles.historyHeading}>
                         Branches ({branches.length})
-                        {project.branchesFetchedAt && <span> · updated <TimeAgo ts={project.branchesFetchedAt} /></span>}
                       </div>
                       <ul className={styles.historyList}>
                         {branches.map((b) => (
@@ -1095,20 +1058,23 @@ export default function ProjectDetails() {
                 deploys={deploys}
                 revisions={revisions}
                 loading={loadingDeploys}
-                rollingBack={rollingBack}
+                rollingBack={rollingBack || repoKind === "rollback"}
+                disabled={repoBusy || project.paused}
                 onRollback={(target) => void handleRollback(target)}
               />
 
+              </>}
               </>
             )}
 
-            {tab === "branches" && supportsBranches && <BranchDeploymentsTab key={project.id} project={project} domains={domains} />}
-            {tab === "domains" && <IngressHealthCard projectId={project.id} />}
+            {tab === "environment" && <EnvironmentSection key={`environment-${project.id}`} project={project} />}
             {tab === "domains" && (
-              <DomainsTab project={project} setProject={setProject} domains={domains} setDomains={setDomains} />
+              <DomainsTab key={`domains-${project.id}`} project={project} setProject={setProject} domains={domains} setDomains={setDomains} />
             )}
+            {tab === "tcp" && <PublicTcpSection key={`tcp-${project.id}`} project={project} />}
 
             <SettingsTab
+              key={`settings-${project.id}`}
               project={project}
               setProject={setProject}
               domains={domains}
@@ -1119,6 +1085,29 @@ export default function ProjectDetails() {
               loadBranches={loadBranches}
               hidden={tab !== "settings"}
             />
+            {tab === "settings" && (
+              <>
+                <section className={cn("card", styles.dangerZone)} aria-labelledby="project-danger-heading">
+                  <h2 id="project-danger-heading">Destructive actions</h2>
+                  <div className={styles.commandList}>
+                    <div className={styles.commandRow}>
+                      <Button type="button" variant="destructive" onClick={() => void stopAndPurgeCurrentProject()}
+                        disabled={repoBusy || (project.sourceType === "github" && !project.githubRepo)}>
+                        {purgingProject ? <Loader size={13} className="spin" /> : <Trash2 size={13} />} Stop and delete data
+                      </Button>
+                      <p>Stops the workload and permanently removes data in its non-external Compose volumes.</p>
+                    </div>
+                    <div className={styles.commandRow}>
+                      <Button type="button" variant="outline" className={styles.dangerAction}
+                        onClick={() => void deleteCurrentProject()} disabled={repoBusy}>
+                        {deletingProject ? <Loader size={13} className="spin" /> : <Trash2 size={13} />} Delete project
+                      </Button>
+                      <p>Removes the project record, settings, routes, and history from Stackport.</p>
+                    </div>
+                  </div>
+                </section>
+              </>
+            )}
           </>
         ) : null}
 
@@ -1132,15 +1121,6 @@ export default function ProjectDetails() {
         <Suspense fallback={null}>
           <ContainerLogDialog container={logStreamContainer} onClose={() => setLogStreamContainer(null)} />
         </Suspense>
-      )}
-      {envManagerOpen && project && (
-        <EnvManagerDialog
-          projectId={project.id}
-          projectName={project.name}
-          envFiles={envFiles}
-          onEnvFilesChange={setEnvFiles}
-          onClose={() => setEnvManagerOpen(false)}
-        />
       )}
     </>
   );

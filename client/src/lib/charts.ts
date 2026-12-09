@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 
 export const CHART_TICK = { fill: "#7d8590", fontSize: 11 };
 export const CHART_GRID_COLOR = "#30363d";
+export const RESOURCE_CHART_MARGIN = { top: 10, right: 16, left: 2, bottom: 0 };
 export const CHART_TOOLTIP_STYLE: React.CSSProperties = {
   background: "#161b22",
   border: "1px solid #30363d",
@@ -22,9 +23,14 @@ export function formatMb(mb: number): string {
 }
 
 export function formatMemory(mib: number): string {
+  if (mib > 0 && mib < 1) return `${Number((mib * 1024).toFixed(1))} KiB`;
   return mib >= 1024 ? `${(mib / 1024).toFixed(1)} GiB` : `${Math.round(mib)} MiB`;
 }
 
 export function formatPercentValue(value: unknown): string {
   return typeof value === "number" ? `${value.toFixed(1)}%` : "—";
+}
+
+export function formatPercentTick(value: number): string {
+  return `${Number(value.toFixed(1))}%`;
 }

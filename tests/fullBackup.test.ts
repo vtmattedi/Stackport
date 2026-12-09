@@ -10,6 +10,7 @@ import { cancelRestore, confirmFull, finishProjects, inspectFull, readPlan, rece
 import type { FullBackupVolumeEngine, VolumeSource } from "../src/modules/backup/volumeEngine";
 import { listProjectEnvFiles, sealEnvVariables } from "../src/modules/projects/envFiles";
 import { createBranchDeployment, listBranchDeployments } from "../src/modules/projects/branchDeployments";
+import { updateProject } from "../src/modules/projects/operations";
 import { addManagedDomain } from "../src/modules/ingress/managedDomains";
 import { expectedComposeProjectName } from "../src/modules/projects/workspace";
 import { getProjectById } from "../src/modules/deployments/operations";
@@ -264,6 +265,8 @@ test("a full backup stops each project only while it is copied, and restores on 
   db.prepare("INSERT INTO project_deployments (project_id, commit_sha, branch, status) VALUES (?, 'abc1234def', 'v2', 'active')").run(id);
   addManagedDomain("example.com");
   const previewBranch = createBranchDeployment(id, { branch: "feature/preview", env: "shared" });
+  const organization = { purpose: "Client", environment: "production", tags: ["ops"] };
+  updateProject(id, { groupName: "Customer", classification: organization });
   const roots = currentVolumeRoots();
   fs.mkdirSync(`${roots.containerDataRoot}/volumes/${id}`, { recursive: true });
   docker.volumes.set(`bind:${managedVolumesRoot(roots, id).host}`, { "db/PG_VERSION": "16", "uploads/a.png": "A" });
@@ -349,6 +352,10 @@ test("a full backup stops each project only while it is copied, and restores on 
   const env = restoredDb.prepare("SELECT * FROM project_env_files WHERE project_id = ?").get(copy.id) as Parameters<typeof tryReadEnvVariables>[0];
   assert.equal(tryReadEnvVariables(env)?.[0]?.value, "s3cret-value", "the restored environment secret decrypts");
   const [restoredBranch] = listBranchDeployments(copy.id);
+  assert.equal(getProjectById(copy.id)?.groupName, "Customer");
+  assert.deepEqual(getProjectById(copy.id)?.classification, organization);
+  assert.equal(restoredBranch.groupName, "Customer");
+  assert.deepEqual(restoredBranch.classification, organization);
   assert.equal(restoredBranch.autoDeployBranch, "feature/preview");
   assert.equal(restoredBranch.branchShareEnv, true);
   assert.equal(listProjectEnvFiles(restoredBranch.id)[0].projectId, copy.id);

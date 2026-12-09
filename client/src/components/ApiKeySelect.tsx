@@ -16,6 +16,8 @@ const NONE_VALUE = "__stackport_no_api_key__";
 const ADD_VALUE = "__stackport_add_api_key__";
 
 interface ApiKeySelectProps {
+  id?: string;
+  "aria-describedby"?: string;
   credentials: Credential[];
   value: number | null;
   onValueChange: (value: number | null) => void;
@@ -37,6 +39,8 @@ function sortedApiKeyCredentials(credentials: Credential[]): Credential[] {
 }
 
 export function ApiKeySelect({
+  id,
+  "aria-describedby": describedBy,
   credentials,
   value,
   onValueChange,
@@ -54,13 +58,13 @@ export function ApiKeySelect({
       disabled={disabled}
       onValueChange={(nextValue) => {
         if (nextValue === ADD_VALUE) {
-          navigate("/settings/credentials");
+          navigate("/settings/credentials?add=api_key");
           return;
         }
         onValueChange(nextValue === NONE_VALUE ? null : Number(nextValue));
       }}
     >
-      <SelectTrigger className={cn("app-select-trigger github-token-select-trigger", className)}>
+      <SelectTrigger id={id} aria-describedby={describedBy} className={cn("app-select-trigger github-token-select-trigger", className)}>
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent position="popper" align="start">

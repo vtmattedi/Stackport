@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
-import { Archive, CheckCircle2, Download, Loader, Trash2, TriangleAlert, Upload } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { Archive, CheckCircle2, Loader, TriangleAlert, Upload } from "lucide-react";
 import { api, ApiError, sessionHeaders } from "../../api/client";
-import type { FullBackupView, RestorePreview, RestoreStatus } from "../../api/types";
-import { AppSelect } from "../../components/AppSelect";
+import type { RestorePreview, RestoreStatus } from "../../api/types";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
@@ -11,15 +10,15 @@ import { Field } from "../../components/ui/field";
 import { Input } from "../../components/ui/input";
 import { Stack } from "../../components/ui/stack";
 import { Hint, Prose } from "../../components/ui/text";
+import { formatBytes } from "../../lib/format";
 import { notify } from "../../lib/notify";
 import { withoutPwaReload } from "../../pwa";
 import { ScheduledBackups } from "./ScheduledBackups";
 import { BackupPassphrase } from "./BackupPassphrase";
 import { BackupRestoreSources } from "./BackupRestoreSources";
 import { ExternalBackupProviders } from "./ExternalBackupProviders";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../components/ui/tabs";
-
-const bytes = (n: number): string => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : n >= 1024 ** 2 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+import { BackupArchives, BackupOverview, useFullBackups } from "./BackupInventory";
+import "./BackupSection.css";
 
 /** Uploads with progress: a full backup can be gigabytes, so it goes as one streamed request rather than through memory. */
 function upload(file: File, onProgress: (sent: number) => void): Promise<void> {
@@ -42,68 +41,43 @@ function upload(file: File, onProgress: (sent: number) => void): Promise<void> {
   });
 }
 
-function FullBackupCard() {
-  const confirm = useConfirm();
-  const [backups, setBackups] = useState<FullBackupView[]>([]);
+function BackupNow({ showArchives }: { showArchives: () => void }) {
+  const backups = useFullBackups();
   const [passphrase, setPassphrase] = useState("");
   const [repeat, setRepeat] = useState("");
   const [starting, setStarting] = useState(false);
-
-  const load = useCallback(async () => { try { setBackups((await api.getFullBackups()).backups); } catch { /* shown on the next poll */ } }, []);
-  useEffect(() => { void load(); }, [load]);
-  const running = backups.some((b) => b.state === "running");
-  useEffect(() => {
-    if (!running) return;
-    const timer = window.setInterval(() => { void load(); }, 2000);
-    return () => window.clearInterval(timer);
-  }, [running, load]);
+  const running = backups.data?.backups.some((backup) => backup.state === "running") ?? false;
 
   async function start(event: React.FormEvent) {
     event.preventDefault();
     setStarting(true);
-    try { await api.startFullBackup(passphrase); setPassphrase(""); setRepeat(""); await load(); } catch (err) { notify.error(err, "Couldn't start the backup"); } finally { setStarting(false); }
-  }
-  async function remove(id: string) {
-    if (!(await confirm({ title: "Delete this backup?", description: "The file is removed from this instance. A copy you downloaded is not affected.", confirmLabel: "Delete", destructive: true }))) return;
-    try { await api.deleteFullBackup(id); await load(); } catch (err) { notify.error(err, "Couldn't delete the backup"); }
-  }
-  async function cancel(id: string) {
-    try { await api.cancelFullBackup(id); notify.success("Cancellation requested."); await load(); }
-    catch (error) { notify.error(error, "Couldn't cancel the backup"); }
+    try {
+      await api.startFullBackup(passphrase);
+      setPassphrase("");
+      setRepeat("");
+      await backups.refetch();
+      showArchives();
+    } catch (error) { notify.error(error, "Couldn't start the backup"); }
+    finally { setStarting(false); }
   }
 
   return (
-    <div className="card mb-0!">
-      <div className="card-title"><Archive size={13} />Manual full backup</div>
+    <section className="card mb-0!" aria-labelledby="backup-now-heading">
+      <h2 id="backup-now-heading" className="card-title"><Archive size={13} />Create a full backup</h2>
       <Stack gap={4}>
-        <Prose>
-          This instance's settings and secrets, and every project with its data, in one encrypted file. Restore it on another Stackport from its Settings &gt; Backup, and that instance becomes a copy of this one.
-          Each running project is stopped while its own data is copied, and started again; the others are not touched.
-        </Prose>
-        <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => void start(event)}>
-          <BackupPassphrase value={passphrase} onChange={setPassphrase} repeat={{ value: repeat, onChange: setRepeat }} />
-          <Button type="submit" disabled={starting || running || passphrase.length < 12 || passphrase !== repeat}>{(starting || running) && <Loader size={13} className="spin" />}Create full backup</Button>
-        </form>
-        {backups.length === 0 ? <Hint>No backup has been made from here yet.</Hint> : (
-          <ul className="grid gap-3">
-            {backups.map((backup) => (
-              <li key={backup.id} className="rounded border border-[var(--border)] p-3">
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="font-medium">{new Date(backup.createdAt).toLocaleString()}</span>
-                  <span className="text-[var(--dim)]">{backup.state === "running" ? "running" : backup.state === "done" ? `ready${backup.size ? `, ${bytes(backup.size)}` : ""}` : "failed"}</span>
-                  <span className="flex-1" />
-                  {backup.state === "done" && backup.file && <a className="btn btn-outline btn-sm inline-flex items-center gap-1" href={api.fullBackupDownloadUrl(backup.id)} download><Download size={13} />Download</a>}
-                  {backup.state !== "running" && <Button type="button" variant="ghost" size="sm" aria-label="Delete this backup" onClick={() => void remove(backup.id)}><Trash2 size={13} /></Button>}
-                  {backup.state === "running" && <Button type="button" variant="outline" size="sm" onClick={() => void cancel(backup.id)}>Cancel backup</Button>}
-                </div>
-                {backup.error && <Alert variant="destructive" className="mt-2"><TriangleAlert size={14} /><AlertDescription>{backup.error}</AlertDescription></Alert>}
-                <ol className="mt-2 list-decimal pl-5 text-xs text-[var(--dim)]">{backup.steps.map((step, index) => <li key={index}>{step.text}</li>)}</ol>
-              </li>
-            ))}
-          </ul>
+        <Prose>Creates one encrypted archive with instance settings, secrets, project files, and supported volume data. Each running project stops briefly while Stackport copies its data, then starts again.</Prose>
+        {running ? <p role="status" className="text-sm">A full backup is running. Open Archives to follow its progress or cancel it.</p> : (
+          <form className="grid gap-3" onSubmit={(event) => void start(event)}>
+            <BackupPassphrase value={passphrase} onChange={setPassphrase} repeat={{ value: repeat, onChange: setRepeat }} />
+            <div className="backup-actions">
+              <Button type="submit" disabled={starting || passphrase.length < 12 || passphrase.length > 1024 || passphrase !== repeat}>
+                {starting && <Loader size={13} className="spin" />} Create full backup
+              </Button>
+            </div>
+          </form>
         )}
       </Stack>
-    </div>
+    </section>
   );
 }
 
@@ -113,7 +87,10 @@ function RestoreCard({ showProviders }: { showProviders: () => void }) {
   const [offline, setOffline] = useState(false);
   const [sent, setSent] = useState<number | null>(null);
   const [fileSize, setFileSize] = useState(0);
-  const [staged, setStaged] = useState(false);
+  const [stagedArchive, setStagedArchive] = useState<string | null>(null);
+  const [restoreError, setRestoreError] = useState("");
+  const [replacing, setReplacing] = useState(false);
+  const stepHeading = useRef<HTMLHeadingElement>(null);
   const [passphrase, setPassphrase] = useState("");
   const [preview, setPreview] = useState<RestorePreview | null>(null);
   const [mode, setMode] = useState<"recover" | "clone">("recover");
@@ -121,35 +98,67 @@ function RestoreCard({ showProviders }: { showProviders: () => void }) {
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
-    try { setStatus(await api.getRestoreStatus()); setOffline(false); } catch { setOffline(true); }
+    try {
+      const next = await api.getRestoreStatus();
+      setStatus(next);
+      if (next.plan || next.finish) setReplacing(false);
+      setOffline(false);
+    } catch { setOffline(true); }
   }, []);
   useEffect(() => { void load(); }, [load]);
   // While this instance is being replaced it stops answering, then comes back as the restored one: keep asking.
-  const waiting = !!status?.plan && (status.host.state === "running" || status.host.state === "none" || status.finish?.running === true || offline);
+  const waiting = replacing || (!!status?.plan && (status.host.state === "running" || status.host.state === "none" || status.finish?.running === true || offline));
   useEffect(() => {
     if (!waiting) return;
     const timer = window.setInterval(() => { void load(); }, 3000);
     return () => window.clearInterval(timer);
   }, [waiting, load]);
 
-  async function send(copy?: () => Promise<unknown>) {
+  async function stage(label: string, copy: () => Promise<unknown>) {
     setBusy(true);
-    try { await withoutPwaReload(async () => {
-      if (copy) { await copy(); setStaged(true); }
-      setPreview(await api.inspectRestore(passphrase));
-      await load();
-    }); } catch (err) { notify.error(err, "Couldn't read the backup"); setSent(null); } finally { setBusy(false); }
+    setRestoreError("");
+    try {
+      await withoutPwaReload(copy);
+      setStagedArchive(label);
+    } catch (error) {
+      setRestoreError(error instanceof Error ? error.message : "Could not prepare the selected archive.");
+    } finally {
+      setSent(null);
+      setBusy(false);
+    }
+  }
+
+  async function verify() {
+    if (busy || !passphrase) return;
+    setBusy(true);
+    setRestoreError("");
+    try {
+      setPreview(await withoutPwaReload(() => api.inspectRestore(passphrase)));
+      setTyped("");
+    } catch (error) {
+      setRestoreError(error instanceof Error ? error.message : "Could not verify the archive.");
+    } finally {
+      setBusy(false);
+    }
   }
   async function replace() {
-    if (!preview) return;
+    if (!preview || !passphrase || typed !== preview.confirmName || busy) return;
     if (!(await confirm({ title: `Replace ${preview.confirmName}?`, description: preview.configurationOnly
       ? "This restores the instance configuration and administrator credentials. The archive does not supply workload data. Stackport restarts and keeps a copy of the current database."
-      : `This instance's settings, secrets and password are replaced by ${preview.source.instance.name}'s, and its ${preview.projects.length} project${preview.projects.length === 1 ? "" : "s"} are brought back. Stackport restarts. The current database is kept on the host.`, confirmLabel: "Replace this instance", destructive: true }))) return;
+      : `This instance's settings, secrets and password are replaced by ${preview.source.instance.name}'s, and its ${preview.projects.length} project${preview.projects.length === 1 ? "" : "s"} are brought back. Stackport restarts. The current database is kept on the host.`, confirmLabel: mode === "clone" ? "Replace with clone" : "Recover this instance", destructive: true }))) return;
     setBusy(true);
-    try { await withoutPwaReload(async () => { await api.confirmRestore({ previewId: preview.previewId, passphrase, mode, confirm: typed }); setPreview(null); await load(); }); }
+    setRestoreError("");
+    try { await withoutPwaReload(async () => {
+      await api.confirmRestore({ previewId: preview.previewId, passphrase, mode, confirm: typed });
+      setReplacing(true);
+      setPreview(null);
+      setStagedArchive(null);
+      setPassphrase("");
+      await load();
+    }); }
     catch (err) {
-      if (err instanceof ApiError && err.code === "stale-preview") { setPreview(null); setStaged(false); setTyped(""); await load(); }
-      notify.error(err, "Couldn't start the restore");
+      if (err instanceof ApiError && err.code === "stale-preview") { setPreview(null); setTyped(""); await load(); }
+      setRestoreError(err instanceof Error ? err.message : "Could not start the restore.");
     } finally { setBusy(false); }
   }
   async function bringBack() {
@@ -158,81 +167,119 @@ function RestoreCard({ showProviders }: { showProviders: () => void }) {
   }
   async function cancel() {
     if (!(await confirm({ title: "Cancel this restore?", description: "The uploaded backup is removed from this instance.", confirmLabel: "Cancel restore", destructive: true }))) return;
-    try { await api.cancelRestore(); setPreview(null); setSent(null); setStaged(false); setPassphrase(""); await load(); } catch (err) { notify.error(err, "Couldn't cancel"); }
+    setBusy(true);
+    try {
+      await api.cancelRestore();
+      setPreview(null);
+      setSent(null);
+      setStagedArchive(null);
+      setPassphrase("");
+      setTyped("");
+      setMode("recover");
+      setRestoreError("");
+      await load();
+    } catch (error) { notify.error(error, "Could not cancel the restore"); }
+    finally { setBusy(false); }
   }
 
   const plan = status?.plan ?? null;
   const finish = status?.finish ?? null;
   const hostDone = !!plan && !offline && status?.host.state === "done";
   const hostFailed = status?.host.state === "failed";
+  const step = preview ? "Review the recovery plan" : stagedArchive || status?.preview ? "Unlock the selected archive" : "Choose an archive";
+
+  useEffect(() => { stepHeading.current?.focus(); }, [step]);
 
   return (
     <div className="card mb-0!">
       <div className="card-title"><Upload size={13} />Restore backup</div>
       <Stack gap={4}>
-        {!plan && !finish ? (
+        {!plan && !finish && !replacing ? (
           <>
-            <Prose>Select an encrypted configuration or full backup. Stackport checks the archive before you confirm what to restore.</Prose>
-            {!preview && !status?.preview && (
+            <h3 ref={stepHeading} tabIndex={-1} className="text-sm font-semibold outline-none">{step}</h3>
+            {!status ? (
+              offline ? <div className="backup-actions">
+                <Alert variant="destructive"><AlertDescription>Could not read the restore status.</AlertDescription></Alert>
+                <Button type="button" variant="outline" onClick={() => void load()}>Retry</Button>
+              </div> : <p role="status" className="text-sm">Loading restore status…</p>
+            ) : !preview && !(stagedArchive || status.preview) ? (
               <Stack gap={3}>
-                <BackupPassphrase value={passphrase} onChange={setPassphrase} />
-                {staged ? <div className="flex flex-wrap gap-2">
-                  <Button type="button" disabled={busy || !passphrase} onClick={() => void send()}>Check staged backup</Button>
-                  <Button type="button" variant="outline" disabled={busy} onClick={() => { setStaged(false); setSent(null); }}>Choose another backup</Button>
-                </div> : <BackupRestoreSources busy={busy} canCheck={!!passphrase} stage={send} showProviders={showProviders}
-                  upload={(file) => { setFileSize(file.size); setSent(0); return upload(file, setSent); }} />}
-                {sent !== null && <Hint>{bytes(sent)} of {bytes(fileSize)}</Hint>}
-                {busy && <Hint>Preparing and checking the archive. Large backups can take a while.</Hint>}
+                <Prose>Choose an encrypted .spbackup file, a backup stored on this instance, or an offsite archive.</Prose>
+                <BackupRestoreSources busy={busy} stage={stage} showProviders={showProviders}
+                  upload={(file) => { setFileSize(file.size); setSent(0); return upload(file, setSent); }} />
+                {sent !== null && <p role="status" className="text-sm">Uploaded {formatBytes(sent)} of {formatBytes(fileSize)}</p>}
+                {busy && <p role="status" className="text-sm">Preparing the selected archive…</p>}
+                {restoreError && <Alert variant="destructive"><AlertDescription>{restoreError}</AlertDescription></Alert>}
               </Stack>
-            )}
-            {!preview && status?.preview && (
-              <Alert><AlertDescription>A backup is staged. Enter its passphrase to check it, or discard it.
-                <div className="mt-2 flex flex-wrap gap-2"><BackupPassphrase value={passphrase} onChange={setPassphrase} />
-                  <Button type="button" size="sm" disabled={busy || !passphrase} onClick={() => void send()}>Check staged backup</Button>
-                  <Button type="button" size="sm" variant="outline" onClick={() => void cancel()}>Cancel</Button></div></AlertDescription></Alert>
-            )}
-            {preview && (
+            ) : !preview ? (
+              <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); void verify(); }}>
+                <Hint>Selected archive <strong className="break-all">{stagedArchive ?? "Backup staged on this instance"}</strong></Hint>
+                <BackupPassphrase value={passphrase} onChange={setPassphrase} />
+                {restoreError && <Alert variant="destructive"><AlertDescription>{restoreError}</AlertDescription></Alert>}
+                <div className="backup-actions">
+                  <Button type="submit" disabled={busy || !passphrase}>
+                    {busy && <Loader size={13} className="spin" />} {busy ? "Verifying archive…" : "Unlock and verify"}
+                  </Button>
+                  <Button type="button" variant="outline" disabled={busy} onClick={() => void cancel()}>Choose another backup</Button>
+                </div>
+              </form>
+            ) : (
               <Stack gap={3}>
-                <div className="text-sm">
+                <div className="text-sm break-words">
                   From <strong>{preview.source.instance.name}</strong>, made {new Date(preview.source.createdAt).toLocaleString()} (Stackport {preview.source.stackportVersion}).
                 </div>
                 {preview.findings.map((finding, index) => <Alert key={index} variant={finding.level === "error" ? "destructive" : "default"}><TriangleAlert size={14} /><AlertDescription>{finding.message}</AlertDescription></Alert>)}
-                {preview.configurationOnly ? <Hint>This archive restores configuration and contains no workload data.</Hint> : <div>
-                  <div className="mb-1 text-xs font-medium">{preview.projects.length} project{preview.projects.length === 1 ? "" : "s"} to bring back</div>
-                  <ul className="text-xs text-[var(--dim)]">
-                    {preview.projects.map((project) => <li key={project.id}>{project.name} — {bytes(project.size)}{project.hostnames.length ? `, ${project.hostnames.join(", ")}` : ""}{project.wasRunning ? ", was running" : ", was stopped"}</li>)}
+                {preview.configurationOnly ? <Hint>This archive contains instance configuration. Workload data needs its own backup.</Hint> : <div>
+                  <div className="mb-1 text-xs font-medium">{preview.projects.length} project{preview.projects.length === 1 ? "" : "s"} in this archive</div>
+                  <ul className="break-words text-xs text-[var(--dim)]">
+                    {preview.projects.map((project) => <li key={project.id}>{project.name} · {formatBytes(project.size)}{project.hostnames.length ? `, ${project.hostnames.join(", ")}` : ""}{project.wasRunning ? ", was running" : ", was stopped"}</li>)}
                   </ul>
                 </div>}
+                <fieldset disabled={busy} className="grid min-w-0 gap-2">
+                  <legend className="mb-2 text-sm font-semibold">Recovery mode</legend>
+                  <label className="flex items-start gap-3 rounded border border-border p-3 text-sm">
+                    <input type="radio" name="restore-mode" value="recover" checked={mode === "recover"} onChange={() => setMode("recover")} />
+                    <span><strong>Recover the same instance</strong><br />Keeps the backup's instance identity. Starts recovered projects that were running.</span>
+                  </label>
+                  <label className="flex items-start gap-3 rounded border border-border p-3 text-sm">
+                    <input type="radio" name="restore-mode" value="clone" checked={mode === "clone"} onChange={() => setMode("clone")} />
+                    <span><strong>Clone as a new instance</strong><br />Creates a new identity, disables automation, and keeps recovered projects paused.</span>
+                  </label>
+                </fieldset>
                 <Alert><TriangleAlert size={14} /><AlertDescription>
-                  <strong>Settings, secrets and the administrator password on {preview.current.name ?? "this instance"} will be replaced.</strong> The old database is kept on the host. The archive excludes {preview.notCarried.join(", ")}.
+                  <strong>Settings, secrets and the administrator password on {preview.current.name ?? "this instance"} will be replaced.</strong> Stackport keeps the previous database on the host.
+                  {preview.notCarried.length > 0 && ` The archive excludes ${preview.notCarried.join(", ")}.`}
                 </AlertDescription></Alert>
-                <div className="flex flex-wrap items-end gap-3">
-                  <Field label="Restore as" htmlFor="restore-mode" hint={mode === "recover" ? "The same instance on a new host: keeps its identity, and starts the projects that were running." : "A new instance: new identity, automation off, projects stay paused."}>
-                    <AppSelect value={mode} onValueChange={(value) => setMode(value as "recover" | "clone")} options={[{ value: "recover", label: "Recover (same instance, new host)" }, { value: "clone", label: "Clone (new instance)" }]} />
+                <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); void replace(); }}>
+                  <Field label={`Type ${preview.confirmName} to confirm`} htmlFor="restore-confirm">
+                    <Input id="restore-confirm" value={typed} onChange={(event) => setTyped(event.target.value)} autoComplete="off" />
                   </Field>
-                  <Field label={`Type ${preview.confirmName} to confirm`} htmlFor="restore-confirm"><Input id="restore-confirm" value={typed} onChange={(event) => setTyped(event.target.value)} /></Field>
-                  <BackupPassphrase value={passphrase} onChange={setPassphrase} />
-                  <Button type="button" variant="destructive" disabled={busy || typed !== preview.confirmName || !passphrase} onClick={() => void replace()}>{busy && <Loader size={13} className="spin" />}Replace this instance</Button>
-                  <Button type="button" variant="outline" onClick={() => void cancel()}>Cancel</Button>
-                </div>
+                  {restoreError && <Alert variant="destructive"><AlertDescription>{restoreError}</AlertDescription></Alert>}
+                  <div className="backup-actions">
+                    <Button type="submit" variant="destructive" disabled={busy || typed !== preview.confirmName || !passphrase}>
+                      {busy && <Loader size={13} className="spin" />} Replace this instance
+                    </Button>
+                    <Button type="button" variant="outline" disabled={busy} onClick={() => void cancel()}>Discard staged backup</Button>
+                  </div>
+                </form>
               </Stack>
             )}
           </>
         ) : (
           <Stack gap={3}>
             <div className="text-sm">{plan ? <>Restoring <strong>{plan.source.name}</strong> ({plan.mode}).</> : "The projects of the restored backup."}</div>
-            {status?.host.state === "running" || offline ? (
+            {status?.host.state === "running" || replacing || offline ? (
               <Alert><Loader size={14} className="spin" /><AlertDescription>Replacing this instance. Stackport stops and starts again, and the page reconnects by itself; you will sign in with the backup's administrator password.</AlertDescription></Alert>
             ) : hostFailed ? (
-              <Alert variant="destructive"><TriangleAlert size={14} /><AlertDescription>The host restore failed; this instance is unchanged.<pre className="mt-2 max-h-60 overflow-auto text-xs">{status?.host.output}</pre>
+              <Alert variant="destructive"><TriangleAlert size={14} /><AlertDescription>The host restore failed.<pre className="mt-2 max-h-60 overflow-auto text-xs">{status?.host.output}</pre>
                 <Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => void cancel()}>Discard the backup</Button></AlertDescription></Alert>
             ) : null}
             {plan && !plan.configurationOnly && hostDone && !finish?.running && (
-              <div className="flex flex-wrap items-end gap-3">
+              <div className="grid gap-3">
                 <Alert><CheckCircle2 size={14} /><AlertDescription>{finish ? "Some projects or routes need another attempt. Verified imports are kept, and completed projects are skipped." : <>The instance is restored. Its {plan.projects.length} project{plan.projects.length === 1 ? "" : "s"} still need to be brought back; their data is read from the uploaded backup, which needs the passphrase once more.</>}</AlertDescription></Alert>
                 <BackupPassphrase value={passphrase} onChange={setPassphrase} />
-                <Button type="button" disabled={busy || !passphrase} onClick={() => void bringBack()}>{busy && <Loader size={13} className="spin" />}Bring the projects back</Button>
-                <Button type="button" variant="outline" onClick={() => void cancel()}>Skip the projects</Button>
+                <div className="backup-actions"><Button type="button" disabled={busy || !passphrase} onClick={() => void bringBack()}>{busy && <Loader size={13} className="spin" />}Bring the projects back</Button>
+                <Button type="button" variant="outline" onClick={() => void cancel()}>Skip the projects</Button></div>
               </div>
             )}
             {finish && (
@@ -248,7 +295,7 @@ function RestoreCard({ showProviders }: { showProviders: () => void }) {
               </ul>
             )}
             {!plan && finish?.finished && <div><Hint>Restore completed.</Hint><Button type="button" variant="outline" size="sm"
-              onClick={() => void api.cancelRestore().then(() => { setPassphrase(""); setStaged(false); setSent(null); return load(); }).catch((error) => notify.error(error, "Could not reset restore"))}>Restore another backup</Button></div>}
+              onClick={() => void api.cancelRestore().then(() => { setPassphrase(""); setStagedArchive(null); setSent(null); return load(); }).catch((error) => notify.error(error, "Could not reset restore"))}>Restore another backup</Button></div>}
           </Stack>
         )}
       </Stack>
@@ -256,28 +303,48 @@ function RestoreCard({ showProviders }: { showProviders: () => void }) {
   );
 }
 
-/** Settings > Backup: scheduled archives, manual full backups, and full restores. */
+const backupViews = [
+  { id: "overview", label: "Overview" },
+  { id: "schedules", label: "Schedules" },
+  { id: "destinations", label: "Destinations" },
+  { id: "archives", label: "Archives" },
+] as const;
+
 export default function BackupSection() {
   const [params, setParams] = useSearchParams();
-  const tab = params.get("backupTab") ?? "automatic";
-  const setTab = (value: string) => setParams((previous) => {
-    const next = new URLSearchParams(previous);
-    next.set("backupTab", value);
-    return next;
-  }, { replace: true });
-  const showProviders = () => setTab("external");
+  const requested = params.get("backupTab");
+  const view = requested === "automatic" ? "schedules" : requested === "external" ? "destinations" : requested ?? "overview";
+
+  function viewHref(next: string) {
+    const search = new URLSearchParams(params);
+    if (next === "overview") search.delete("backupTab");
+    else search.set("backupTab", next);
+    return { search: search.toString() };
+  }
+
+  const show = (next: string) => setParams(viewHref(next).search);
+
   return (
-    <Tabs value={["manual", "automatic", "external", "restore"].includes(tab) ? tab : "automatic"} onValueChange={setTab}>
-      <TabsList aria-label="Backup settings" className="grid! h-auto! w-full! grid-cols-2 gap-1 sm:w-fit! sm:grid-cols-4">
-        <TabsTrigger className="min-h-8" value="automatic">Automatic backup</TabsTrigger>
-        <TabsTrigger className="min-h-8" value="external">External providers</TabsTrigger>
-        <TabsTrigger className="min-h-8" value="manual">Manual backup</TabsTrigger>
-        <TabsTrigger className="min-h-8" value="restore">Restore</TabsTrigger>
-      </TabsList>
-      <TabsContent value="manual"><FullBackupCard /></TabsContent>
-      <TabsContent value="automatic"><ScheduledBackups showProviders={showProviders} /></TabsContent>
-      <TabsContent value="external"><ExternalBackupProviders /></TabsContent>
-      <TabsContent value="restore"><RestoreCard showProviders={showProviders} /></TabsContent>
-    </Tabs>
+    <div className="backup-workspace">
+      <div className="backup-actions">
+        <Button asChild variant={view === "manual" ? "outline" : "default"}>
+          <Link to={viewHref("manual")} aria-current={view === "manual" ? "page" : undefined}><Archive size={14} />Back up now</Link>
+        </Button>
+        <Button asChild variant="outline">
+          <Link to={viewHref("restore")} aria-current={view === "restore" ? "page" : undefined}><Upload size={14} />Restore</Link>
+        </Button>
+      </div>
+      <nav aria-label="Backup sections">
+        {backupViews.map(({ id, label }) => (
+          <Link to={viewHref(id)} key={id} aria-current={view === id ? "page" : undefined}>{label}</Link>
+        ))}
+      </nav>
+      {view === "schedules" ? <ScheduledBackups />
+        : view === "destinations" ? <ExternalBackupProviders />
+          : view === "archives" ? <BackupArchives />
+            : view === "manual" ? <BackupNow showArchives={() => show("archives")} />
+              : view === "restore" ? <RestoreCard showProviders={() => show("destinations")} />
+                : <BackupOverview />}
+    </div>
   );
 }

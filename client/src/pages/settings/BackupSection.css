@@ -1,0 +1,41 @@
+.backup-workspace > nav,
+.backup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.backup-workspace > nav {
+  margin-block: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.backup-workspace > nav a {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 10px;
+  border-radius: var(--radius);
+  color: var(--dim);
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.backup-workspace > nav a:hover,
+.backup-workspace > nav a[aria-current="page"] {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.backup-workspace > nav a[aria-current="page"] {
+  box-shadow: inset 0 -2px var(--brand);
+}
+
+@media (max-width: 760px) {
+  .backup-workspace > nav a,
+  .backup-workspace [data-slot="button"] { min-height: 44px; }
+
+  .backup-workspace > nav { gap: 4px; }
+  .backup-workspace > nav a { padding-inline: 7px; }
+}

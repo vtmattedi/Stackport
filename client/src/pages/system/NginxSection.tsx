@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { AlertCircle, ExternalLink, Eye, FileText, Layers, Loader, RefreshCw, RotateCw, Save, Settings } from "lucide-react";
 import { api, ApiError } from "../../api/client";
 import type { NginxDocument, NginxDocumentKind } from "../../api/types";
+import { AppSelect } from "../../components/AppSelect";
 import { Disclosure } from "../../components/Disclosure";
 import { ListFilter } from "../../components/ListFilter";
 import NginxCode from "../../components/NginxCode";
@@ -21,6 +22,12 @@ import { OutputBlock } from "./OutputBlock";
 import styles from "../System.module.scss";
 
 const NGINX_DOC_KEY = "stackport_system_nginx_doc";
+const DOCUMENTS = [
+  { value: "generated", label: "Generated", icon: Eye, title: "Inspect generated sites-available/default" },
+  { value: "failed", label: "Failed", icon: AlertCircle, title: "Inspect the last generated config that failed validation or reload" },
+  { value: "general", label: "General", icon: Settings, title: "Edit the general config template" },
+  { value: "project", label: "Project", icon: FileText, title: "Edit the per-project block template" },
+] as const;
 
 function readDocumentKind(): NginxDocumentKind {
   try {
@@ -34,49 +41,58 @@ function readDocumentKind(): NginxDocumentKind {
   }
 }
 
-/** Host > Nginx: what is published through it, whether the last config applied, and (folded away) the files. */
+/** Published routes and configuration operations. */
 export function NginxSection() {
   const { system: data, projects, refreshSystem: refresh, applyNginx } = useSystem();
+  const [params] = useSearchParams();
+  const configView = params.get("view") === "config";
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | "attention" | "none">("all");
   const nginx = data?.nginx;
   const layer = nginx?.layer;
+  const documents = DOCUMENTS.filter(({ value }) => value !== "failed" || layer?.failedConfigExists);
 
   const [docKind, setDocKind] = useState<NginxDocumentKind>(() => readDocumentKind());
   const [filesOpen, setFilesOpen] = useState(false);
   const [doc, setDoc] = useState<NginxDocument | null>(null);
   const [docDraft, setDocDraft] = useState("");
   const [loadingDoc, setLoadingDoc] = useState(false);
+  const docRequest = useRef(0);
   const [savingDoc, setSavingDoc] = useState(false);
   const [docResult, setDocResult] = useState<{ ok: boolean; output: string } | null>(null);
   const [reloading, setReloading] = useState(false);
   const [applying, setApplying] = useState(false);
-  const [reloadResult, setReloadResult] = useState<{ ok: boolean; output: string } | null>(null);
+  const [result, setResult] = useState<{ heading: string; ok: boolean; output: string } | null>(null);
 
   useEffect(() => {
     try { localStorage.setItem(NGINX_DOC_KEY, docKind); } catch { /* a remembered tab is a convenience */ }
   }, [docKind]);
 
   useEffect(() => {
-    if (filesOpen) void loadDocument(docKind);
+    if (configView && filesOpen) void loadDocument(docKind);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reload when the file kind changes or the editor is opened
-  }, [docKind, filesOpen]);
+  }, [docKind, configView, filesOpen]);
 
   useEffect(() => {
     if (docKind === "failed" && layer && !layer.failedConfigExists) setDocKind("generated");
   }, [layer, docKind]);
 
   async function loadDocument(kind: NginxDocumentKind = docKind) {
+    const request = ++docRequest.current;
     setLoadingDoc(true);
+    setDoc(null);
+    setDocDraft("");
     setDocResult(null);
     try {
       const document = await api.getNginxDocument(kind);
+      if (request !== docRequest.current) return;
       setDoc(document);
       setDocDraft(document.content);
     } catch (err) {
+      if (request !== docRequest.current) return;
       setDocResult({ ok: false, output: err instanceof ApiError ? err.message : "Failed to load nginx file" });
     } finally {
-      setLoadingDoc(false);
+      if (request === docRequest.current) setLoadingDoc(false);
     }
   }
 
@@ -86,7 +102,7 @@ export function NginxSection() {
     setSavingDoc(true);
     setApplying(true);
     setDocResult(null);
-    setReloadResult(null);
+    setResult(null);
     try {
       const document = await api.updateNginxTemplate(docKind, docDraft);
       setDoc(document);
@@ -94,10 +110,9 @@ export function NginxSection() {
       notify.success(`Saved ${document.path}.`, { id: toastId });
       const final = await applyNginx();
       const ok = final?.ok ?? false;
-      setDocResult({ ok, output: `Saved ${document.path}` });
-      setReloadResult({ ok, output: [`saved: ${document.path}`, final?.log ?? ""].filter(Boolean).join("\n") });
+      setResult({ heading: ok ? "Template saved and applied" : "Template saved. Apply failed.", ok,
+        output: [`Saved ${document.path}`, final?.log ?? ""].filter(Boolean).join("\n") });
       refresh();
-      void loadDocument("generated");
     } catch (err) {
       const message = err instanceof ApiError ? err.message : "Failed to save nginx template";
       setDocResult({ ok: false, output: message });
@@ -111,10 +126,10 @@ export function NginxSection() {
   async function reload() {
     const toastId = notify.loading("Reloading nginx...");
     setReloading(true);
-    setReloadResult(null);
+    setResult(null);
     try {
       const result = await api.reloadNginx();
-      setReloadResult(result);
+      setResult({ ...result, heading: result.ok ? "Current config reloaded" : result.validationOk ? "Validation passed. Reload failed." : "Current config failed validation" });
       if (result.ok) {
         notify.success("Nginx reloaded.", { id: toastId });
         refresh();
@@ -122,7 +137,7 @@ export function NginxSection() {
         notify.error(new Error(result.output || "Reload failed"), "Nginx reload failed", { id: toastId });
       }
     } catch (err) {
-      setReloadResult({ ok: false, output: err instanceof ApiError ? err.message : "Reload failed" });
+      setResult({ heading: "Reload failed", ok: false, output: err instanceof ApiError ? err.message : "Reload failed" });
       notify.error(err, "Nginx reload failed", { id: toastId });
     } finally {
       setReloading(false);
@@ -131,10 +146,11 @@ export function NginxSection() {
 
   async function apply() {
     setApplying(true);
-    setReloadResult(null);
+    setResult(null);
     try {
       const final = await applyNginx();
-      setReloadResult(final ? { ok: final.ok ?? false, output: final.log } : { ok: false, output: "Apply failed" });
+      setResult({ heading: final?.ok ? "Config generated and applied" : "Generate and apply failed", ok: !!final?.ok,
+        output: final?.log || "No operation output was returned." });
       refresh();
       if (docKind === "generated" && filesOpen) void loadDocument("generated");
     } finally {
@@ -150,7 +166,7 @@ export function NginxSection() {
   const certificateOf = (domain: string): "valid" | "attention" | "none" => {
     const entry = certificates.get(domain);
     if (!entry || !entry.hasCertificate) return "none";
-    return entry.status === "expired" || entry.status === "expiring" ? "attention" : "valid";
+    return entry.status === "valid" ? "valid" : "attention";
   };
   const needle = query.trim().toLowerCase();
   const shownRoutes = routes.filter((route) =>
@@ -170,18 +186,6 @@ export function NginxSection() {
           </>
         )}
         description="Runs in the stackport-nginx container and routes every project's hostnames."
-        actions={nginx?.available && (
-          <>
-            <Button type="button" variant="outline" size="xs" onClick={() => void apply()} disabled={applying || reloading} title="Generate the config from the projects, check it, and reload">
-              {applying ? <Loader size={12} className="spin" /> : <FileText size={12} />}
-              Apply
-            </Button>
-            <Button type="button" variant="outline" size="xs" onClick={() => void reload()} disabled={reloading || applying} title="Reload nginx with the config it has">
-              {reloading ? <Loader size={12} className="spin" /> : <RotateCw size={12} />}
-              Reload
-            </Button>
-          </>
-        )}
       />
       {!nginx ? (
         <Loader size={14} className="spin" />
@@ -189,12 +193,16 @@ export function NginxSection() {
         <ServiceError service="Nginx" reason={nginx.reason} />
       ) : (
         <Stack gap={4}>
-          {layer && (
+          <nav className="form-actions" aria-label="Nginx views">
+            <Button asChild variant={configView ? "outline" : "secondary"} size="sm"><Link to="/host/nginx" aria-current={configView ? undefined : "page"}>Routes</Link></Button>
+            <Button asChild variant={configView ? "secondary" : "outline"} size="sm"><Link to="/host/nginx?view=config" aria-current={configView ? "page" : undefined}>Config &amp; reload</Link></Button>
+          </nav>
+          {!configView && layer && (
             <div className="card mb-0!">
               <div className="card-title">Published routes<span className="ml-2 font-normal normal-case">{routes.length}</span></div>
               <Stack gap={3}>
                 {routes.length === 0 ? (
-                  <Hint>No hostname is routed to a project yet. Add one on a project's Domains tab.</Hint>
+                  <Hint>No hostname is routed to a project yet. Add one under HTTP hostnames in a project.</Hint>
                 ) : (
                   <>
                     <ListFilter
@@ -214,7 +222,7 @@ export function NginxSection() {
                       <Hint>No route matches.</Hint>
                     ) : (
                       <div className="table-wrap">
-                        <table>
+                        <table role="table" className="record-table">
                           <thead><tr><th>Hostname</th><th>Project</th><th>Goes to</th><th>Certificate</th></tr></thead>
                           <tbody>
                             {shownRoutes.map((route) => {
@@ -223,14 +231,14 @@ export function NginxSection() {
                               return (
                                 <tr key={`${route.project}:${route.domain}:${route.port}`}>
                                   <td className="mono">
-                                    <a href={`${cert === "valid" ? "https" : "http"}://${route.domain}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1" title="Open this hostname in a new tab">
+                                    <a href={`${cert === "none" ? "http" : "https"}://${route.domain}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 wrap-anywhere" title="Open this hostname in a new tab">
                                       {route.domain}<ExternalLink size={11} />
                                     </a>
                                   </td>
-                                  <td>{project ? <Link to={`/projects/${project.id}/domains`} title="Open the project's Domains tab">{route.project}</Link> : route.project}</td>
-                                  <td className="mono">{route.service}:{route.port}</td>
-                                  <td>
-                                    <Link to="/host/certbot" title="See it on Host > Certbot">
+                                  <td data-label="Project">{project ? <Link to={`/projects/${project.id}/domains`} title="Open the project's HTTP hostnames">{route.project}</Link> : route.project}</td>
+                                  <td data-label="Goes to" className="mono">{route.service}:{route.port}</td>
+                                  <td data-label="Certificate">
+                                    <Link to={`/host/certbot?q=${encodeURIComponent(route.domain)}`} title="See it on Host > Certificates">
                                       <Badge variant="outline" className={cert === "valid" ? "border-[var(--success)] text-[var(--success)]" : cert === "attention" ? "border-[var(--warning,#d29922)] text-[var(--warning,#d29922)]" : "text-[var(--dim)]"}>
                                         {cert === "valid" ? "valid" : cert === "attention" ? "needs attention" : "none"}
                                       </Badge>
@@ -247,16 +255,37 @@ export function NginxSection() {
                 )}
                 <Hint>
                   {layer.app.enabled && layer.app.domain
-                    ? <>Stackport itself is served at <span className="mono">{layer.app.domain}</span>{layer.app.useSsl ? " over HTTPS" : " over plain HTTP"}. Change it in <Link to="/settings/domains">Settings &gt; Domains</Link>.</>
-                    : <>Stackport itself is not served on a hostname. Set one up in <Link to="/settings/domains">Settings &gt; Domains</Link>.</>}
+                    ? <>Stackport itself is served at <span className="mono">{layer.app.domain}</span>{layer.app.useSsl ? " over HTTPS" : " over plain HTTP"}. Change it under <Link to="/settings/access">Instance access</Link>.</>
+                    : <>Set a hostname for the Stackport console under <Link to="/settings/access">Instance access</Link>.</>}
                 </Hint>
               </Stack>
             </div>
           )}
 
-          <div className="card mb-0!">
-            <div className="card-title">Config</div>
+          {!configView && !layer && <Hint>Published routes are unavailable.</Hint>}
+
+          {configView && <>
+          <section className="card mb-0!" aria-labelledby="nginx-config-heading">
+            <h3 className="card-title" id="nginx-config-heading">Config &amp; reload</h3>
             <Stack gap={3}>
+              <div className="form-fields">
+                <Stack gap={2}>
+                  <Hint>Build a config from Stackport's routes and templates, validate it, then reload Nginx.</Hint>
+                  <div className="form-actions"><Button type="button" size="sm" onClick={() => void apply()} disabled={applying || reloading}>
+                    {applying ? <Loader size={13} className="spin" /> : <FileText size={13} />} Generate and apply
+                  </Button></div>
+                </Stack>
+                <Stack gap={2}>
+                  <Hint>Validate and reload the installed file.</Hint>
+                  <div className="form-actions"><Button type="button" variant="outline" size="sm" onClick={() => void reload()} disabled={reloading || applying || !layer?.exists}>
+                    {reloading ? <Loader size={13} className="spin" /> : <RotateCw size={13} />} Reload current config
+                  </Button></div>
+                </Stack>
+              </div>
+              {result && <div role="status">
+                <p className="text-sm font-medium mb-2">{result.heading}</p>
+                <OutputBlock output={result.output} ok={result.ok} onDismiss={() => setResult(null)} />
+              </div>}
               <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                 {applied
                   ? <StatusChip ok={layer!.lastOperation!.ok} labels={["last apply worked", "last apply failed"]} />
@@ -264,22 +293,21 @@ export function NginxSection() {
                 {layer?.lastOperation && (
                   <span className="text-xs text-[var(--dim)]">{formatShortDateTime(layer.lastOperation.updatedAt)} · {layer.lastOperation.restartCount} {layer.lastOperation.restartCount === 1 ? "restart" : "restarts"}</span>
                 )}
-                {nginx.configTest && (applied || nginx.configTest.ok) && <StatusChip ok={nginx.configTest.ok} labels={["config test passes", "config test fails"]} />}
+                {nginx.configTest && <StatusChip ok={nginx.configTest.ok} labels={["installed config validates", "installed config fails validation"]} />}
               </div>
-              {!applied && <Hint>Nothing has been generated since Stackport started. Apply builds the config from the projects, checks it, and reloads Nginx.</Hint>}
+              {!applied && <Hint>No apply result recorded yet.</Hint>}
               {layer?.lastOperation?.output && (
-                <Disclosure title="Output of the last apply" meta={layer.lastOperation.ok ? undefined : "failed"}>
+                <Disclosure title="Last apply output" meta={layer.lastOperation.ok ? undefined : "failed"}>
                   <pre className={`output-block${layer.lastOperation.ok ? "" : " output-stderr"}`} style={{ fontSize: "0.76em" }}>{layer.lastOperation.output}</pre>
                 </Disclosure>
               )}
-              {nginx.configTest?.output && applied && (
-                <Disclosure title="Output of the config test">
+              {nginx.configTest?.output && (
+                <Disclosure title="Installed config validation output">
                   <pre className="output-block" style={{ fontSize: "0.78em" }}>{nginx.configTest.output}</pre>
                 </Disclosure>
               )}
-              {reloadResult && <OutputBlock output={reloadResult.output} ok={reloadResult.ok} onDismiss={() => setReloadResult(null)} />}
             </Stack>
-          </div>
+          </section>
 
           {layer && (
             <Disclosure title="Where the files are" meta="paths and backups">
@@ -299,29 +327,32 @@ export function NginxSection() {
             </Disclosure>
           )}
 
-          <Disclosure title="Nginx files" meta={docKind} open={filesOpen} onOpenChange={setFilesOpen}>
+          <Disclosure title="Inspect config files and templates" meta={docKind} open={filesOpen} onOpenChange={setFilesOpen}>
             <Stack gap={3}>
               <Prose>Look at what was generated, or edit the templates the config is generated from. Saving a template applies it.</Prose>
               <div className={styles.nginxDocHeader}>
-                <Tabs value={docKind} onValueChange={(value) => setDocKind(value as NginxDocumentKind)}>
-                  <TabsList className={styles.nginxDocTabs}>
-                    <TabsTrigger value="generated" title="Inspect generated sites-available/default"><Eye size={12} />Generated</TabsTrigger>
-                    {layer?.failedConfigExists && (
-                      <TabsTrigger value="failed" className={styles.failedDocTab} title="Inspect the last generated config that failed validation or reload"><AlertCircle size={12} />Failed</TabsTrigger>
-                    )}
-                    <TabsTrigger value="general" title="Edit the general config template"><Settings size={12} />General</TabsTrigger>
-                    <TabsTrigger value="project" title="Edit the per-project block template"><FileText size={12} />Project</TabsTrigger>
+                <div className={styles.nginxDocPicker}>
+                  <label htmlFor="nginx-document-kind">File to view</label>
+                  <AppSelect id="nginx-document-kind" value={docKind} onValueChange={(value) => setDocKind(value as NginxDocumentKind)} options={documents} disabled={savingDoc} />
+                </div>
+                <Tabs className={styles.nginxDocTabs} value={docKind} onValueChange={(value) => setDocKind(value as NginxDocumentKind)}>
+                  <TabsList aria-label="Nginx files">
+                    {documents.map(({ value, label, icon: Icon, title }) => (
+                      <TabsTrigger key={value} value={value} className={value === "failed" ? styles.failedDocTab : undefined} title={title} disabled={savingDoc}>
+                        <Icon size={12} />{label}
+                      </TabsTrigger>
+                    ))}
                   </TabsList>
                 </Tabs>
-                <div className="row-actions">
-                  <Button type="button" variant="outline" size="xs" onClick={() => void loadDocument()} disabled={loadingDoc} title="Reload file content">
+                <div className="form-actions">
+                  <Button type="button" variant="outline" size="xs" onClick={() => void loadDocument()} disabled={loadingDoc || savingDoc}>
                     {loadingDoc ? <Loader size={12} className="spin" /> : <RefreshCw size={12} />}
-                    Reload
+                    Refresh file
                   </Button>
                   {doc?.editable && (
-                    <Button type="button" variant="outline" size="xs" onClick={() => void saveTemplate()} disabled={savingDoc || docDraft === doc.content} title="Save template">
+                    <Button type="button" variant="outline" size="xs" onClick={() => void saveTemplate()} disabled={savingDoc || applying || reloading || docDraft === doc.content}>
                       {savingDoc ? <Loader size={12} className="spin" /> : <Save size={12} />}
-                      Save
+                      Save and apply
                     </Button>
                   )}
                 </div>
@@ -341,6 +372,7 @@ export function NginxSection() {
               {docResult && <OutputBlock output={docResult.output} ok={docResult.ok} onDismiss={() => setDocResult(null)} />}
             </Stack>
           </Disclosure>
+          </>}
         </Stack>
       )}
     </>

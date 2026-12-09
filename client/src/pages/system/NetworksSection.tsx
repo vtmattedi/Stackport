@@ -4,10 +4,11 @@ import { useQuery } from "@tanstack/react-query";
 import { AlertCircle, Loader, Network, RefreshCw, Trash2 } from "lucide-react";
 import { api } from "../../api/client";
 import type { DockerNetworkInfo, NetworkOwnerKind, NetworkRemoval } from "../../api/types";
+import { AppSelect } from "../../components/AppSelect";
 import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
 import { Checkbox } from "../../components/ui/checkbox";
-import { CheckRow } from "../../components/ui/field";
+import { CheckRow, Field } from "../../components/ui/field";
 import { Disclosure } from "../../components/Disclosure";
 import { Stack } from "../../components/ui/stack";
 import { Hint, Prose } from "../../components/ui/text";
@@ -27,10 +28,13 @@ const KIND_LABEL: Record<NetworkOwnerKind, string> = {
 };
 
 const FILTERS: { value: "all" | NetworkOwnerKind; label: string }[] = [
-  { value: "all", label: "All" },
+  { value: "all", label: "All owners" },
+  { value: "docker", label: "Docker" },
   { value: "project", label: "Projects" },
-  { value: "group", label: "Groups" },
+  { value: "isolated", label: "Isolated projects" },
+  { value: "group", label: "Network groups" },
   { value: "stackport", label: "Stackport" },
+  { value: "legacy", label: "Legacy networks" },
   { value: "other", label: "Other" },
 ];
 
@@ -61,7 +65,7 @@ function summarizePools(pools: { base: string; size: number }[]): string[] {
   return lines;
 }
 
-/** Docker's networks on this host: who owns each, which addresses it takes, and how much of the address pool is left. Read only. */
+/** Address capacity and Docker networks on this host. */
 export function NetworksSection() {
   const { data, error, isFetching, refetch } = useQuery({
     queryKey: ["system", "networks"],
@@ -71,6 +75,7 @@ export function NetworksSection() {
   });
   const [filter, setFilter] = useState<"all" | NetworkOwnerKind>("all");
   const [unusedOnly, setUnusedOnly] = useState(false);
+  const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [removing, setRemoving] = useState(false);
   const confirm = useConfirm();
@@ -89,39 +94,48 @@ export function NetworksSection() {
     />
   );
 
-  if (error) return <>{header}<Alert variant="destructive"><AlertCircle size={14} /><AlertDescription>{error instanceof Error ? error.message : "Docker could not be read."}</AlertDescription></Alert></>;
+  if (error && !data) return <>{header}<Alert variant="destructive"><AlertCircle size={14} /><AlertDescription>{error.message}</AlertDescription></Alert></>;
   if (!data) return <>{header}<Loader size={14} className="spin" /></>;
 
   const { networks, headroom } = data;
-  const removable = networks.filter((n) => n.removalBlocker === null);
   const shown = networks.filter((n) => (filter === "all" || n.owner.kind === filter) && (!unusedOnly || (n.containers.length === 0 && n.owner.kind !== "docker")));
   const shownRemovable = shown.filter((n) => n.removalBlocker === null);
-  // A selection survives a refresh only for networks that are still there and still removable.
-  const chosen = removable.filter((n) => selected.has(n.name));
+  const chosen = shownRemovable.filter((n) => selected.has(n.id));
+
+  function endSelection() {
+    setSelecting(false);
+    setSelected(new Set());
+  }
 
   async function removeChosen() {
-    const names = chosen.map((n) => n.name);
-    const ok = await confirm({
-      title: `Remove ${names.length} ${names.length === 1 ? "network" : "networks"}?`,
-      description: `${names.length > 12 ? `${names.slice(0, 12).join(", ")} and ${names.length - 12} more` : names.join(", ")}. Nothing is attached to them. A stopped project's network is made again when it starts, and needs a free slice of the address pool then. Each is checked again just before it is removed.`,
-      confirmLabel: "Remove",
-      destructive: true,
-    });
-    if (!ok) return;
+    if (removing || chosen.length === 0) return;
     setRemoving(true);
     try {
+      if (!(await confirm({
+        title: `Remove ${chosen.length} ${chosen.length === 1 ? "network" : "networks"}?`,
+        description: "Docker re-creates a stopped project's network when it starts, if an address pool slice is available.",
+        body: <ul className={styles.reviewList}>{chosen.map((network) => (
+          <li key={network.id}><strong className="mono">{network.name}</strong> · {network.owner.label}</li>
+        ))}</ul>,
+        confirmLabel: "Remove networks", destructive: true,
+      }))) return;
       // The server takes at most 50 names in a call; 1.3.0 left one network per project, so there can be more.
       const results: NetworkRemoval[] = [];
-      for (let at = 0; at < names.length; at += 50) results.push(...(await api.removeNetworks(names.slice(at, at + 50))).results);
+      for (let at = 0; at < chosen.length; at += 50) {
+        const batch = chosen.slice(at, at + 50);
+        results.push(...(await api.removeNetworks(batch.map((n) => n.name), batch.map((n) => n.id))).results);
+      }
       const failed = results.filter((r) => !r.removed);
-      if (results.length > failed.length) notify.success(`${results.length - failed.length} ${results.length - failed.length === 1 ? "network" : "networks"} removed.`);
+      const removed = results.length - failed.length;
+      if (removed > 0) notify.success(`${removed} ${removed === 1 ? "network" : "networks"} removed.`);
       if (failed.length > 0) notify.error(new Error(failed.map((r) => `${r.name}: ${r.reason ?? "not removed"}`).join("; ")), "Some networks were not removed");
-      setSelected(new Set());
-      await refetch();
+      if (failed.length === 0) endSelection();
+      else setSelected(new Set(chosen.filter((n) => failed.some((f) => f.name === n.name)).map((n) => n.id)));
     } catch (err) {
       notify.error(err, "Could not remove the networks");
     } finally {
       setRemoving(false);
+      void refetch();
     }
   }
   const counts = (kind: "all" | NetworkOwnerKind) => (kind === "all" ? networks.length : networks.filter((n) => n.owner.kind === kind).length);
@@ -131,6 +145,7 @@ export function NetworksSection() {
   return (
     <>
       {header}
+      {error && <Alert variant="destructive" className="mb-3"><AlertCircle size={14} /><AlertDescription>Refresh failed. Showing the last network inventory.</AlertDescription></Alert>}
       <div className="card" style={{ marginBottom: 16 }}>
         <div className="card-title">Address space</div>
         <div className={styles.meter} role="img" aria-label={`${headroom.used} of ${headroom.capacity} address pool slices used`}>
@@ -140,78 +155,74 @@ export function NetworksSection() {
           <span><strong>{headroom.used}</strong> of {headroom.capacity} slices used</span>
           <span><strong>{headroom.free}</strong> {headroom.free === 1 ? "network fits" : "networks fit"} before Docker cannot create another</span>
         </div>
-        <ul className={styles.pools} aria-label="Docker's address pools">
-          {summarizePools(headroom.pools).map((line) => <li key={line} className="mono">{line}</li>)}
-        </ul>
         <Stack gap={2} className="mt-3">
-          <Hint>{headroom.poolsKnown ? "The pools Docker hands networks out of." : "Docker's own settings could not be read, so its defaults are assumed."}</Hint>
+          {!headroom.poolsKnown && <Hint>Capacity is estimated using Docker's default pools.</Hint>}
           {headroom.advice && <Hint>{headroom.advice}</Hint>}
+          <Disclosure title="Address pool details and setup">
+            <Stack gap={3}>
+              <ul className={styles.pools} aria-label="Docker's address pools">
+                {summarizePools(headroom.pools).map((line) => <li key={line} className="mono">{line}</li>)}
+              </ul>
+              <Prose>To enlarge the pool, run the Stackport CLI on the server. Applying a new pool restarts Docker and interrupts running containers.</Prose>
+              <code className="mono wrap-anywhere rounded-md border border-border bg-background px-3 py-2 text-xs">sudo stackport network-pool set --base 10.20.0.0/14 --size 24</code>
+              <Hint>The example offers 1,024 network slices. Stackport checks for conflicts, previews containers affected by the restart, and asks before applying. Existing networks keep their addresses.</Hint>
+            </Stack>
+          </Disclosure>
         </Stack>
       </div>
 
-      <div className="mb-4">
-        <Disclosure title="Enlarge the address pool" meta={headroom.level === "ok" ? "on the server, not here" : undefined} defaultOpen={headroom.level !== "ok"}>
-        <Stack gap={3}>
-          <Prose>
-            Docker's pools hold {headroom.capacity} networks, and every project and network group takes one. Enlarging them is done on the server, because it changes
-            Docker's own configuration and needs a Docker restart, which stops every container until it starts again.
-          </Prose>
-          <code className="mono block w-fit max-w-full overflow-x-auto rounded-md border border-border bg-background px-3 py-2 text-xs">sudo stackport network-pool set --base 10.20.0.0/14 --size 24</code>
-          <Hint>
-            That makes room for 1024 networks. The command checks the range against the machine's own routes first, backs up <span className="mono">daemon.json</span>, lists the containers that
-            will not restart by themselves, asks before restarting Docker, and puts the old file back if Docker does not come up. Networks that exist keep their ranges.
-          </Hint>
-          <Hint>Run <span className="mono">sudo stackport network-pool</span> with no arguments to see where things stand.</Hint>
-        </Stack>
-        </Disclosure>
-      </div>
-
-      <div className="card">
-        <div className="card-title">Networks</div>
-        <div className={styles.bar}>
-          <div className={styles.filters} role="group" aria-label="Filter by owner">
-            {FILTERS.map(({ value, label }) => (
-              <button key={value} type="button" className={styles.filter} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label} {counts(value)}</button>
-            ))}
-          </div>
-          <CheckRow className={styles.unused} control={<Checkbox checked={unusedOnly} onCheckedChange={(checked) => setUnusedOnly(checked === true)} />} title="No containers attached" />
+      <section className="card" aria-labelledby="network-inventory-heading">
+        <h3 id="network-inventory-heading" className="card-title">Network inventory</h3>
+        <div className="form-fields mb-3">
+          <Field label="Owner" htmlFor="network-owner">
+            <AppSelect id="network-owner" value={filter} disabled={removing}
+              options={FILTERS.map(({ value, label }) => ({ value, label: `${label} (${counts(value)})` }))}
+              onValueChange={(value) => { setFilter(value as typeof filter); setSelected(new Set()); }} />
+          </Field>
+          <CheckRow className={styles.unused} control={<Checkbox checked={unusedOnly} disabled={removing}
+            onCheckedChange={(checked) => { setUnusedOnly(checked === true); setSelected(new Set()); }} />} title="No containers attached" />
         </div>
-        {removable.length > 0 && (
-          <div className={styles.bar}>
-            <Button type="button" variant="outline" size="sm" disabled={removing} onClick={() => setSelected(new Set(shownRemovable.map((n) => n.name)))}>Select the {shownRemovable.length} shown that can be removed</Button>
+        <div className="form-actions mb-3">
+          {selecting ? <>
+            <Hint role="status">{chosen.length} selected</Hint>
+            <Button type="button" variant="outline" size="sm" disabled={removing || shownRemovable.length === 0}
+              onClick={() => setSelected(new Set(shownRemovable.map((n) => n.id)))}>Select all eligible shown</Button>
             <Button type="button" variant="destructive" size="sm" disabled={removing || chosen.length === 0} onClick={() => void removeChosen()}>
-              {removing ? <Loader size={13} className="spin" /> : <Trash2 size={13} />} Remove {chosen.length || ""} selected
+              {removing ? <Loader size={13} className="spin" /> : <Trash2 size={13} />} Review removal
             </Button>
-            <span className={styles.muted}>Only networks with nothing attached can be removed, and never Docker's or Stackport's own.</span>
-          </div>
-        )}
+            <Button type="button" variant="ghost" size="sm" disabled={removing} onClick={endSelection}>Cancel selection</Button>
+          </> : <>
+            <Hint>{shown.length} {shown.length === 1 ? "network" : "networks"}</Hint>
+            {shownRemovable.length > 0 && <Button type="button" variant="outline" size="sm" onClick={() => setSelecting(true)}>Select networks</Button>}
+          </>}
+        </div>
         {shown.length === 0 ? (
           <div className={styles.empty}>No network matches.</div>
         ) : (
           <div className={styles.tableWrap}>
-            <table className={styles.table}>
-              <thead><tr><th aria-label="Select" />
-<th>Name</th><th>Owner</th><th>Subnet</th><th>Slices</th><th>Containers</th></tr></thead>
+            <table role="table" className={styles.table + " record-table"}>
+              <thead><tr><th>Name</th><th>Owner</th><th>Subnet</th><th>Slices</th><th>Containers</th></tr></thead>
               <tbody>
                 {shown.map((network) => (
                   <tr key={network.id || network.name}>
-                    <td>
-                      <Checkbox
-                        aria-label={`Select ${network.name}`}
-                        disabled={network.removalBlocker !== null || removing}
-                        title={network.removalBlocker ?? "Nothing is attached: it can be removed"}
-                        checked={selected.has(network.name) && network.removalBlocker === null}
-                        onCheckedChange={(checked) => setSelected((current) => { const next = new Set(current); if (checked === true) next.add(network.name); else next.delete(network.name); return next; })}
-                      />
-                    </td>
                     <td className={styles.name}>
+                      {selecting && <label className={styles.networkSelection}>
+                        <Checkbox
+                          aria-label={`Select ${network.name}`}
+                          disabled={network.removalBlocker !== null || removing}
+                          title={network.removalBlocker ?? "Nothing is attached: it can be removed"}
+                          checked={selected.has(network.id) && network.removalBlocker === null}
+                          onCheckedChange={(checked) => setSelected((current) => { const next = new Set(current); if (checked === true) next.add(network.id); else next.delete(network.id); return next; })}
+                        />
+                      </label>}
                       {network.name}
                       {network.internal && <span className={styles.muted}> (internal)</span>}
+                      {selecting && network.removalBlocker && <Hint>{network.removalBlocker}</Hint>}
                     </td>
-                    <td><OwnerCell network={network} /></td>
-                    <td className="mono">{network.subnets.length ? network.subnets.join(", ") : <span className={styles.muted}>none</span>}</td>
-                    <td>{network.slices || <span className={styles.muted} title="Outside Docker's pools: it costs the pool nothing">0</span>}</td>
-                    <td title={network.containers.map((c) => c.name).join(", ") || undefined}>
+                    <td data-label="Owner"><OwnerCell network={network} /></td>
+                    <td data-label="Subnet" className="mono">{network.subnets.length ? network.subnets.join(", ") : <span className={styles.muted}>none</span>}</td>
+                    <td data-label="Slices">{network.slices || <span className={styles.muted} title="Outside Docker's pools: it costs the pool nothing">0</span>}</td>
+                    <td data-label="Containers" title={network.containers.map((c) => c.name).join(", ") || undefined}>
                       {network.containers.length || <span className={styles.muted}>none</span>}
                     </td>
                   </tr>
@@ -220,7 +231,7 @@ export function NetworksSection() {
             </table>
           </div>
         )}
-      </div>
+      </section>
     </>
   );
 }
