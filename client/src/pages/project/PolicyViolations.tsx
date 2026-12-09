@@ -1,8 +1,11 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ShieldAlert } from "lucide-react";
+import { FileDiff, ShieldAlert } from "lucide-react";
 import { api } from "../../api/client";
 import type { PolicyViolation } from "../../api/types";
 import { queryKeys } from "../../lib/queryKeys";
+import { ComposeRepairDialog } from "../../components/ComposeRepairDialog";
+import { Button } from "../../components/ui/button";
 import styles from "./PolicyViolations.module.scss";
 
 function ViolationTable({ violations }: { violations: PolicyViolation[] }) {
@@ -31,6 +34,7 @@ function ViolationTable({ violations }: { violations: PolicyViolation[] }) {
  *  enforces the policy, a warning for one that does not). Refetched when a project action
  *  ends (the ["project", id] prefix is invalidated then). */
 export function PolicyViolations({ projectId }: { projectId: number }) {
+  const [reviewOpen, setReviewOpen] = useState(false);
   const { data } = useQuery({
     queryKey: queryKeys.projectComposePolicy(projectId),
     queryFn: () => api.getProjectComposePolicy(projectId),
@@ -77,6 +81,10 @@ export function PolicyViolations({ projectId }: { projectId: number }) {
           {reason && <div className="mono">{reason}</div>}
         </div>
       )}
+      <Button type="button" variant="outline" size="sm" onClick={() => setReviewOpen(true)}>
+        <FileDiff size={14} /> Review Compose fix
+      </Button>
+      {reviewOpen && <ComposeRepairDialog projectId={projectId} onClose={() => setReviewOpen(false)} />}
     </>
   );
 }

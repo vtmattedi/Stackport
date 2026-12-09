@@ -1,6 +1,6 @@
 import https from "https";
 import { getDatabase } from "../../config/database";
-import { decryptSecret } from "../../shared/crypto";
+import { githubTokenFromVault } from "../github/credentials";
 import { rowToProject, type Project, type ProjectRow } from "../projects/types";
 import { requestAutoDeploy } from "./autoDeploy";
 import { emitProjectDataUpdate } from "../../application/realtime";
@@ -126,24 +126,8 @@ function httpGet(url: string, token: string | null, useCache = true): Promise<Gi
   });
 }
 
-function resolveToken(credentialId: number | null): string | null {
-  const db = getDatabase();
-  const query = credentialId != null
-    ? "SELECT secret_enc FROM credentials WHERE id = ? AND type = 'github'"
-    : "SELECT secret_enc FROM credentials WHERE type = 'github' AND is_default = 1 LIMIT 1";
-  const row = db.prepare(query).get(...(credentialId != null ? [credentialId] : [])) as { secret_enc: string } | undefined;
-  if (!row) return null;
-  try {
-    return decryptSecret(row.secret_enc);
-  } catch {
-    return null;
-  }
-}
-
 function projectToken(project: Project, globalCredentialId: number | null): string | null {
-  const credId = project.githubCredentialId ?? project.credentialId;
-  if (credId != null) return resolveToken(credId);
-  return resolveToken(globalCredentialId);
+  return githubTokenFromVault(project.githubCredentialId ?? project.credentialId ?? globalCredentialId);
 }
 
 /** The token used for GitHub API calls on this project's repo (project credential, else the poller's). A project that

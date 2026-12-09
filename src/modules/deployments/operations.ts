@@ -1,4 +1,5 @@
 import { announceBranchPreview } from "../github/branchPreview";
+import { projectGithubCloneCredential } from "../github/credentials";
 import { branchCheckoutConflict } from "../projects/branchDeployments";
 export { isValidBranchName } from "../projects/branchName";
 /* eslint-disable security/detect-non-literal-fs-filename -- paths are inside a project's checkout: its directory plus a Compose file name picked from the files found there; any path a project supplies goes through resolveContainedPath first. */
@@ -17,7 +18,6 @@ import { getDatabase } from "../../config/database";
 import { logger } from "../../shared/logger";
 import { basicAuthHeader, buildGitEnv, gitCredentialProblem, gitUrlScope } from "../../shared/gitAuth";
 import { rowToProject, type Project, type ProjectRow } from "../projects/types";
-import { decryptSecret } from "../../shared/crypto";
 import { normalizeRelativePath, resolveContainedPath } from "../../shared/safePath";
 import { emitProjectDeploy, type ProjectDeployEvent } from "../../application/realtime";
 import { actionRegistry, projectRepoKey } from "../actions/registry";
@@ -343,17 +343,6 @@ async function warnUnresolvedStackportVariables(projectId: number, action: Proje
 
 function githubCloneUrl(repo: string): string {
   return `https://github.com/${repo}.git`;
-}
-
-function gitAuthHeader(project: Project): string | null {
-  const credentialId = project.githubCredentialId;
-  const row = getDatabase()
-    .prepare(credentialId
-      ? "SELECT username, secret_enc FROM credentials WHERE id = ? AND type = 'github'"
-      : "SELECT username, secret_enc FROM credentials WHERE type = 'github' AND is_default = 1 LIMIT 1")
-    .get(...(credentialId ? [credentialId] : [])) as { username: string | null; secret_enc: string } | undefined;
-  if (!row?.username) return null;
-  return basicAuthHeader(row.username, decryptSecret(row.secret_enc));
 }
 
 function emit(projectId: number, action: ProjectDeployEvent["action"], stream: ProjectDeployEvent["stream"], message: string, extra: Partial<ProjectDeployEvent> = {}): void {
@@ -1046,9 +1035,8 @@ async function ensureRepo(project: Project, repoPath: string, action: ProjectDep
   // The credential goes to Git in its environment, scoped to github.com, never in its arguments (see shared/gitAuth.ts).
   let authHeader: string | null;
   try {
-    authHeader = project.githubAuthMode === "app"
-      ? basicAuthHeader("x-access-token", await (await import("../github/binding")).appTokenForProject(project.id))
-      : gitAuthHeader(project);
+    const credential = await projectGithubCloneCredential(project);
+    authHeader = credential && basicAuthHeader(credential.username, credential.token);
   } catch (err) {
     // An App project never falls back to a token: say what is wrong with the App.
     return [{ ok: false, output: `${err instanceof Error ? err.message : String(err)}

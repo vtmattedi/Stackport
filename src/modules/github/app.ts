@@ -225,7 +225,10 @@ export async function installationToken(installationId: number, client: GithubCl
 
   const request = async (): Promise<string> => {
     try {
-      const { body } = await client.request<{ token: string; expires_at: string }>({ method: "POST", path: `/app/installations/${installationId}/access_tokens`, bearer: appJwt(nowMs) });
+      const { body } = await client.request<{ token: string; expires_at: string }>({
+        method: "POST", path: `/app/installations/${installationId}/access_tokens`, bearer: appJwt(nowMs),
+        body: { permissions: { ...installation.permissions, contents: "read" } },
+      });
       tokenCache.set(installationId, { token: body.token, expiresAt: Date.parse(body.expires_at) });
       return body.token;
     } catch (err) {

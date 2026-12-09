@@ -32,7 +32,7 @@ const EMPTY_FILTERS: LogFilters = { q: "", range: "always", actor: "", action: "
 const PROJECT_BY_ID = new Set([
   "project.build", "project.pull", "project.upload", "project.compose", "project.recreate", "project.rollback",
   "project.force-rebuild", "project.deploy", "project.github-deploy-on", "project.github-auth", "project.ingress-isolation",
-  "project.compose-policy-enforcement", "project.hardening", "project.network-group", "project.stop", "project.stop-purge",
+  "project.compose-policy-enforcement", "project.compose-repair.publish", "project.hardening", "project.network-group", "project.stop", "project.stop-purge",
   "project.action-cancel", "project.redeploy-service", "project.drop-volumes",
 ]);
 

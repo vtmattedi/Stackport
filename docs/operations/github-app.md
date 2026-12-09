@@ -63,6 +63,15 @@ others. At most 100 repositories are looked at, and 50 imported, at a time.
 - There is no automatic fallback. If the App loses a repository (removed from the installation) or the installation is suspended or removed, the project's deploys and branch checks fail with that reason until you fix it or move the project back.
 - A webhook delivery for a project that is not bound to that repository id through a linked installation is ignored, with the reason shown in the delivery log.
 
+## Publishing a Compose fix
+
+Open **Review Compose fix** from a project's Compose policy findings or its Compose viewer. Stackport shows the patch and validates it with Docker Compose, the project's saved environment and ingress routes, and the deployment policy. The first repair converts supported single-line literal TCP port mappings to `expose`. Check how the listed services should be reached before publishing, since their original host-port bindings will be removed.
+
+Publishing creates one commit on the project's pinned branch. A moved branch head requires a fresh review. GitHub branch rules apply, and the project's auto-deploy settings determine whether the commit triggers a deployment. The patch can also be downloaded.
+
+- For the **GitHub App**, set the App's repository **Contents** permission to **Read and write** in GitHub, approve the change on the installation, then sync installations in Stackport's Source control settings. Stackport requests a separate write token scoped to the project repository for the commit.
+- For a **personal access token**, assign the project a GitHub credential from the vault with **Contents: Read and write** on the repository.
+
 ## Rotating credentials
 
 **The App's private key** (Source control > Connection > Rotate credentials). Generate a new key in the App's settings on GitHub and paste it. Stackport signs a JWT with

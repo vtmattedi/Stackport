@@ -1385,6 +1385,19 @@ export interface ComposePolicyResult {
   enforced: boolean;
 }
 
+export interface ComposeRepairPreview {
+  fileName: string;
+  repository: string | null;
+  branch: string | null;
+  head: string | null;
+  changes: { service: string; containerPorts: number[] }[];
+  patch: string | null;
+  note?: string;
+  validation: { ok: boolean; issues: string[] } | null;
+  confirmationId: string | null;
+  publishUnavailable: string | null;
+}
+
 export interface NetworkGroupHostname { service: string; hostname: string }
 
 export interface NetworkGroupView {

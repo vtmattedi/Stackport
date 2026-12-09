@@ -17,13 +17,17 @@ export async function resolveComposePreview(
   repoPath: string,
   inputs: ComposeInputs,
   resolve: (directory: string) => Promise<ComposeResolution>,
+  replacement?: { fileName: string; content: string },
 ): Promise<{ resolution: ComposeResolution; previewDir?: string; previewUnavailable?: boolean }> {
   const { files, removals } = await getDeploymentEnvChanges(project, repoPath);
-  if (files.length === 0 && removals.length === 0) return { resolution: await resolve(repoPath) };
+  if (!replacement && files.length === 0 && removals.length === 0) return { resolution: await resolve(repoPath) };
   if (inputs.violations.length) {
     return { resolution: { ok: false, reason: "Fix the Compose file references before resolving the saved environment." } };
   }
   const changed = new Set([...files, ...removals].map(({ relativePath }) => path.resolve(repoPath, relativePath)));
+  if (replacement && changed.has(path.resolve(repoPath, replacement.fileName))) {
+    return { resolution: { ok: false, reason: "A managed environment file overlaps the selected Compose file." } };
+  }
   if (inputs.hasAbsoluteComposeReference || [...inputs.absoluteEnvFiles].some((input) => changed.has(input))) {
     return {
       resolution: { ok: false, reason: "An absolute Compose reference would bypass the saved env files during preview." },
@@ -57,6 +61,11 @@ export async function resolveComposePreview(
       if (!resolveContainedPath(repoPath, relativePath)) throw new Error(`Env path escapes repository: ${relativePath}`);
     }
     await writeEnvFiles(previewDir, files);
+    if (replacement) {
+      const target = resolveContainedPath(previewDir, replacement.fileName);
+      if (!target) throw new Error("Compose file escapes the preview directory.");
+      await fs.writeFile(target, replacement.content, { mode: 0o600 });
+    }
     const resolution = await resolve(previewDir);
     if (!resolution.ok) resolution.reason = resolution.reason.replaceAll(previewDir, repoPath);
     return { resolution, previewDir };
