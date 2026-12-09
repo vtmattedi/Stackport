@@ -3,6 +3,7 @@ import type {
   AuditLogQuery,
   RevisionPreview,
   ComposePolicyResult,
+  ComposeRepairPreview,
   AuditLogResult,
   Project,
   OrganizationBatchInput,
@@ -377,6 +378,12 @@ export const api = {
   /** Policy violations in the selected Compose file of the checkout. */
   getProjectComposePolicy: (projectId: number) =>
     request<ComposePolicyResult>(`/projects/${projectId}/compose-policy`),
+  previewComposeRepair: (projectId: number) =>
+    request<ComposeRepairPreview>(`/projects/${projectId}/compose-repair/preview`, { method: "POST" }),
+  publishComposeRepair: (projectId: number, confirmationId: string) =>
+    request<{ commitSha: string; commitUrl: string }>(`/projects/${projectId}/compose-repair/publish`, {
+      method: "POST", body: JSON.stringify({ confirmationId }),
+    }),
   getProjectComposeVariables: (projectId: number) =>
     request<ComposeVariableStatus[]>(`/projects/${projectId}/compose-variables`),
   getProjectComposeEnvFiles: (projectId: number, composeFile?: string) =>

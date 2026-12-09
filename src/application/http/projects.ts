@@ -2,6 +2,8 @@ import { BranchDeploymentError, createBranchDeployment, hasBranchDeployments, li
 import { projectRepoDir } from "../../modules/projects/workspace";
 import { createProjectEnvFile, deleteProjectEnvFile, EnvFileUnreadableError, listProjectEnvFiles, projectEnvOwner, normalizeEnvRelativePath, parseEnvVariables, updateProjectEnvFile } from "../../modules/projects/envFiles";
 import { previewDeploy, previewRollback } from "../../modules/deployments/preview";
+import { previewComposeRepair, publishComposeRepair } from "../../modules/deployments/composeRepair";
+import { ComposeCommitError } from "../../modules/github/composeCommit";
 import { listProjectDeploys } from "../../modules/deployments/deployList";
 import { parseLogQuery } from "../../modules/deployments/logQuery";
 import { Router, Request, Response, NextFunction } from "express";
@@ -715,6 +717,40 @@ router.get("/:id/compose-policy", requireAuth, async (req: Request<{ id: string 
   if (!getProjectById(id)) { res.status(404).json({ error: "Project not found" }); return; }
   try { res.json(await getProjectComposePolicy(id)); }
   catch { res.json({ composeFile: null, violations: [], resolved: { checked: false, violations: [] }, enforced: true }); }
+});
+
+router.post("/:id/compose-repair/preview", requireAuth, async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) { res.status(400).json({ error: "Invalid id" }); return; }
+  if (!req.authTokenId) { res.status(403).json({ error: "Review Compose fixes in the Stackport web app." }); return; }
+  const project = getProjectById(id);
+  if (!project) { res.status(404).json({ error: "Project not found" }); return; }
+  res.set("Cache-Control", "no-store");
+  try {
+    res.json(await previewComposeRepair(project, req.authTokenId));
+  } catch (err) {
+    if (err instanceof ComposeCommitError || err instanceof GithubAppError) { res.status(err.status).json({ error: err.message }); return; }
+    res.status(502).json({ error: "Couldn't prepare the Compose fix. Check that the project source and GitHub are accessible." });
+  }
+});
+
+router.post("/:id/compose-repair/publish", requireAuth, async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id) || id < 1) { res.status(400).json({ error: "Invalid id" }); return; }
+  if (!req.authTokenId) { res.status(403).json({ error: "Publish Compose fixes in the Stackport web app." }); return; }
+  const { confirmationId } = req.body ?? {};
+  if (typeof confirmationId !== "string" || confirmationId.length !== 36) {
+    res.status(400).json({ error: "Review the Compose diff before publishing." }); return;
+  }
+  try {
+    const result = await publishComposeRepair(id, req.authTokenId, confirmationId);
+    auditLog(req.user ?? "unknown", "project.compose-repair.publish", String(id), "ok", { commitSha: result.commitSha });
+    res.json(result);
+  } catch (err) {
+    const reason = err instanceof ComposeCommitError || err instanceof GithubAppError ? err : null;
+    auditLog(req.user ?? "unknown", "project.compose-repair.publish", String(id), "fail", { status: reason?.status ?? 502 });
+    res.status(reason?.status ?? 502).json({ error: reason?.message ?? "GitHub did not confirm the commit. Review the branch before trying again." });
+  }
 });
 
 /** Whether nginx can reach each of the project's routed services right now (P2): the name resolves on the
