@@ -245,7 +245,7 @@ function registerTools(server: McpServer): void {
     "stackport_update_project",
     {
       title: "Update Project",
-      description: "DESTRUCTIVE: overwrites the project's stored settings with the values given (a field set to null is cleared) and can change how it is routed. Update Stackport project metadata. Use healthCheckDomainId to choose which project domain the relative healthCheckEndpoint runs against. Use null to clear nullable fields. Domains are managed separately — see the project-domain tools. Optionally apply nginx when routing fields change.",
+      description: "DESTRUCTIVE: updates Stackport project metadata. Use healthCheckDomainId to select the domain for a relative healthCheckEndpoint. Use null to clear nullable fields. HTTP ingress is managed separately on the domain.",
       inputSchema: {
         projectId: projectIdSchema,
         name: z.string().min(1).optional(),
@@ -257,16 +257,12 @@ function registerTools(server: McpServer): void {
         credentialId: z.union([z.coerce.number().int().positive(), z.null()]).optional(),
         githubCredentialId: z.union([z.coerce.number().int().positive(), z.null()]).optional(),
         autoDeployBranch: optionalNullableStringSchema,
-        nginxExtraConfig: optionalNullableStringSchema,
-        nginxExtraBlocks: optionalNullableStringSchema,
-        applyNginx: z.boolean().optional().default(true),
       },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
     async (input) => {
-      const { project, nginxFieldsChanged } = updateProject(input.projectId, input);
-      const nginx = nginxFieldsChanged ? await applyNginx(input.applyNginx) : null;
-      return toolResult({ project, nginx, nginxFieldsChanged });
+      const { project } = updateProject(input.projectId, input);
+      return toolResult({ project });
     }
   );
 

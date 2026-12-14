@@ -8,8 +8,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { getDatabase, initializeDatabase } from "../src/config/database";
 import { encryptSecret } from "../src/shared/crypto";
-import { createProject, updateProject } from "../src/modules/projects/operations";
-import { addProjectDomain } from "../src/modules/ingress/domains";
+import { createProject } from "../src/modules/projects/operations";
+import { addProjectDomain, getProjectDomain, setProjectDomainRawNginx } from "../src/modules/ingress/domains";
 import { addManagedDomain } from "../src/modules/ingress/managedDomains";
 import { createProjectEnvFile, getProjectById } from "../src/modules/deployments/operations";
 import { actionLogPath } from "../src/modules/actions/log";
@@ -35,8 +35,8 @@ before(async () => {
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
   projectId = createProject({ name: "mcp-app", sourceType: "github", githubRepo: "owner/repo", autoDeployBranch: "main" }).id;
-  addProjectDomain(projectId, "mcp.example.com", true);
-  updateProject(projectId, { nginxExtraConfig: `# ${SECRETS[1]}` });
+  const domain = addProjectDomain(projectId, "mcp.example.com", true);
+  setProjectDomainRawNginx(projectId, domain.id, { extraConfig: `# ${SECRETS[1]}`, extraBlocks: null });
   createProjectEnvFile(projectId, ".env", [{ key: SECRETS[3], value: SECRETS[0] }]);
   getDatabase().prepare("INSERT INTO credentials (type, alias, secret_enc) VALUES ('github', 'gh', ?)").run(encryptSecret(SECRETS[2]));
   const credentialId = (getDatabase().prepare("SELECT id FROM credentials WHERE alias = 'gh'").get() as { id: number }).id;
@@ -347,4 +347,38 @@ test("a write token's first call to a write tool changes nothing", async () => {
     assert.equal(body.requiresConfirmation, true);
     assert.ok(body.confirmationId);
   } finally { await client.close(); }
+});
+
+test("domain policy is scoped, confirmed, bounded and raw data is admin-only", async () => {
+  const project = createProject({ name: "ingress policy", groupName: "ingress-policy", sourceType: "upload" });
+  const domain = addProjectDomain(project.id, "policy.example.com", true);
+  const other = addProjectDomain(projectId, "not-policy.example.com", true);
+  setProjectDomainRawNginx(project.id, domain.id, { extraConfig: "# RAW-PRIVATE", extraBlocks: null });
+  const writerToken = createApiToken({ name: "domain policy writer", scope: "write", projectGroup: "ingress-policy" }).token;
+  const writer = await connect(writerToken);
+  const reader = await connect(token);
+  const name = "stackport_set_project_domain_http_ingress";
+  const args = { projectId: project.id, domainId: domain.id, maxRequestBodyBytes: 136314880 };
+  try {
+    assert.equal((await reader.listTools()).tools.some((tool) => tool.name === name), false);
+    assert.equal((await writer.listTools()).tools.some((tool) => tool.name.includes("raw_nginx")), false);
+    const setup = await writer.callTool({ name: "stackport_get_project_setup", arguments: { projectId: project.id } });
+    assert.doesNotMatch(JSON.stringify(setup), /RAW-PRIVATE|extraConfig|extraBlocks/);
+    assert.equal((await fetch(`${base}/api/projects/${project.id}/domains/${domain.id}/raw-nginx`, { headers: { authorization: `Bearer ${writerToken}` } })).status, 401);
+    assert.equal((await writer.callTool({ name, arguments: { ...args, projectId } })).isError, true);
+    assert.equal((await writer.callTool({ name, arguments: { ...args, domainId: other.id } })).isError, true);
+    for (const size of [0, 1073741825, "130m"]) assert.equal((await writer.callTool({ name, arguments: { ...args, maxRequestBodyBytes: size } })).isError, true);
+    const preview = payload(await writer.callTool({ name, arguments: args }));
+    assert.equal(preview["requiresConfirmation"], true);
+    assert.equal(getProjectDomain(project.id, domain.id)?.maxRequestBodyBytes, null);
+    assert.equal((await writer.callTool({ name, arguments: { ...args, maxRequestBodyBytes: 100, confirmationId: preview["confirmationId"] } })).isError, true);
+    const second = payload(await writer.callTool({ name, arguments: args }));
+    const confirmed = await writer.callTool({ name, arguments: { ...args, confirmationId: second["confirmationId"] } });
+    assert.equal(confirmed.isError, undefined);
+    const actionId = String(payload(confirmed)["actionId"]);
+    for (let i = 0; i < 100 && actionRegistry.getById(actionId)?.status === "running"; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(actionRegistry.getById(actionId)?.status, "success");
+    assert.equal(getProjectDomain(project.id, domain.id)?.maxRequestBodyBytes, 136314880);
+    assert.equal(getProjectDomain(projectId, other.id)?.maxRequestBodyBytes, null);
+  } finally { await writer.close(); await reader.close(); }
 });

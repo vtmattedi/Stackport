@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { closeDatabase, getDatabase, initializeDatabase } from "../src/config/database";
 import { FULL_BACKUP_MAX_UPLOAD_BYTES } from "../src/shared/backupLimits";
 import { generateNginxConfig, setNginxAppConfig } from "../src/modules/ingress/nginx/configWriter";
-import { setProjectDomainHttpIngress } from "../src/modules/ingress/domains";
+import { setProjectDomainHttpIngress, setProjectDomainRawNginx } from "../src/modules/ingress/domains";
 import { rowToProject, type ProjectRow } from "../src/modules/projects/types";
 
 beforeEach(() => {
@@ -46,7 +46,12 @@ test("native request limits are domain scoped and do not depend on internalPort"
   assert.equal(setProjectDomainHttpIngress(projectId + 1, first, 1), null);
   for (const invalid of [0, -1, 1.5, "130m", 1073741825]) assert.throws(() => setProjectDomainHttpIngress(projectId, second, invalid));
   const projects = (db.prepare("SELECT * FROM projects").all() as ProjectRow[]).map(rowToProject);
+  db.prepare("UPDATE projects SET nginx_extra_config = ? WHERE id = ?").run("client_max_body_size 999m;", projectId);
+  setProjectDomainRawNginx(projectId, second, { extraConfig: "proxy_read_timeout 91s;", extraBlocks: null });
+  assert.throws(() => setProjectDomainRawNginx(projectId, first, { extraConfig: "client_max_body_size 1m;", extraBlocks: null }));
   const rendered = await generateNginxConfig(projects);
+  assert.doesNotMatch(rendered, /999m/);
+  assert.equal((rendered.match(/proxy_read_timeout 91s;/g) ?? []).length, 1);
   assert.equal((rendered.match(/client_max_body_size 136314880;/g) ?? []).length, 1);
   assert.match(rendered, /server_name upload\.example\.com;[\s\S]*?client_max_body_size 136314880;/);
   assert.equal(setProjectDomainHttpIngress(projectId, first, null)?.maxRequestBodyBytes, null);

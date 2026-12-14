@@ -11,7 +11,7 @@ import { config } from "../../../config/env";
 import { FULL_BACKUP_MAX_UPLOAD_BYTES } from "../../../shared/backupLimits";
 import { getDatabase } from "../../../config/database";
 import { rowToProject, type Project, type ProjectRow } from "../../projects/types";
-import { listAllRoutableProjectDomains, type ProjectDomain } from "../domains";
+import { listAllRoutableProjectDomains, listDomainRawNginx, type ProjectDomain } from "../domains";
 import { invalidateNginxActiveStatus } from "./statusCache";
 import { NGINX_CONTAINER, upstreamAlias } from "../../../shared/ingressNames";
 import { isIngressIsolated } from "../isolationState";
@@ -620,6 +620,7 @@ function appRouteTarget(appConfig: NginxAppConfig = getNginxAppConfig()): NginxT
  *  it was already domain-string-based, not project-based. */
 function projectRouteTargets(projects: Project[], domainsByProject: Map<number, ProjectDomain[]>, appTarget: NginxTarget | null): NginxTarget[] {
   const isRouted = (pd: ProjectDomain): pd is ProjectDomain & { containerPort: number } => !!pd.service && !!pd.containerPort;
+  const rawByDomain = listDomainRawNginx();
   const allDomains = new Set(projects.flatMap((project) => (domainsByProject.get(project.id) ?? []).filter(isRouted).map((pd) => pd.domain)));
   if (appTarget) allDomains.add(appTarget.domain);
 
@@ -634,8 +635,8 @@ function projectRouteTargets(projects: Project[], domainsByProject: Map<number, 
       includeWwwRedirect: !pd.redirectApex && (pd.label === "@" || (pd.label === null && getDomain(pd.domain) === pd.domain)) && !allDomains.has(`www.${pd.domain}`),
       redirectApex: pd.redirectApex && pd.domain.startsWith("www.") && !allDomains.has(pd.domain.slice(4)),
       maxRequestBodyBytes: pd.maxRequestBodyBytes,
-      extraConfig: project.nginxExtraConfig ?? "",
-      extraBlocks: project.nginxExtraBlocks ?? "",
+      extraConfig: rawByDomain.get(pd.id)?.extraConfig ?? "",
+      extraBlocks: rawByDomain.get(pd.id)?.extraBlocks ?? "",
     }))
   );
 }
@@ -805,6 +806,23 @@ function queueNginxOperation<T>(operation: () => Promise<T>): Promise<T> {
   const result = pendingApply.then(operation).finally(invalidateNginxActiveStatus);
   pendingApply = result.catch(() => undefined);
   return result;
+}
+
+/** Serialize desired-policy mutation and apply with all other Nginx writes.
+ * Restore desired policy on rejection, without leaking shared proxy diagnostics. */
+export function applyDomainIngressMutation(change: () => { rollback: () => void; routed: boolean }): Promise<{ ok: boolean; output: string }> {
+  return queueNginxOperation(async () => {
+    const mutation = change();
+    if (!mutation.routed) return { ok: true, output: "Policy saved; hostname not routed yet." };
+    try {
+      const result = await writeNginxConfigImpl();
+      if (!result.ok) mutation.rollback();
+      return { ok: result.ok, output: result.ok ? "Nginx ingress policy applied." : "Nginx rejected the policy; previous settings restored. Check local Nginx diagnostics." };
+    } catch {
+      mutation.rollback();
+      return { ok: false, output: "Could not apply ingress policy; previous settings restored. Check local Nginx diagnostics." };
+    }
+  });
 }
 
 export function writeNginxConfig(): Promise<NginxApplyResult> {

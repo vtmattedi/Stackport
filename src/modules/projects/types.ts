@@ -67,8 +67,6 @@ export interface Project {
   /** GitHub webhook state when deployTrigger is "webhook"; the secret never leaves the server here. */
   webhook: ProjectWebhookState | null;
   sourceType: "github" | "upload";
-  nginxExtraConfig: string | null;
-  nginxExtraBlocks: string | null;
   composeFile: string | null;
   availableComposeFiles: string[];
   createdAt: string;
@@ -210,8 +208,6 @@ export function rowToProject(row: ProjectRow): Project {
         }
       : null,
     sourceType: row.source_type === "upload" ? "upload" : "github",
-    nginxExtraConfig: row.nginx_extra_config ?? null,
-    nginxExtraBlocks: row.nginx_extra_blocks ?? null,
     composeFile: row.compose_file ?? null,
     availableComposeFiles: parseStringArrayJson(row.available_compose_files),
     createdAt: row.created_at,

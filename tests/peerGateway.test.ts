@@ -285,3 +285,9 @@ test("only a settled answer is remembered under an operation id: a retry can run
   for (const status of [409, 429, 500, 502, 503, 504]) assert.equal(notRecorded(status), true, String(status));
   for (const status of [200, 201, 204, 400, 403, 404]) assert.equal(notRecorded(status), false, String(status));
 });
+
+test("peer gateway allows typed domain policy but not the local raw editor", () => {
+  assert.equal(matchRule("PATCH", "/projects/12/domains/5/http-ingress")?.grant, "projects:write");
+  assert.equal(matchRule("GET", "/projects/12/domains/5/raw-nginx"), null);
+  assert.equal(matchRule("PATCH", "/projects/12/domains/5/raw-nginx"), null);
+});

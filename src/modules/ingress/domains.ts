@@ -265,3 +265,34 @@ export function getProjectDomain(projectId: number, domainId: number): ProjectDo
     .get(domainId, projectId) as ProjectDomainRow | undefined;
   return row ? rowToProjectDomain(row) : null;
 }
+
+/** Raw data is local-admin only; never attach it to the public ProjectDomain DTO. */
+export interface DomainRawNginx { extraConfig: string | null; extraBlocks: string | null }
+function rawText(value: unknown, limit: number, name: string): string | null {
+  if (value === null) return null;
+  if (typeof value !== "string") throw new ProjectDomainError(400, `${name} must be a string or null`);
+  const normalized = value.replace(/\r\n/g, "\n").trim();
+  if (normalized.length > limit || normalized.includes("\0")) throw new ProjectDomainError(400, `${name} exceeds its allowed size or contains a NUL character`);
+  return normalized || null;
+}
+export function parseDomainRawNginx(extraConfig: unknown, extraBlocks: unknown): DomainRawNginx {
+  const config = rawText(extraConfig, 4000, "extraConfig");
+  const blocks = rawText(extraBlocks, 8000, "extraBlocks");
+  if (config && /\bclient_max_body_size\b/.test(config)) {
+    throw new ProjectDomainError(400, "Set the request body limit through HTTP ingress, not extra directives.");
+  }
+  return { extraConfig: config, extraBlocks: blocks };
+}
+export function getProjectDomainRawNginx(projectId: number, domainId: number): DomainRawNginx | null {
+  const row = getDatabase().prepare("SELECT nginx_extra_config AS extraConfig, nginx_extra_blocks AS extraBlocks FROM project_domains WHERE project_id = ? AND id = ?").get(projectId, domainId) as DomainRawNginx | undefined;
+  return row ?? null;
+}
+export function listDomainRawNginx(): Map<number, DomainRawNginx> {
+  const rows = getDatabase().prepare("SELECT id, nginx_extra_config AS extraConfig, nginx_extra_blocks AS extraBlocks FROM project_domains WHERE nginx_extra_config IS NOT NULL OR nginx_extra_blocks IS NOT NULL").all() as (DomainRawNginx & { id: number })[];
+  return new Map(rows.map(({ id, extraConfig, extraBlocks }) => [id, { extraConfig, extraBlocks }]));
+}
+export function setProjectDomainRawNginx(projectId: number, domainId: number, input: DomainRawNginx): boolean {
+  const value = parseDomainRawNginx(input.extraConfig, input.extraBlocks);
+  return getDatabase().prepare("UPDATE project_domains SET nginx_extra_config = ?, nginx_extra_blocks = ?, updated_at = ? WHERE project_id = ? AND id = ?")
+    .run(value.extraConfig, value.extraBlocks, new Date().toISOString(), projectId, domainId).changes > 0;
+}

@@ -39,15 +39,15 @@ test("HTTP credential normalization preserves legacy numeric-prefix inputs witho
   assert.equal((await patch(source.id, { credentialId: "" })).status, 400);
 });
 
-test("HTTP and direct updates retain their distinct empty branch and nginx validation contracts", async () => {
+test("HTTP and direct updates retain their empty branch semantics and reject project-level proxy settings", async () => {
   const source = project();
   assert.equal((await patch(source.id, { autoDeployBranch: "   " })).status, 200);
   assert.equal(getProjectOrThrow(source.id).autoDeployBranch, "");
   updateProject(source.id, { autoDeployBranch: "   " });
   assert.equal(getProjectOrThrow(source.id).autoDeployBranch, null);
   assert.equal((await patch(source.id, { nginxExtraConfig: "  " })).status, 400);
-  updateProject(source.id, { nginxExtraConfig: "  " });
-  assert.equal(getProjectOrThrow(source.id).nginxExtraConfig, null);
+  assert.equal((await patch(source.id, { nginxExtraConfig: "client_max_body_size 130m;" })).status, 400);
+  assert.equal(Object.hasOwn(getProjectOrThrow(source.id), "nginxExtraConfig"), false);
 });
 
 test("HTTP invalid branch types keep the existing selection and object ports stay rejected", async () => {

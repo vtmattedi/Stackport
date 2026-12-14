@@ -62,6 +62,8 @@ import {
   listProjectDomains,
   parseContainerPort,
   parseDomainMaxRequestBodyBytes,
+  parseDomainRawNginx,
+  getProjectDomainRawNginx,
   ProjectDomainError,
   removeProjectDomain,
   setProjectDomainRoute,
@@ -88,7 +90,7 @@ import {
 import { defaultIsolationDeps, finishSharedIngressCleanup, switchToIsolated, switchToShared, type IsolationResult } from "../../modules/ingress/isolation";
 import { isIngressIsolated } from "../../modules/ingress/isolationState";
 import { modeAvailable } from "../../modules/github/ci";
-import { startProjectDomainHttpIngress, realRenameDeps, startProjectDomainTls } from "../../modules/ingress/hostnameOps";
+import { startProjectDomainHttpIngress, startProjectDomainRawNginx, realRenameDeps, startProjectDomainTls } from "../../modules/ingress/hostnameOps";
 import { validateDomainRoute } from "../../modules/deployments/domainRoute";
 import { addManagedProjectDomain, getManagedDomain, renameProjectHostname, reserveDefaultHostnameIfEmpty, validateLabel } from "../../modules/ingress/managedDomains";
 import { bindProjectToApp, candidatesForRepo, resolveAppRepository, unbindProjectFromApp, verifyRepositoryAccess } from "../../modules/github/binding";
@@ -1103,6 +1105,36 @@ router.post("/:id/domains/:domainId/rename", requireAuth, async (req: Request<{ 
   res.json(result ?? { ok: false, steps: [], reason: "The rename did not finish." });
 });
 
+// requireAuth accepts peer principals too: raw proxy access requires an admin session.
+router.get("/:id/domains/:domainId/raw-nginx", requireAuth, (req: Request<{ id: string; domainId: string }>, res: Response): void => {
+  if (!req.authTokenId) { res.status(403).json({ error: "Local administrator session required." }); return; }
+  const projectId = Number(req.params.id), domainId = Number(req.params.domainId);
+  if (!Number.isSafeInteger(projectId) || projectId < 1 || !Number.isSafeInteger(domainId) || domainId < 1) { res.status(400).json({ error: "Invalid id" }); return; }
+  const value = getProjectDomainRawNginx(projectId, domainId);
+  if (!value) { res.status(404).json({ error: "Domain not found" }); return; }
+  res.json(value);
+});
+
+router.patch("/:id/domains/:domainId/raw-nginx", requireAuth, (req: Request<{ id: string; domainId: string }>, res: Response): void => {
+  if (!req.authTokenId) { res.status(403).json({ error: "Local administrator session required." }); return; }
+  const projectId = Number(req.params.id), domainId = Number(req.params.domainId);
+  if (!Number.isSafeInteger(projectId) || projectId < 1 || !Number.isSafeInteger(domainId) || domainId < 1) { res.status(400).json({ error: "Invalid id" }); return; }
+  if (!getProjectDomain(projectId, domainId)) { res.status(404).json({ error: "Domain not found" }); return; }
+  const body = req.body;
+  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 2 || !Object.hasOwn(body, "extraConfig") || !Object.hasOwn(body, "extraBlocks")) {
+    res.status(400).json({ error: "Provide only extraConfig and extraBlocks." }); return;
+  }
+  try {
+    const value = parseDomainRawNginx(body.extraConfig, body.extraBlocks);
+    const started = startProjectDomainRawNginx(projectId, domainId, value, req.user ?? "unknown");
+    if (!started) { res.status(409).json({ error: "An action is running for this project or domain." }); return; }
+    respondActionStarted(res, started);
+  } catch (err) {
+    if (err instanceof ProjectDomainError) { res.status(err.statusCode).json({ error: err.message }); return; }
+    throw err;
+  }
+});
+
 router.patch("/:id/domains/:domainId/http-ingress", requireAuth, (req: Request<{ id: string; domainId: string }>, res: Response): void => {
   const projectId = Number(req.params.id);
   const domainId = Number(req.params.domainId);
@@ -1522,13 +1554,12 @@ router.patch("/:id", requireAuth, async (req: Request<{ id: string }>, res: Resp
     if (error instanceof ProjectAdminError) { res.status(error.statusCode).json({ error: error.message }); return; }
     throw error;
   }
-  const { project, nginxFieldsChanged, organizationChanged, groupChanged } = result;
+  const { project, organizationChanged, groupChanged } = result;
   const fields = Object.keys(req.body ?? {});
   if (fields.length === 0 || fields.some((field) => field !== "groupName" && field !== "classification")) healthChecker.schedule(project);
   auditLog(req.user ?? "unknown", "project.update", project.name, "ok");
   if (organizationChanged) publishProjectOrganization([project.id], new Set(groupChanged ? [project.id] : []));
   res.json(project);
-  if (nginxFieldsChanged) void runProjectNginxFlow("project.update", project);
 });
 
 router.delete("/:id", requireAuth, async (req: Request<{ id: string }>, res: Response): Promise<void> => {

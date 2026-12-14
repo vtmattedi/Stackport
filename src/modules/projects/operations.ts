@@ -62,13 +62,10 @@ export interface UpdateProjectInput {
   credentialId?: unknown;
   githubCredentialId?: unknown;
   autoDeployBranch?: unknown;
-  nginxExtraConfig?: unknown;
-  nginxExtraBlocks?: unknown;
 }
 
 export interface UpdateProjectResult {
   project: Project;
-  nginxFieldsChanged: boolean;
   organizationChanged: boolean;
   groupChanged: boolean;
 }
@@ -149,6 +146,9 @@ export function updateProject(projectId: number, input: UpdateProjectInput, opti
   const db = getDatabase();
   const existing = db.prepare("SELECT * FROM projects WHERE id = ?").get(projectId) as ProjectRow | undefined;
   if (!existing) throw new ProjectAdminError(404, "Project not found");
+  if (Object.hasOwn(input, "nginxExtraConfig") || Object.hasOwn(input, "nginxExtraBlocks")) {
+    throw new ProjectAdminError(400, "Proxy configuration belongs to a domain, not a project.");
+  }
   if (options.compatibility === "http") input = normalizeHttpProjectUpdate(input);
 
   const name = input.name !== undefined ? parseProjectName(input.name) : existing.name;
@@ -192,12 +192,6 @@ export function updateProject(projectId: number, input: UpdateProjectInput, opti
     : input.autoDeployBranch !== undefined
       ? parseOptionalBranch(input.autoDeployBranch, null)
       : existing.auto_deploy_branch ?? null;
-  const nginxExtraConfig = input.nginxExtraConfig !== undefined
-    ? parseNginxExtraConfig(input.nginxExtraConfig)
-    : existing.nginx_extra_config ?? null;
-  const nginxExtraBlocks = input.nginxExtraBlocks !== undefined
-    ? parseNginxExtraBlocks(input.nginxExtraBlocks)
-    : existing.nginx_extra_blocks ?? null;
 
   if (existing.branch_parent_id && (autoDeployBranch !== existing.auto_deploy_branch || githubRepo !== existing.github_repo)) {
     throw new ProjectAdminError(409, "A branch deployment keeps its repository and branch. Add another deployment to use a different branch.");
@@ -233,9 +227,9 @@ export function updateProject(projectId: number, input: UpdateProjectInput, opti
        SET name = ?, group_name = ?, classification_json = ?, internal_port = ?, health_check_endpoint = ?, health_check_domain_id = ?, health_check_interval_s = ?,
            deploy_health_grace_s = ?, auto_rollback_unhealthy = ?,
            github_repo = ?, credential_id = ?, github_credential_id = ?,
-           auto_deploy_branch = ?, nginx_extra_config = ?, nginx_extra_blocks = ?, updated_at = ?
+           auto_deploy_branch = ?, updated_at = ?
        WHERE id = ?`
-    ).run(name, groupName, classification, internalPort, healthCheckEndpoint, healthCheckDomainId, healthCheckIntervalS, deployHealthGraceS, autoRollbackUnhealthy ? 1 : 0, githubRepo, credentialId, githubCredentialId, autoDeployBranch, nginxExtraConfig, nginxExtraBlocks, now, projectId);
+    ).run(name, groupName, classification, internalPort, healthCheckEndpoint, healthCheckDomainId, healthCheckIntervalS, deployHealthGraceS, autoRollbackUnhealthy ? 1 : 0, githubRepo, credentialId, githubCredentialId, autoDeployBranch, now, projectId);
     if (classificationChanged) {
       db.prepare("UPDATE projects SET classification_json = ?, updated_at = ? WHERE branch_parent_id = ?").run(classification, now, projectId);
     }
@@ -247,17 +241,11 @@ export function updateProject(projectId: number, input: UpdateProjectInput, opti
   resetGithubTrackingIfChanged(db, projectId, existing, githubRepo, autoDeployBranch);
   moveWebhookIfRepoChanged(projectId, existing.github_repo, githubRepo);
 
-  // Routing changes (domain add/remove/ssl-toggle) go through the /projects/:id/domains
-  // routes, which trigger their own nginx apply — this only covers fields that live on
-  // the projects row itself.
-  const routed = internalPort != null;
+  // HTTP ingress belongs to the domain; metadata changes do not regenerate Nginx.
   return {
     project: getProjectOrThrow(projectId),
     organizationChanged: groupChanged || classificationChanged,
     groupChanged,
-    nginxFieldsChanged: existing.internal_port !== internalPort ||
-      (routed && (existing.nginx_extra_config ?? null) !== nginxExtraConfig) ||
-      (routed && (existing.nginx_extra_blocks ?? null) !== nginxExtraBlocks),
   };
 }
 
@@ -273,13 +261,6 @@ function normalizeHttpProjectUpdate(input: UpdateProjectInput): UpdateProjectInp
     const id = typeof value === "number" ? value : Number.parseInt(String(value), 10);
     if (!Number.isInteger(id) || id <= 0) throw new ProjectAdminError(400, `${field} must be a positive integer or null to clear`);
     normalized[field] = id;
-  }
-  for (const [field, limit] of [["nginxExtraConfig", 4000], ["nginxExtraBlocks", 8000]] as const) {
-    const value = input[field];
-    if (value === undefined || value === null || value === "") continue;
-    if (typeof value !== "string" || !value.trim() || value.replace(/\r\n/g, "\n").trim().length > limit) {
-      throw new ProjectAdminError(400, `${field} must be a string of at most ${limit} characters`);
-    }
   }
   if (input.internalPort !== undefined && input.internalPort !== null && input.internalPort !== "" &&
     ((typeof input.internalPort !== "number" && typeof input.internalPort !== "string") || parsePort(input.internalPort) === null)) {
@@ -397,32 +378,6 @@ function parseOptionalHealthEndpointForCreate(value: unknown): string | null {
     throw new ProjectAdminError(400, "healthCheckEndpoint must be a relative path like /health");
   }
   return parsed;
-}
-
-const NGINX_EXTRA_CONFIG_MAX_LENGTH = 4000;
-
-function parseNginxExtraConfig(value: unknown): string | null {
-  if (value === null || value === undefined || value === "") return null;
-  if (typeof value !== "string") throw new ProjectAdminError(400, "nginxExtraConfig must be a string");
-  const normalized = value.replace(/\r\n/g, "\n").trim();
-  if (normalized === "") return null;
-  if (normalized.length > NGINX_EXTRA_CONFIG_MAX_LENGTH) {
-    throw new ProjectAdminError(400, `nginxExtraConfig must be ${NGINX_EXTRA_CONFIG_MAX_LENGTH} characters or fewer`);
-  }
-  return normalized;
-}
-
-const NGINX_EXTRA_BLOCKS_MAX_LENGTH = 8000;
-
-function parseNginxExtraBlocks(value: unknown): string | null {
-  if (value === null || value === undefined || value === "") return null;
-  if (typeof value !== "string") throw new ProjectAdminError(400, "nginxExtraBlocks must be a string");
-  const normalized = value.replace(/\r\n/g, "\n").trim();
-  if (normalized === "") return null;
-  if (normalized.length > NGINX_EXTRA_BLOCKS_MAX_LENGTH) {
-    throw new ProjectAdminError(400, `nginxExtraBlocks must be ${NGINX_EXTRA_BLOCKS_MAX_LENGTH} characters or fewer`);
-  }
-  return normalized;
 }
 
 function parseOptionalHealthEndpointForUpdate(value: unknown): string | null {
