@@ -394,6 +394,8 @@ export const api = {
     request<{ ok: boolean }>(`/projects/${projectId}/domains/${domainId}`, { method: "DELETE" }),
   setProjectDomainSsl: (projectId: number, domainId: number, useSsl: boolean) =>
     request<ProjectDomain>(`/projects/${projectId}/domains/${domainId}`, { method: "PATCH", body: JSON.stringify({ useSsl }) }),
+  setProjectDomainHttpIngress: (projectId: number, domainId: number, maxRequestBodyBytes: number | null) =>
+    request<{ started: boolean; action?: ActionRecord; error?: string }>(`/projects/${projectId}/domains/${domainId}/http-ingress`, { method: "PATCH", body: JSON.stringify({ maxRequestBodyBytes }) }),
   setProjectDomainRoute: (projectId: number, domainId: number, service: string, containerPort: number) =>
     request<ProjectDomain & { sslActionId?: string }>(`/projects/${projectId}/domains/${domainId}/route`, { method: "PATCH", body: JSON.stringify({ service, containerPort }) }),
   listTcpExposures: (projectId: number) =>

@@ -1,7 +1,7 @@
 import { getDatabase } from "../../config/database";
 import { DOMAIN_RE } from "./domainName";
 import { getNginxAppConfig } from "./nginx/appConfig";
-import { addProjectDomain, ensureDomainAvailable, getProjectDomain, listProjectDomains, ProjectDomainError, removeProjectDomain, setProjectDomainRoute, type ProjectDomain } from "./domains";
+import { addProjectDomain, ensureDomainAvailable, getProjectDomain, listProjectDomains, ProjectDomainError, removeProjectDomain, setProjectDomainHttpIngress, setProjectDomainRoute, type ProjectDomain } from "./domains";
 
 /**
  * The domain manager (see Stackport.md, domain routing model): the base domains Stackport manages, and hostnames made as a label on one
@@ -311,6 +311,7 @@ export async function renameProjectHostname(
   } catch (err) {
     return { ok: false, steps, reason: err instanceof ProjectDomainError ? err.message : "The new hostname could not be added." };
   }
+  created = setProjectDomainHttpIngress(projectId, created.id, old.maxRequestBodyBytes) ?? created;
   steps.push(`Added ${created.domain}${old.service ? ` routed to ${old.service}:${old.containerPort}` : ""}.`);
 
   const undo = async (reason: string): Promise<RenameResult> => {

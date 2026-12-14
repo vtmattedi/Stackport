@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { closeDatabase, getDatabase, initializeDatabase } from "../src/config/database";
 import { FULL_BACKUP_MAX_UPLOAD_BYTES } from "../src/shared/backupLimits";
 import { generateNginxConfig, setNginxAppConfig } from "../src/modules/ingress/nginx/configWriter";
+import { setProjectDomainHttpIngress } from "../src/modules/ingress/domains";
 import { rowToProject, type ProjectRow } from "../src/modules/projects/types";
 
 beforeEach(() => {
@@ -33,4 +34,21 @@ test("only Stackport's exact backup upload endpoint accepts large streamed reque
 test("without an app route, project routes do not acquire the backup upload override", async () => {
   const rendered = await generateNginxConfig([]);
   assert.doesNotMatch(rendered, /client_max_body_size/);
+});
+
+test("native request limits are domain scoped and do not depend on internalPort", async () => {
+  const db = getDatabase();
+  const projectId = Number(db.prepare("INSERT INTO projects (name, source_type) VALUES ('Application', 'upload')").run().lastInsertRowid);
+  const add = db.prepare("INSERT INTO project_domains (project_id, domain, service, container_port) VALUES (?, ?, 'web', 3000)");
+  const first = Number(add.run(projectId, "upload.example.com").lastInsertRowid);
+  const second = Number(add.run(projectId, "other.example.com").lastInsertRowid);
+  assert.equal(setProjectDomainHttpIngress(projectId, first, 130 * 1024 * 1024)?.maxRequestBodyBytes, 136314880);
+  assert.equal(setProjectDomainHttpIngress(projectId + 1, first, 1), null);
+  for (const invalid of [0, -1, 1.5, "130m", 1073741825]) assert.throws(() => setProjectDomainHttpIngress(projectId, second, invalid));
+  const projects = (db.prepare("SELECT * FROM projects").all() as ProjectRow[]).map(rowToProject);
+  const rendered = await generateNginxConfig(projects);
+  assert.equal((rendered.match(/client_max_body_size 136314880;/g) ?? []).length, 1);
+  assert.match(rendered, /server_name upload\.example\.com;[\s\S]*?client_max_body_size 136314880;/);
+  assert.equal(setProjectDomainHttpIngress(projectId, first, null)?.maxRequestBodyBytes, null);
+  assert.doesNotMatch(await generateNginxConfig(projects), /client_max_body_size 136314880;/);
 });

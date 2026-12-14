@@ -61,6 +61,7 @@ import {
   getProjectDomain,
   listProjectDomains,
   parseContainerPort,
+  parseDomainMaxRequestBodyBytes,
   ProjectDomainError,
   removeProjectDomain,
   setProjectDomainRoute,
@@ -87,7 +88,7 @@ import {
 import { defaultIsolationDeps, finishSharedIngressCleanup, switchToIsolated, switchToShared, type IsolationResult } from "../../modules/ingress/isolation";
 import { isIngressIsolated } from "../../modules/ingress/isolationState";
 import { modeAvailable } from "../../modules/github/ci";
-import { realRenameDeps, startProjectDomainTls } from "../../modules/ingress/hostnameOps";
+import { startProjectDomainHttpIngress, realRenameDeps, startProjectDomainTls } from "../../modules/ingress/hostnameOps";
 import { validateDomainRoute } from "../../modules/deployments/domainRoute";
 import { addManagedProjectDomain, getManagedDomain, renameProjectHostname, reserveDefaultHostnameIfEmpty, validateLabel } from "../../modules/ingress/managedDomains";
 import { bindProjectToApp, candidatesForRepo, resolveAppRepository, unbindProjectFromApp, verifyRepositoryAccess } from "../../modules/github/binding";
@@ -1100,6 +1101,26 @@ router.post("/:id/domains/:domainId/rename", requireAuth, async (req: Request<{ 
   if (background === true) { respondActionStarted(res, started); return; }
   await done;
   res.json(result ?? { ok: false, steps: [], reason: "The rename did not finish." });
+});
+
+router.patch("/:id/domains/:domainId/http-ingress", requireAuth, (req: Request<{ id: string; domainId: string }>, res: Response): void => {
+  const projectId = Number(req.params.id);
+  const domainId = Number(req.params.domainId);
+  if (!Number.isSafeInteger(projectId) || projectId < 1 || !Number.isSafeInteger(domainId) || domainId < 1) { res.status(400).json({ error: "Invalid id" }); return; }
+  if (!getProjectDomain(projectId, domainId)) { res.status(404).json({ error: "Domain not found" }); return; }
+  const body = req.body;
+  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 || !Object.hasOwn(body, "maxRequestBodyBytes")) {
+    res.status(400).json({ error: "Provide only maxRequestBodyBytes." }); return;
+  }
+  try {
+    const value = parseDomainMaxRequestBodyBytes(body.maxRequestBodyBytes);
+    const started = startProjectDomainHttpIngress(projectId, domainId, value, req.user ?? "unknown");
+    if (!started) { res.status(409).json({ error: "An action is running for this project or domain." }); return; }
+    respondActionStarted(res, started);
+  } catch (err) {
+    if (err instanceof ProjectDomainError) { res.status(err.statusCode).json({ error: err.message }); return; }
+    throw err;
+  }
 });
 
 router.patch("/:id/domains/:domainId/route", requireAuth, async (req: Request<{ id: string; domainId: string }>, res: Response): Promise<void> => {

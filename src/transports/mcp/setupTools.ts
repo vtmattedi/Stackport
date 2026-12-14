@@ -9,8 +9,8 @@ import { validateDomainRoute } from "../../modules/deployments/domainRoute";
 import { getProjectById, getProjectComposeEnvFiles, getProjectComposeVariables, getProjectIngressTargets, scanComposeFiles, validateComposeFileChoice } from "../../modules/deployments/operations";
 import { inspectRepository, resolveAppRepository } from "../../modules/github/binding";
 import type { ApiToken } from "../../modules/identity/apiTokens";
-import { addProjectDomain, ensureDomainAvailable, getProjectDomain, listProjectDomains, parseDomainName, ProjectDomainError, setProjectDomainRoute, setProjectDomainSsl, type ProjectDomain } from "../../modules/ingress/domains";
-import { startProjectDomainRoute } from "../../modules/ingress/hostnameOps";
+import { addProjectDomain, ensureDomainAvailable, getProjectDomain, listProjectDomains, MAX_DOMAIN_REQUEST_BODY_BYTES, parseDomainName, ProjectDomainError, setProjectDomainRoute, setProjectDomainSsl, type ProjectDomain } from "../../modules/ingress/domains";
+import { startProjectDomainHttpIngress, startProjectDomainRoute } from "../../modules/ingress/hostnameOps";
 import { BranchDeploymentError, createBranchDeployment, listBranchDeployments, type BranchDeployment } from "../../modules/projects/branchDeployments";
 import { isValidBranchName } from "../../modules/projects/branchName";
 import { deleteProjectEnvFile, EnvFileUnreadableError, listProjectEnvFiles, normalizeEnvRelativePath, parseEnvVariables, patchProjectEnvFile, projectEnvOwner, SharedProjectEnvError } from "../../modules/projects/envFiles";
@@ -334,6 +334,26 @@ export function registerSetupWriteTools(server: McpServer, token: ApiToken): voi
       apply: () => {
         requireIdleCheckout(project.id);
         return applyDomain(addProjectDomain(project.id, domain, useSsl, route.service, route.containerPort), actor);
+      },
+    };
+  }));
+
+  const setHttpIngress = "stackport_set_project_domain_http_ingress";
+  server.registerTool(setHttpIngress, {
+    title: "Set domain HTTP ingress policy (destructive)",
+    description: "DESTRUCTIVE: set the maximum HTTP request body for one domain in bytes (1 to 1073741824); null restores the proxy default. Cannot set raw Nginx directives. Preview first, then confirm with the same arguments. Track the returned action to verify application.",
+    inputSchema: { ...writeInput, domainId: z.number().int().positive(), maxRequestBodyBytes: z.number().int().min(1).max(MAX_DOMAIN_REQUEST_BODY_BYTES).nullable() },
+    annotations: destructive,
+  }, (input) => change(setHttpIngress, input, (project) => {
+    const domain = getProjectDomain(project.id, input.domainId);
+    if (!domain) throw new SetupError("Domain not found for this project.");
+    return {
+      summary: `Set maximum HTTP request body for ${domain.domain} to ${input.maxRequestBodyBytes === null ? "the proxy default" : input.maxRequestBodyBytes + " bytes"}.`,
+      subject: JSON.stringify([domain.domain, domain.service, domain.containerPort, domain.useSsl, domain.maxRequestBodyBytes]),
+      apply: () => {
+        const started = startProjectDomainHttpIngress(project.id, domain.id, input.maxRequestBodyBytes, actor);
+        if (!started) throw new SetupError("An action is already running for this project or domain.");
+        return { actionId: started.id, domainId: domain.id };
       },
     };
   }));

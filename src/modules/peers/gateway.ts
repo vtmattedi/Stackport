@@ -56,7 +56,65 @@ export const GATEWAY_RULES: readonly Rule[] = [
   // write: domains, routing, certificates, TCP exposure
   write("POST", new RegExp(`${PROJECT}/domains$`)),
   write("POST", new RegExp(`${PROJECT}/domains/${ID}/(rename|ssl/issue)$`)),
-  write("PATCH", new RegExp(`${PROJECT}/domains/${ID}(/route)?$`)),
+  write("PATCH", new RegExp(`${PROJECT}/domains/${ID}(/route|/http-ingress)?import crypto from "crypto";
+import type Database from "better-sqlite3";
+import type { NextFunction, Request, RequestHandler, Response, Router } from "express";
+import { auditLog } from "../../shared/logger";
+import type { Grant } from "./grants";
+import { hasGrant } from "./grants";
+import { setPeerPrincipal } from "./principal";
+import { actionRegistry } from "../actions/registry";
+import { tryReadEnvVariables, type ProjectEnvFileRow } from "../projects/envFiles";
+import { getDatabase } from "../../config/database";
+import { OPERATION_ID_PATTERN, safeEqual } from "./signing";
+
+/**
+ * The managed side's project API for a controller: the application's own routes, called in this process, for the requests an allow-list names.
+ *
+ * Nothing is reimplemented here. A deploy, a domain change or a project update run the same handlers, the same services and the same action
+ * runner as the same click in this instance's own UI, so this instance stays authoritative and the two cannot drift. What the gateway adds is
+ * the boundary: a default-deny list of (method, path, grant), idempotency for writes, and an audit line for each write naming the caller.
+ *
+ * The list is the contract. A route that is not on it does not exist to a peer, whatever the application router has: host administration,
+ * credentials, other peers, backups and updates are not here and cannot be granted.
+ */
+
+interface Rule {
+  method: string;
+  path: RegExp;
+  grant: Grant;
+  /** Body fields this route refuses from a peer, because they reach past the project (see below). */
+  denyFields?: readonly string[];
+}
+
+const ID = "\\d+";
+const PROJECT = `^/projects/${ID}`;
+const read = (path: RegExp): Rule => ({ method: "GET", path, grant: "projects:read" });
+const write = (method: string, path: RegExp, denyFields?: readonly string[]): Rule => ({ method, path, grant: "projects:write", ...(denyFields ? { denyFields } : {}) });
+
+/** Raw nginx directives go into the shared proxy's configuration: they can affect every project on the host, not only this one. A peer does not get them. */
+const NGINX_FIELDS = ["nginxExtraConfig", "nginxExtraBlocks"] as const;
+
+export const GATEWAY_RULES: readonly Rule[] = [
+  // read
+  read(/^\/projects\/(resources-summary|resources-timeseries)$/),
+  read(new RegExp(`${PROJECT}/(resources|deployments|deploy-preview|rollback-preview|ingress-targets|compose-env-files|compose-variables|compose-policy|ingress-health|network-group|domains|tcp-exposures|compose-file/content|actions|branches)$`)),
+  read(/^\/actions\/running$/),
+  read(/^\/actions\/[A-Za-z0-9-]+(\/log)?$/),
+  read(/^\/domains(\/hostnames)?$/),
+  // write: create, configure, deploy and operate
+  write("POST", /^\/projects$/, NGINX_FIELDS),
+  write("PATCH", new RegExp(`${PROJECT}$`), NGINX_FIELDS),
+  write("POST", new RegExp(`${PROJECT}/(build|pull|compose|recreate|force-rebuild|deploy|rollback|stop|pause|resume|check|favorite|unfavorite|actions/cancel)$`)),
+  write("POST", new RegExp(`${PROJECT}/containers/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/redeploy$`)),
+  // Not here, on purpose: compose-policy-enforcement, hardening and ingress-isolation. They are the controls that keep a Compose file from reaching the host,
+  // and switching them off is an escalation of its own, not project configuration.
+  write("PUT", new RegExp(`${PROJECT}/(github-deploy-on|github-auth|network-group|deploy-trigger)$`)),
+  write("PATCH", new RegExp(`${PROJECT}/compose-file$`)),
+  // write: domains, routing, certificates, TCP exposure
+  write("POST", new RegExp(`${PROJECT}/domains$`)),
+  write("POST", new RegExp(`${PROJECT}/domains/${ID}/(rename|ssl/issue)$`)),
+), NGINX_FIELDS),
   write("DELETE", new RegExp(`${PROJECT}/domains/${ID}$`)),
   write("POST", new RegExp(`${PROJECT}/tcp-exposures$`)),
   write("DELETE", new RegExp(`${PROJECT}/tcp-exposures/${ID}$`)),

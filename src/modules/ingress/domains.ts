@@ -13,6 +13,8 @@ export interface ProjectDomain {
    *  string means this row predates the migration and hasn't been reconfigured yet. */
   service: string;
   containerPort: number | null;
+  /** Null leaves the shared proxy's default unchanged. */
+  maxRequestBodyBytes: number | null;
   /** The managed base domain and label this hostname was made from; null for an unmanaged hostname. */
   managedDomainId: number | null;
   /** `@` for the bare domain, otherwise the label in front of the base domain. */
@@ -30,6 +32,7 @@ interface ProjectDomainRow {
   use_ssl: number;
   service: string;
   container_port: number | null;
+  max_request_body_bytes: number | null;
   managed_domain_id?: number | null;
   label?: string | null;
   redirect_apex?: number | null;
@@ -52,6 +55,7 @@ function rowToProjectDomain(row: ProjectDomainRow): ProjectDomain {
     useSsl: !!row.use_ssl,
     service: row.service,
     containerPort: row.container_port,
+    maxRequestBodyBytes: row.max_request_body_bytes ?? null,
     managedDomainId: row.managed_domain_id ?? null,
     label: row.label ?? null,
     redirectApex: row.redirect_apex === 1,
@@ -211,6 +215,24 @@ export function setProjectDomainRoute(projectId: number, domainId: number, servi
   if (result.changes === 0) return null;
   const row = db.prepare("SELECT * FROM project_domains WHERE id = ? AND project_id = ?").get(domainId, projectId) as ProjectDomainRow;
   return rowToProjectDomain(row);
+}
+
+/** Bounded native policy: never accept arbitrary Nginx text or an unlimited (zero) request size. */
+export const MAX_DOMAIN_REQUEST_BODY_BYTES = 1024 * 1024 * 1024;
+export function parseDomainMaxRequestBodyBytes(value: unknown): number | null {
+  if (value === null) return null;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > MAX_DOMAIN_REQUEST_BODY_BYTES) {
+    throw new ProjectDomainError(400, "maxRequestBodyBytes must be null or an integer from 1 to 1073741824");
+  }
+  return value;
+}
+
+export function setProjectDomainHttpIngress(projectId: number, domainId: number, value: unknown): ProjectDomain | null {
+  const maxRequestBodyBytes = parseDomainMaxRequestBodyBytes(value);
+  const db = getDatabase();
+  const result = db.prepare("UPDATE project_domains SET max_request_body_bytes = ?, updated_at = ? WHERE id = ? AND project_id = ?")
+    .run(maxRequestBodyBytes, new Date().toISOString(), domainId, projectId);
+  return result.changes ? getProjectDomain(projectId, domainId) : null;
 }
 
 export function removeProjectDomain(projectId: number, domainId: number, replacementId?: number): boolean {

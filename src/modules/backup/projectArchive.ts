@@ -74,7 +74,7 @@ export interface FileMeta { mode: number; uid: number; gid: number }
 
 /** One hostname of the project as it was on the source: where it routes (the compose service and port), whether it served TLS, whether it redirects the bare domain,
  *  and whether the health check goes through it. Not in the digest: it is routing, and the move checks what the target made of it. */
-export interface SourceHostname { domain: string; service: string; containerPort: number | null; useSsl: boolean; redirectApex?: boolean; healthCheck?: boolean }
+export interface SourceHostname { domain: string; service: string; containerPort: number | null; maxRequestBodyBytes?: number | null; useSsl: boolean; redirectApex?: boolean; healthCheck?: boolean }
 
 /** A branch name that is safe to hand to git: it may not start with "-" (an option) or hold anything git does not allow in a ref. */
 export const SAFE_BRANCH = /^(?!-)[A-Za-z0-9._/-]{1,250}$/;
@@ -351,8 +351,8 @@ export async function exportProject(options: ExportProjectOptions): Promise<Proj
       try { metaFor(dir, real); return true; } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
     });
     const content: ProjectContent = { ...dbContent, volumes, dirs: found.dirs.map((d) => d.slice("files/".length)), files: files.map((f) => ({ ...f, name: f.name.slice("files/".length) })) };
-    const hostnames: SourceHostname[] = (db.prepare("SELECT id, domain, service, container_port, use_ssl, redirect_apex FROM project_domains WHERE project_id = ? ORDER BY id").all(project.id) as { id: number; domain: string; service: string | null; container_port: number | null; use_ssl: number | null; redirect_apex: number | null }[])
-      .map((d) => ({ domain: d.domain, service: d.service ?? "", containerPort: d.container_port, useSsl: !!d.use_ssl, redirectApex: !!d.redirect_apex, healthCheck: d.id === project["health_check_domain_id"] }));
+    const hostnames: SourceHostname[] = (db.prepare("SELECT id, domain, service, container_port, max_request_body_bytes, use_ssl, redirect_apex FROM project_domains WHERE project_id = ? ORDER BY id").all(project.id) as { id: number; domain: string; service: string | null; container_port: number | null; max_request_body_bytes: number | null; use_ssl: number | null; redirect_apex: number | null }[])
+      .map((d) => ({ domain: d.domain, service: d.service ?? "", containerPort: d.container_port, maxRequestBodyBytes: d.max_request_body_bytes, useSsl: !!d.use_ssl, redirectApex: !!d.redirect_apex, healthCheck: d.id === project["health_check_domain_id"] }));
     const certificateSuggestions = projectCertificateSuggestionsForArchive(db, project.id);
     // The revision that ran: its branch, which a one-off deploy may have chosen instead of the configured one.
     const ran = project.source_type === "github" ? (db.prepare("SELECT branch, commit_sha FROM project_deployments WHERE project_id = ? AND status IN ('active', 'superseded') AND branch IS NOT NULL ORDER BY (status = 'active') DESC, id DESC LIMIT 1").get(project.id) as { branch: string; commit_sha: string | null } | undefined) : undefined;
@@ -592,7 +592,7 @@ export async function importProject(options: ImportProjectOptions): Promise<Impo
     const sourceFor = (domain: { from?: string }, index: number): SourceHostname | undefined => (domain.from ? manifest.hostnames.find((h) => h.domain.toLowerCase() === domain.from?.toLowerCase()) : undefined) ?? manifest.hostnames[index];
     const resolved = (options.domains ?? []).map((domain, index) => {
       const source = sourceFor(domain, index);
-      return { domain: domain.domain.toLowerCase(), service: domain.service ?? source?.service ?? "", containerPort: domain.containerPort ?? source?.containerPort ?? null, useSsl: domain.useSsl ?? source?.useSsl ?? true, wantedSsl: source?.useSsl ?? false, redirectApex: !!source?.redirectApex, healthCheck: !!source?.healthCheck };
+      return { domain: domain.domain.toLowerCase(), service: domain.service ?? source?.service ?? "", containerPort: domain.containerPort ?? source?.containerPort ?? null, maxRequestBodyBytes: source?.maxRequestBodyBytes ?? null, useSsl: domain.useSsl ?? source?.useSsl ?? true, wantedSsl: source?.useSsl ?? false, redirectApex: !!source?.redirectApex, healthCheck: !!source?.healthCheck };
     });
     const bases = db.prepare("SELECT id, name FROM managed_domains").all() as { id: number; name: string }[];
     const deployedBranch = typeof manifest.deployedBranch === "string" && SAFE_BRANCH.test(manifest.deployedBranch) ? manifest.deployedBranch : null;
@@ -627,8 +627,8 @@ export async function importProject(options: ImportProjectOptions): Promise<Impo
         const managed = split && (split.label === APEX_LABEL || LABEL_RE.test(split.label)) ? split : null;
         const redirectApex = domain.redirectApex && managed?.label === "www" ? 1 : 0;
         assertRouteDoesNotClaimCertificate(db, domain.domain, id, certificateRouteAliases(domain.domain, managed?.label ?? null, !!redirectApex));
-        const added = Number(db.prepare("INSERT INTO project_domains (project_id, domain, use_ssl, service, container_port, managed_domain_id, label, redirect_apex, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
-          .run(id, domain.domain, domain.useSsl ? 1 : 0, domain.service, domain.containerPort, managed?.base.id ?? null, managed?.label ?? null, redirectApex, now, now).lastInsertRowid);
+        const added = Number(db.prepare("INSERT INTO project_domains (project_id, domain, use_ssl, service, container_port, max_request_body_bytes, managed_domain_id, label, redirect_apex, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+          .run(id, domain.domain, domain.useSsl ? 1 : 0, domain.service, domain.containerPort, domain.maxRequestBodyBytes, managed?.base.id ?? null, managed?.label ?? null, redirectApex, now, now).lastInsertRowid);
         firstDomain ??= added;
         if (domain.healthCheck) healthDomain = added;
       }

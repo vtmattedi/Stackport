@@ -230,6 +230,7 @@ interface NginxTarget {
   redirectApex?: boolean;
   /** Raw directives appended inside the proxying `location /` block — e.g. client_max_body_size, proxy_read_timeout. */
   extraConfig: string;
+  maxRequestBodyBytes?: number | null;
   /** Raw server-level blocks (e.g. additional `location` blocks) appended after `location /`, HTTPS server only. Supports `{{PORT}}`, substituted with containerPort. */
   extraBlocks: string;
 }
@@ -374,7 +375,8 @@ function locationBlock(target: NginxTarget): string {
         proxy_set_header X-Forwarded-Proto $scheme;${indentExtraConfig(directives)}
     }`;
 
-  const normal = render("/", target.extraConfig);
+  const native = target.maxRequestBodyBytes == null ? "" : `client_max_body_size ${target.maxRequestBodyBytes};`;
+  const normal = render("/", [native, target.extraConfig].filter(Boolean).join("\n"));
   if (target.projectId !== undefined || target.service !== STACKPORT_APP_SERVICE) return normal;
   // Stream large archives straight to the authenticated API, including on a
   // fresh destination using bootstrap HTTPS. Keep other routes' limits intact.
@@ -631,6 +633,7 @@ function projectRouteTargets(projects: Project[], domainsByProject: Map<number, 
       useSsl: pd.useSsl,
       includeWwwRedirect: !pd.redirectApex && (pd.label === "@" || (pd.label === null && getDomain(pd.domain) === pd.domain)) && !allDomains.has(`www.${pd.domain}`),
       redirectApex: pd.redirectApex && pd.domain.startsWith("www.") && !allDomains.has(pd.domain.slice(4)),
+      maxRequestBodyBytes: pd.maxRequestBodyBytes,
       extraConfig: project.nginxExtraConfig ?? "",
       extraBlocks: project.nginxExtraBlocks ?? "",
     }))

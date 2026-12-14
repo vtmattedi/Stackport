@@ -81,6 +81,7 @@ export function DomainsTab({ project, setProject, domains, setDomains }: {
   const [certErrors, setCertErrors] = useState<Record<number, string>>({});
   const [rename, setRename] = useState<{ host: ProjectDomain; draft: HostnameDraft } | null>(null);
   const [route, setRoute] = useState<{ host: ProjectDomain; target: string } | null>(null);
+  const [httpIngress, setHttpIngress] = useState<{ host: ProjectDomain; size: string } | null>(null);
   const managed = useQuery({ queryKey: ["managed-domains"], queryFn: api.getManagedDomains });
   const bases = managed.data?.domains ?? [];
   const healthKey = ["project", project.id, "ingress-health"];
@@ -190,6 +191,24 @@ export function DomainsTab({ project, setProject, domains, setDomains }: {
     });
   }
 
+  function saveHttpIngress() {
+    if (!httpIngress) return;
+    const { host, size } = httpIngress;
+    const bytes = size.trim() === "" ? null : Number(size) * 1024 * 1024;
+    if (bytes !== null && (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > 1024 * 1024 * 1024)) {
+      setError("Enter a body limit between 1 byte and 1024 MiB, or leave empty for the default."); return;
+    }
+    void run(async () => {
+      const started = await api.setProjectDomainHttpIngress(project.id, host.id, bytes);
+      if (!started.started || !started.action) throw new Error(started.error ?? "Could not start the ingress change.");
+      const final = await waitForActionResult(started.action.id);
+      setDomains(await api.listProjectDomains(project.id));
+      if (!final.ok) throw new Error(final.log || "Nginx could not apply the ingress policy.");
+      setHttpIngress(null);
+      setMessage(`HTTP ingress applied for ${host.domain}.`);
+    });
+  }
+
   function saveRoute() {
     if (!route?.target) return;
     const { host, target } = route;
@@ -273,6 +292,21 @@ export function DomainsTab({ project, setProject, domains, setDomains }: {
                   setRename({ host, draft: { value: "", baseId: host.managedDomainId, allowHttp: !host.useSsl, canonical: host.redirectApex ? "www" : "apex" } });
                   setError("");
                 }} />
+              <div className="flex items-center flex-wrap gap-2 text-sm">
+                <Hint>Request body: {host.maxRequestBodyBytes == null ? "Proxy default" : `${host.maxRequestBodyBytes / (1024 * 1024)} MiB`}</Hint>
+                <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => {
+                  setRename(null); setRoute(null); setError("");
+                  setHttpIngress({ host, size: host.maxRequestBodyBytes == null ? "" : String(host.maxRequestBodyBytes / (1024 * 1024)) });
+                }}>HTTP ingress</Button>
+              </div>
+              {httpIngress?.host.id === host.id && <form className="rounded border border-border p-3 grid gap-3" onSubmit={(event) => { event.preventDefault(); saveHttpIngress(); }}>
+                <Field label="Maximum request body (MiB)" htmlFor="domain-body-size" hint="Leave empty to use the proxy default. Maximum 1024 MiB.">
+                  <Input id="domain-body-size" type="number" min="0" max="1024" step="any" value={httpIngress.size} disabled={busy} onChange={(event) => setHttpIngress({ host, size: event.target.value })} />
+                </Field>
+                {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
+                <div className="form-actions"><Button type="submit" disabled={busy}>Apply ingress policy</Button>
+                  <Button type="button" variant="outline" disabled={busy} onClick={() => { setHttpIngress(null); setError(""); }}>Cancel</Button></div>
+              </form>}
               {certErrors[host.id] && <Alert variant="destructive"><AlertDescription>
                 <details><summary>Route or certificate needs attention for {host.domain}</summary>
                   <pre className="output-block">{certErrors[host.id]}</pre>
