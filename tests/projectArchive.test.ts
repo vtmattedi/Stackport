@@ -25,11 +25,11 @@ function seed(): Seeded {
   made.push(dir);
   const roots = { containerDataRoot: path.join(dir, "data"), hostDataRoot: path.join(dir, "data") };
   const deployRoot = path.join(dir, "data", "repos");
-  const projectId = Number(db.prepare("INSERT INTO projects (name, source_type, internal_port, group_name, paused, network_group, deploy_trigger, nginx_extra_config) VALUES ('Shop','upload', 3000, 'web', 1, 'apps', 'webhook', 'client_max_body_size 5m;')").run().lastInsertRowid);
+  const projectId = Number(db.prepare("INSERT INTO projects (name, source_type, internal_port, group_name, paused, network_group, deploy_trigger) VALUES ('Shop','upload', 3000, 'web', 1, 'apps', 'webhook')").run().lastInsertRowid);
   const sealed = sealEnvVariables([{ key: "DB_PASSWORD", value: "s3cret-value" }, { key: "MODE", value: "prod" }]);
   db.prepare("INSERT INTO project_env_files (project_id, relative_path, variables_json, variables_enc) VALUES (?, '.env', ?, ?)").run(projectId, sealed.json, sealed.enc);
   db.prepare("INSERT INTO network_group_services (project_id, service) VALUES (?, 'api')").run(projectId);
-  db.prepare("INSERT INTO project_domains (project_id, domain, service, container_port) VALUES (?, 'shop.example.com', 'web', 3000)").run(projectId);
+  db.prepare("INSERT INTO project_domains (project_id, domain, service, container_port, max_request_body_bytes, nginx_extra_config) VALUES (?, 'shop.example.com', 'web', 3000, 5242880, 'proxy_read_timeout 90s;')").run(projectId);
   db.prepare("INSERT INTO tcp_exposures (project_id, public_port, service, container_port) VALUES (?, 5432, 'db', 5432)").run(projectId);
   const volumes = path.join(roots.containerDataRoot, "volumes", String(projectId));
   fs.mkdirSync(path.join(volumes, "pg", "wal"), { recursive: true });
@@ -63,7 +63,7 @@ test("a project round-trips through an archive and is verified against its diges
   assert.equal(row["internal_port"], 3000);
   assert.deepEqual(JSON.parse(String(row["classification_json"])), classification);
   assert.equal(row["deploy_trigger"], "poller", "a webhook trigger cannot move: the hook is tied to the old instance");
-  assert.equal(row["nginx_extra_config"], null, "raw nginx is not applied unless allowed");
+  assert.deepEqual(db.prepare("SELECT max_request_body_bytes, nginx_extra_config FROM project_domains WHERE project_id = ?").get(result.projectId), { max_request_body_bytes: 5242880, nginx_extra_config: null }, "typed policy travels; raw nginx is not applied unless allowed");
   assert.equal(row["credential_id"], null);
   assert.equal(row["paused"], 1, "an imported project is created paused: nothing deploys it until the user starts it");
   const env = db.prepare("SELECT * FROM project_env_files WHERE project_id = ?").get(result.projectId) as ProjectEnvFileRow;
@@ -84,8 +84,8 @@ test("raw nginx directives are applied only when the importer allows them", asyn
   const db = initializeDatabase();
   const file = path.join(s.dir, "n.spbackup");
   await exportProject(exportOpts(s, file));
-  const result = await importProject(importOpts(s, file, { name: "Allowed", allowRawNginx: true }));
-  assert.equal((db.prepare("SELECT nginx_extra_config FROM projects WHERE id = ?").get(result.projectId) as { nginx_extra_config: string }).nginx_extra_config, "client_max_body_size 5m;");
+  const result = await importProject(importOpts(s, file, { name: "Allowed", domains: [{ domain: "allowed.example.com", from: "shop.example.com" }], allowRawNginx: true }));
+  assert.equal((db.prepare("SELECT nginx_extra_config FROM project_domains WHERE project_id = ?").get(result.projectId) as { nginx_extra_config: string }).nginx_extra_config, "proxy_read_timeout 90s;");
 });
 
 test("older and empty classification archives restore blank labels with a compatible digest", async () => {

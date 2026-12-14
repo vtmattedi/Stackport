@@ -369,7 +369,7 @@ export const api = {
   createProject: (data: Omit<Partial<Project>, "id" | "createdAt" | "updatedAt" | "lastStatus" | "lastResponseMs" | "lastCheckedAt"> & { deferDefaultHostname?: boolean; githubApp?: { installationId: number; repositoryId: number } }) =>
     request<Project>("/projects", { method: "POST", body: JSON.stringify(data) }),
   finishProjectImport: (id: number) => request<{ ok: true }>(`/projects/${id}/import/finish`, { method: "POST" }),
-  updateProject: (id: number, data: Partial<Pick<Project, "name" | "groupName" | "classification" | "internalPort" | "healthCheckEndpoint" | "healthCheckDomainId" | "healthCheckIntervalS" | "deployHealthGraceS" | "autoRollbackUnhealthy" | "githubRepo" | "credentialId" | "githubCredentialId" | "autoDeployBranch" | "nginxExtraConfig" | "nginxExtraBlocks">>) =>
+  updateProject: (id: number, data: Partial<Pick<Project, "name" | "groupName" | "classification" | "internalPort" | "healthCheckEndpoint" | "healthCheckDomainId" | "healthCheckIntervalS" | "deployHealthGraceS" | "autoRollbackUnhealthy" | "githubRepo" | "credentialId" | "githubCredentialId" | "autoDeployBranch">>) =>
     request<Project>(`/projects/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
   listProjectDomains: (projectId: number) =>
     request<ProjectDomain[]>(`/projects/${projectId}/domains`),
@@ -394,8 +394,12 @@ export const api = {
     request<{ ok: boolean }>(`/projects/${projectId}/domains/${domainId}`, { method: "DELETE" }),
   setProjectDomainSsl: (projectId: number, domainId: number, useSsl: boolean) =>
     request<ProjectDomain>(`/projects/${projectId}/domains/${domainId}`, { method: "PATCH", body: JSON.stringify({ useSsl }) }),
+  getProjectDomainRawNginx: (projectId: number, domainId: number) =>
+    request<{ extraConfig: string | null; extraBlocks: string | null }>(`/projects/${projectId}/domains/${domainId}/raw-nginx`),
+  setProjectDomainRawNginx: (projectId: number, domainId: number, data: { extraConfig: string | null; extraBlocks: string | null }) =>
+    request<ActionStartResponse>(`/projects/${projectId}/domains/${domainId}/raw-nginx`, { method: "PATCH", body: JSON.stringify(data) }),
   setProjectDomainHttpIngress: (projectId: number, domainId: number, maxRequestBodyBytes: number | null) =>
-    request<{ started: boolean; action?: ActionRecord; error?: string }>(`/projects/${projectId}/domains/${domainId}/http-ingress`, { method: "PATCH", body: JSON.stringify({ maxRequestBodyBytes }) }),
+    request<ActionStartResponse>(`/projects/${projectId}/domains/${domainId}/http-ingress`, { method: "PATCH", body: JSON.stringify({ maxRequestBodyBytes }) }),
   setProjectDomainRoute: (projectId: number, domainId: number, service: string, containerPort: number) =>
     request<ProjectDomain & { sslActionId?: string }>(`/projects/${projectId}/domains/${domainId}/route`, { method: "PATCH", body: JSON.stringify({ service, containerPort }) }),
   listTcpExposures: (projectId: number) =>

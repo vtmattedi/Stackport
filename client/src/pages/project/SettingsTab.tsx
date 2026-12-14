@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { FileText, FolderDot, GitBranch, HeartPulse, KeyRound, Loader, Network, RefreshCw, Save } from "lucide-react";
+import { FileText, FolderDot, GitBranch, HeartPulse, KeyRound, Loader, RefreshCw, Save } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import { ActionSelect, AppSelect } from "../../components/AppSelect";
 import { ComposeFileDialog } from "../../components/ComposeFileDialog";
@@ -13,7 +13,6 @@ import { Button } from "../../components/ui/button";
 import { CheckRow, Field } from "../../components/ui/field";
 import { Input } from "../../components/ui/input";
 import { Switch } from "../../components/ui/switch";
-import { Textarea } from "../../components/ui/textarea";
 import { Hint } from "../../components/ui/text";
 import { api } from "../../api/client";
 import type { Credential, GitHubBranch, Project, ProjectDomain } from "../../api/types";
@@ -39,7 +38,7 @@ const INTERVALS = [
   { label: "1 hr", value: "3600" },
 ];
 
-type Section = "source" | "health" | "proxy" | "metadata";
+type Section = "source" | "health" | "metadata";
 type Feedback = { error: boolean; message: string };
 
 function ConfigForm({ section, label, changed, saving, feedback, save, children }: {
@@ -89,7 +88,6 @@ export function SettingsTab({ project, setProject, domains, credentials, branche
   const allProjects = useSystemSelector((snap) => snap.projects);
   const [source, setSource] = useState<Partial<Pick<Project, "githubRepo" | "githubCredentialId" | "autoDeployBranch" | "composeFile">>>({});
   const [health, setHealth] = useState<Partial<Pick<Project, "healthCheckEndpoint" | "healthCheckDomainId" | "healthCheckIntervalS" | "deployHealthGraceS" | "autoRollbackUnhealthy">>>({});
-  const [proxy, setProxy] = useState<Partial<Pick<Project, "nginxExtraConfig" | "nginxExtraBlocks">>>({});
   const [group, setGroup] = useState<string | undefined>();
   const [classification, setClassification] = useState<ReturnType<typeof classificationDraft>>();
   const [composeFileDialogOpen, setComposeFileDialogOpen] = useState(false);
@@ -107,7 +105,6 @@ export function SettingsTab({ project, setProject, domains, credentials, branche
   const github = project.sourceType === "github";
   const sourceValues = { ...project, ...source };
   const healthValues = { ...project, ...health };
-  const proxyValues = { ...project, ...proxy };
   const groupValue = group ?? project.groupName ?? "";
   const labels = classification ?? classificationDraft(project.classification);
   const composeFile = sourceValues.composeFile ?? "";
@@ -123,7 +120,6 @@ export function SettingsTab({ project, setProject, domains, credentials, branche
     healthValues.healthCheckIntervalS !== project.healthCheckIntervalS ||
     healthValues.deployHealthGraceS !== project.deployHealthGraceS ||
     healthValues.autoRollbackUnhealthy !== project.autoRollbackUnhealthy;
-  const proxyChanged = proxyValues.nginxExtraConfig !== project.nginxExtraConfig || proxyValues.nginxExtraBlocks !== project.nginxExtraBlocks;
   const metadata = organizationPatch(project, groupValue, labels);
   const metadataChanged = Object.keys(metadata).length > 0;
 
@@ -244,26 +240,7 @@ export function SettingsTab({ project, setProject, domains, credentials, branche
 
       <section aria-label="Networking">
         <h2 className="mb-2 text-sm font-semibold">Networking</h2>
-        <ExpandableCard icon={<Network size={14} />} title="Advanced proxy configuration" storageKey="project.proxy">
-          <ConfigForm section="proxy" label="proxy settings" changed={proxyChanged} saving={saving} feedback={feedback.proxy}
-            save={() => save("proxy", async () => {
-              const updated = await api.updateProject(project.id, {
-                ...(proxy.nginxExtraConfig !== undefined ? { nginxExtraConfig: proxy.nginxExtraConfig?.trim() || null } : {}),
-                ...(proxy.nginxExtraBlocks !== undefined ? { nginxExtraBlocks: proxy.nginxExtraBlocks?.trim() || null } : {}),
-              });
-              setProxy({});
-              return updated;
-            })}>
-            <Field className="col-span-full" label="Extra Nginx directives" htmlFor="project-proxy-location" hint="Appended inside the project’s proxy location.">
-              <Textarea id="project-proxy-location" className="font-mono text-xs" rows={4} value={proxyValues.nginxExtraConfig ?? ""}
-                onChange={(event) => setProxy((current) => ({ ...current, nginxExtraConfig: event.target.value || null }))} />
-            </Field>
-            <Field className="col-span-full" label="Extra Nginx blocks" htmlFor="project-proxy-blocks" hint="Appended to the HTTPS server block. Use {{PORT}} for the project’s internal port.">
-              <Textarea id="project-proxy-blocks" className="font-mono text-xs" rows={6} value={proxyValues.nginxExtraBlocks ?? ""}
-                onChange={(event) => setProxy((current) => ({ ...current, nginxExtraBlocks: event.target.value || null }))} />
-            </Field>
-          </ConfigForm>
-        </ExpandableCard>
+        <Hint>HTTP ingress and advanced proxy options are configured on individual domains.</Hint>
         <IsolationCard project={project} setProject={setProject} />
         <NetworkGroupCard project={project} />
       </section>

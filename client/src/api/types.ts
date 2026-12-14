@@ -92,8 +92,6 @@ export interface Project {
   githubCheckError: string | null;
   webhook: ProjectWebhookState | null;
   sourceType: "github" | "upload";
-  nginxExtraConfig: string | null;
-  nginxExtraBlocks: string | null;
   composeFile: string | null;
   availableComposeFiles: string[];
   /** Only populated by the list (GET /projects) and single (GET /projects/:id) reads —

@@ -1,3 +1,4 @@
+import { parseDomainMaxRequestBodyBytes, parseDomainRawNginx, type DomainRawNginx } from "../ingress/domains";
 /* eslint-disable security/detect-non-literal-fs-filename -- paths are Stackport's configured data directories or names it enumerated and validated itself (archive entry names pass isSafeEntryName). */
 /* eslint-disable security/detect-object-injection -- keys are fixed column lists in this module or entry names validated by isSafeEntryName. */
 import crypto from "crypto";
@@ -104,7 +105,7 @@ export interface ProjectManifest {
   /** The commit that was running: the target deploys exactly it, so a project that was behind its branch (or rolled back) is not silently updated by being moved. */
   deployedCommit?: string | null;
   /** Raw nginx directives, outside the digest: applied only when the importer allows them. */
-  rawNginx: { extraConfig: string | null; extraBlocks: string | null } | null;
+  rawNginx: (DomainRawNginx & { domain: string })[] | null;
   /** Everything that is not in the archive, and why. Omissions are always stated. */
   notCarried: string[];
   skippedSpecialFiles: number;
@@ -358,7 +359,7 @@ export async function exportProject(options: ExportProjectOptions): Promise<Proj
     const ran = project.source_type === "github" ? (db.prepare("SELECT branch, commit_sha FROM project_deployments WHERE project_id = ? AND status IN ('active', 'superseded') AND branch IS NOT NULL ORDER BY (status = 'active') DESC, id DESC LIMIT 1").get(project.id) as { branch: string; commit_sha: string | null } | undefined) : undefined;
     const deployedBranch = ran && SAFE_BRANCH.test(ran.branch) ? ran.branch : null;
     const deployedCommit = ran?.commit_sha && deployedBranch && SAFE_COMMIT.test(ran.commit_sha) ? ran.commit_sha : null;
-    const nginx = { extraConfig: (project["nginx_extra_config"] as string | null) ?? null, extraBlocks: (project["nginx_extra_blocks"] as string | null) ?? null };
+    const nginx = db.prepare("SELECT domain, nginx_extra_config AS extraConfig, nginx_extra_blocks AS extraBlocks FROM project_domains WHERE project_id = ? AND (nginx_extra_config IS NOT NULL OR nginx_extra_blocks IS NOT NULL) ORDER BY id").all(project.id) as (DomainRawNginx & { domain: string })[];
     const notCarried = [
       ...(engine ? [] : ["Docker named volumes, and any data this process cannot read (no Docker access for the privileged helper)"]),
       ...(notCarriedVolumes.length ? [`Docker volume(s) with a custom name or no Compose label: ${notCarriedVolumes.join(", ")}`] : []),
@@ -380,7 +381,7 @@ export async function exportProject(options: ExportProjectOptions): Promise<Proj
       content, digest: contentDigest(content), meta, blobs, live: engine && options.allowRunning && !options.verifyOnlineCopy ? true : undefined,
       onlineCopy: options.verifyOnlineCopy ? true : undefined, hostnames, deployedBranch, deployedCommit,
       certificateSuggestions: certificateSuggestions.length ? certificateSuggestions : undefined,
-      rawNginx: nginx.extraConfig || nginx.extraBlocks ? nginx : null,
+      rawNginx: nginx.length ? nginx : null,
       notCarried, skippedSpecialFiles: found.skipped,
     };
     const body = Buffer.from(JSON.stringify(manifest), "utf8");
@@ -590,9 +591,11 @@ export async function importProject(options: ImportProjectOptions): Promise<Impo
 
     // Each chosen hostname takes the place of one on the source and keeps where that one routed: the compose service and port, TLS, the apex redirect.
     const sourceFor = (domain: { from?: string }, index: number): SourceHostname | undefined => (domain.from ? manifest.hostnames.find((h) => h.domain.toLowerCase() === domain.from?.toLowerCase()) : undefined) ?? manifest.hostnames[index];
+    const allowedRaw = options.allowRawNginx && Array.isArray(manifest.rawNginx) ? manifest.rawNginx : [];
     const resolved = (options.domains ?? []).map((domain, index) => {
       const source = sourceFor(domain, index);
-      return { domain: domain.domain.toLowerCase(), service: domain.service ?? source?.service ?? "", containerPort: domain.containerPort ?? source?.containerPort ?? null, maxRequestBodyBytes: source?.maxRequestBodyBytes ?? null, useSsl: domain.useSsl ?? source?.useSsl ?? true, wantedSsl: source?.useSsl ?? false, redirectApex: !!source?.redirectApex, healthCheck: !!source?.healthCheck };
+      const raw = source ? allowedRaw.find((entry) => entry.domain === source.domain) : undefined;
+      return { raw: raw ? parseDomainRawNginx(raw.extraConfig, raw.extraBlocks) : null, domain: domain.domain.toLowerCase(), service: domain.service ?? source?.service ?? "", containerPort: domain.containerPort ?? source?.containerPort ?? null, maxRequestBodyBytes: parseDomainMaxRequestBodyBytes(source?.maxRequestBodyBytes ?? null), useSsl: domain.useSsl ?? source?.useSsl ?? true, wantedSsl: source?.useSsl ?? false, redirectApex: !!source?.redirectApex, healthCheck: !!source?.healthCheck };
     });
     const bases = db.prepare("SELECT id, name FROM managed_domains").all() as { id: number; name: string }[];
     const deployedBranch = typeof manifest.deployedBranch === "string" && SAFE_BRANCH.test(manifest.deployedBranch) ? manifest.deployedBranch : null;
@@ -607,12 +610,11 @@ export async function importProject(options: ImportProjectOptions): Promise<Impo
     if (archivedGroup !== null && !keepGroup) notCarried.push("Source access group (assign a group on this instance)");
     const cfg: Record<string, unknown> = { ...manifest.content.config, group_name: groupName };
     const now = new Date().toISOString();
-    const nginx = options.allowRawNginx ? manifest.rawNginx : null;
-    if (manifest.rawNginx && !nginx) notCarried.push("raw nginx directives (not applied on this import)");
+    if (manifest.rawNginx && (!Array.isArray(manifest.rawNginx) || resolved.filter((domain) => domain.raw).length < manifest.rawNginx.length)) notCarried.push("raw nginx directives (not applied to a mapped hostname on this import)");
 
     const projectId = db.transaction((): number => {
-      const columns = ["name", "paused", ...CARRIED_COLUMNS, "credential_id", "github_credential_id", "nginx_extra_config", "nginx_extra_blocks", "created_at", "updated_at"];
-      const values = [name, 1, ...CARRIED_COLUMNS.map((c) => cfg[c] ?? null), options.credentialId ?? null, options.credentialId ?? null, nginx?.extraConfig ?? null, nginx?.extraBlocks ?? null, now, now];
+      const columns = ["name", "paused", ...CARRIED_COLUMNS, "credential_id", "github_credential_id", "created_at", "updated_at"];
+      const values = [name, 1, ...CARRIED_COLUMNS.map((c) => cfg[c] ?? null), options.credentialId ?? null, options.credentialId ?? null, now, now];
       const id = Number(db.prepare(`INSERT INTO projects (${columns.join(",")}) VALUES (${columns.map(() => "?").join(",")})`).run(...(values as (string | number | null)[])).lastInsertRowid);
       for (const file of manifest.content.env) {
         const sealed = sealEnvVariables(file.variables);
@@ -627,8 +629,8 @@ export async function importProject(options: ImportProjectOptions): Promise<Impo
         const managed = split && (split.label === APEX_LABEL || LABEL_RE.test(split.label)) ? split : null;
         const redirectApex = domain.redirectApex && managed?.label === "www" ? 1 : 0;
         assertRouteDoesNotClaimCertificate(db, domain.domain, id, certificateRouteAliases(domain.domain, managed?.label ?? null, !!redirectApex));
-        const added = Number(db.prepare("INSERT INTO project_domains (project_id, domain, use_ssl, service, container_port, max_request_body_bytes, managed_domain_id, label, redirect_apex, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
-          .run(id, domain.domain, domain.useSsl ? 1 : 0, domain.service, domain.containerPort, domain.maxRequestBodyBytes, managed?.base.id ?? null, managed?.label ?? null, redirectApex, now, now).lastInsertRowid);
+        const added = Number(db.prepare("INSERT INTO project_domains (project_id, domain, use_ssl, service, container_port, max_request_body_bytes, nginx_extra_config, nginx_extra_blocks, managed_domain_id, label, redirect_apex, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
+          .run(id, domain.domain, domain.useSsl ? 1 : 0, domain.service, domain.containerPort, domain.maxRequestBodyBytes, domain.raw?.extraConfig ?? null, domain.raw?.extraBlocks ?? null, managed?.base.id ?? null, managed?.label ?? null, redirectApex, now, now).lastInsertRowid);
         firstDomain ??= added;
         if (domain.healthCheck) healthDomain = added;
       }

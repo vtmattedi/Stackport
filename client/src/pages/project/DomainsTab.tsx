@@ -11,6 +11,7 @@ import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
 import { CheckRow, Field } from "../../components/ui/field";
 import { Input } from "../../components/ui/input";
+import { Textarea } from "../../components/ui/textarea";
 import { RadioGroup, RadioGroupItem } from "../../components/ui/radio-group";
 import { Stack } from "../../components/ui/stack";
 import { Switch } from "../../components/ui/switch";
@@ -82,6 +83,7 @@ export function DomainsTab({ project, setProject, domains, setDomains }: {
   const [rename, setRename] = useState<{ host: ProjectDomain; draft: HostnameDraft } | null>(null);
   const [route, setRoute] = useState<{ host: ProjectDomain; target: string } | null>(null);
   const [httpIngress, setHttpIngress] = useState<{ host: ProjectDomain; size: string } | null>(null);
+  const [rawIngress, setRawIngress] = useState<{ host: ProjectDomain; extraConfig: string; extraBlocks: string } | null>(null);
   const managed = useQuery({ queryKey: ["managed-domains"], queryFn: api.getManagedDomains });
   const bases = managed.data?.domains ?? [];
   const healthKey = ["project", project.id, "ingress-health"];
@@ -191,6 +193,28 @@ export function DomainsTab({ project, setProject, domains, setDomains }: {
     });
   }
 
+  function openRawIngress(host: ProjectDomain) {
+    void run(async () => {
+      const raw = await api.getProjectDomainRawNginx(project.id, host.id);
+      setRename(null); setRoute(null); setHttpIngress(null);
+      setRawIngress({ host, extraConfig: raw.extraConfig ?? "", extraBlocks: raw.extraBlocks ?? "" });
+    });
+  }
+
+  function saveRawIngress() {
+    if (!rawIngress) return;
+    const { host, extraConfig, extraBlocks } = rawIngress;
+    void run(async () => {
+      if (!(await confirm({ title: `Apply raw proxy configuration for ${host.domain}?`, description: "Raw directives run in the shared Nginx instance. Invalid configuration is rejected; only use trusted directives.", confirmLabel: "Apply", destructive: true }))) return;
+      const started = await api.setProjectDomainRawNginx(project.id, host.id, { extraConfig: extraConfig.trim() || null, extraBlocks: extraBlocks.trim() || null });
+      if (!started.started || !started.action) throw new Error(started.error ?? "Could not start the proxy change.");
+      const final = await waitForActionResult(started.action.id);
+      if (!final.ok) throw new Error(final.log || "Nginx could not apply the proxy configuration.");
+      setRawIngress(null);
+      setMessage(`Proxy configuration saved for ${host.domain}.`);
+    });
+  }
+
   function saveHttpIngress() {
     if (!httpIngress) return;
     const { host, size } = httpIngress;
@@ -205,7 +229,7 @@ export function DomainsTab({ project, setProject, domains, setDomains }: {
       setDomains(await api.listProjectDomains(project.id));
       if (!final.ok) throw new Error(final.log || "Nginx could not apply the ingress policy.");
       setHttpIngress(null);
-      setMessage(`HTTP ingress applied for ${host.domain}.`);
+      setMessage(`HTTP ingress saved for ${host.domain}.`);
     });
   }
 
@@ -283,22 +307,36 @@ export function DomainsTab({ project, setProject, domains, setDomains }: {
                 onToggleSsl={(value) => changeHttps(host, value)} onIssue={() => updateCertificate(host, "issue")}
                 onCertAction={(kind) => updateCertificate(host, kind)} onRemove={() => removeHostname(host)}
                 onEdit={() => {
-                  setRename(null);
+                  setRename(null); setHttpIngress(null); setRawIngress(null);
                   setRoute({ host, target: host.service && host.containerPort ? `${host.service}:${host.containerPort}` : "" });
                   setError("");
                 }}
                 onRename={() => {
-                  setRoute(null);
+                  setRoute(null); setHttpIngress(null); setRawIngress(null);
                   setRename({ host, draft: { value: "", baseId: host.managedDomainId, allowHttp: !host.useSsl, canonical: host.redirectApex ? "www" : "apex" } });
                   setError("");
                 }} />
               <div className="flex items-center flex-wrap gap-2 text-sm">
                 <Hint>Request body: {host.maxRequestBodyBytes == null ? "Proxy default" : `${host.maxRequestBodyBytes / (1024 * 1024)} MiB`}</Hint>
                 <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => {
-                  setRename(null); setRoute(null); setError("");
+                  setRename(null); setRoute(null); setRawIngress(null); setError("");
                   setHttpIngress({ host, size: host.maxRequestBodyBytes == null ? "" : String(host.maxRequestBodyBytes / (1024 * 1024)) });
                 }}>HTTP ingress</Button>
+                <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => openRawIngress(host)}>Advanced proxy</Button>
               </div>
+              {rawIngress?.host.id === host.id && <form className="rounded border border-border p-3 grid gap-3" onSubmit={(event) => { event.preventDefault(); saveRawIngress(); }}>
+                <h3 className="text-sm font-semibold">Advanced proxy for {host.domain}</h3>
+                <Hint>Administrator only. These directives run inside the shared Nginx instance.</Hint>
+                <Field label="Extra Nginx directives" htmlFor="domain-extra-config" hint="Inserted inside the default proxy location. Configure body size in HTTP ingress.">
+                  <Textarea id="domain-extra-config" className="font-mono text-xs" rows={4} maxLength={4000} value={rawIngress.extraConfig} disabled={busy} onChange={(event) => setRawIngress({ ...rawIngress, extraConfig: event.target.value })} />
+                </Field>
+                <Field label="Extra Nginx blocks" htmlFor="domain-extra-blocks" hint="Inserted in the HTTPS server. Use {{PORT}} for the Compose container port.">
+                  <Textarea id="domain-extra-blocks" className="font-mono text-xs" rows={5} maxLength={8000} value={rawIngress.extraBlocks} disabled={busy} onChange={(event) => setRawIngress({ ...rawIngress, extraBlocks: event.target.value })} />
+                </Field>
+                {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
+                <div className="form-actions"><Button type="submit" disabled={busy}>Apply proxy config</Button>
+                  <Button type="button" variant="outline" disabled={busy} onClick={() => { setRawIngress(null); setError(""); }}>Cancel</Button></div>
+              </form>}
               {httpIngress?.host.id === host.id && <form className="rounded border border-border p-3 grid gap-3" onSubmit={(event) => { event.preventDefault(); saveHttpIngress(); }}>
                 <Field label="Maximum request body (MiB)" htmlFor="domain-body-size" hint="Leave empty to use the proxy default. Maximum 1024 MiB.">
                   <Input id="domain-body-size" type="number" min="0" max="1024" step="any" value={httpIngress.size} disabled={busy} onChange={(event) => setHttpIngress({ host, size: event.target.value })} />
