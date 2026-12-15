@@ -1,0 +1,21 @@
+# Stackport releases
+
+The release catalog starts at `v1.8.0`. Published versions have a GitHub Release and a tag that identifies the commit tested by CI. Enable immutable releases in the GitHub repository settings to lock published tags. GitHub Release notes list the changes in each version.
+
+## Development and promotion
+
+Ordinary change PRs keep the current package version. The Promote workflow generates a version PR on `release/next` after changes land on `main`. It reads the release level from Conventional Commit messages since the last promotion. Features receive a minor release, breaking changes receive a major release, and other changes receive a patch. Keep Conventional Commit titles in the squash commit message to preserve their classification.
+
+Allow GitHub Actions to create PRs in the repository settings. For automatic patch and minor release merges, enable GitHub auto-merge and configure the optional `STACKPORT_RELEASE_TOKEN` with repository Contents and Pull requests write access. Use required branch checks for the release PR. Without that token, approve the workflow runs from the generated PR and merge through the normal review flow. Major releases use the normal review flow in both configurations.
+
+Promotion checks the version against the changes included in the actual release merge. If changes landed after the release PR was generated and require a higher version, the workflow prepares a corrected release PR using the previous `stable` version as its baseline. A valid release merge is tested against the previous `stable` commit. After CI and the upgrade tests pass, the workflow verifies the GitHub release tag, records the version in the catalog, and advances `stable` for older clients. The catalog is on the `release-catalog` branch and is maintained by the publishing and withdrawal workflows. A publication can be retried for the same tagged commit. Configure branch and tag rules so release metadata and tags can only be changed by the intended maintainers and workflows.
+
+## Choose or withdraw a version
+
+In **Host → Maintenance**, review a published forward update and select its version before installing. The host verifies the current catalog and exact tag commit before staging, and checks availability again before the swap. Command-line operators can run `sudo stackport update --version v1.8.0`. Hosts configured to follow a custom branch keep their branch update workflow.
+
+A fresh install on the official stable channel selects the newest available release from the catalog. If every release is withdrawn, the installer stops before checking out a version. Rerunning the installer on an existing host requires an available release in its forward Git history.
+
+To remove a dangerous release from the picker and automatic target selection, run **Withdraw Stackport release** in GitHub Actions with its tag and a reason. This records the withdrawal in the catalog and marks the GitHub Release as a prerelease. The original tag, release notes and commit history remain accessible. The picker displays a warning if the withdrawn version is already installed. Publish a safe successor promptly when a withdrawn release is still the legacy `stable` tip, since older clients follow that branch until they receive catalog support.
+
+For recovery, `sudo stackport rollback` restores the local previous version. If it cannot use the current database, the updater can restore the snapshot taken before the version change. That can discard database changes made after the snapshot.

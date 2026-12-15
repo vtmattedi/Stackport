@@ -76,7 +76,7 @@ export default function TrafficSection() {
         <MaskIpsButton />
       </div>
       <CoverageNote coverage={traffic.data?.coverage} hours={hours} periodLabel={periodLabel} />
-      <TrafficFreshness fetchedAt={traffic.fetchedAt} />
+      <TrafficFreshness fetchedAt={traffic.fetchedAt} latest={traffic.data?.latestAt ?? undefined} />
 
       <StatRow>
         <StatTile label="Requests" value={traffic.loading ? "—" : t.requests.toLocaleString()} sub={peak > 0 ? `peak ${peak.toLocaleString()} / ${granularity === "hour" ? "hour" : "day"}` : `last ${periodLabel}`} />
@@ -84,7 +84,6 @@ export default function TrafficSection() {
           label="Visitors"
           value={t.uniqueIps == null ? "—" : t.uniqueIps.toLocaleString()}
           sub={t.requests > 0 ? `${formatPct((t.botRequests / t.requests) * 100, 0)} bot traffic` : "unique IPs"}
-          info={t.approxLatency ? "Unique IPs are counted per host and summed, so someone who visits two projects counts twice." : undefined}
         />
         <StatTile label="Server errors" value={formatPct(rates.rate5xx)} tone={rates.total === 0 ? null : rates.rate5xx > 1 ? "bad" : "ok"} sub={`${rates.count5xx.toLocaleString()} 5xx`} />
         <StatTile label="Client errors" value={formatPct(rates.rate4xx)} tone={rates.rate4xx > 10 ? "warn" : null} sub="4xx · clients and probes" />
@@ -92,7 +91,6 @@ export default function TrafficSection() {
           label="Latency"
           value={formatMs(t.p95Ms)}
           sub={`P95 · P50 ${formatMs(t.p50Ms)}`}
-          info={t.approxLatency ? "Several hosts are selected, so these are request-weighted averages of each host's percentiles." : undefined}
         />
         <StatTile label="Egress" value={formatBytes(t.bytes)} sub={`last ${periodLabel}`} />
       </StatRow>

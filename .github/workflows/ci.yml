@@ -2,8 +2,12 @@ name: CI
 
 on:
   pull_request:
-  # Pushes to main run this through promote.yml, which moves stable when it passes.
+  # Promote calls this workflow for the exact commit it intends to publish.
   workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: false
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -15,6 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-node@v5
         with:
           node-version: 24
@@ -29,6 +35,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-node@v5
         with:
           node-version: 24
@@ -40,7 +48,6 @@ jobs:
       # root install.
       - run: npm ci
       - run: npm ci --prefix client
-      # build:dry skips the version bump, so CI never rewrites build-info.json.
       - run: npm --prefix client run build:dry
 
   shell:
@@ -48,6 +55,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
       - run: bash -n stackport.sh && bash -n docker-entrypoint.sh
       # ShellCheck ships on GitHub's Ubuntu runners.
       - run: shellcheck -S warning stackport.sh docker-entrypoint.sh scripts/tests/buildx.sh
@@ -58,6 +67,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.ref }}
       - run: docker build --tag stackport:ci .
       - name: Verify Docker plugins in the shipped image
         run: |

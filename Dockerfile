@@ -1,19 +1,11 @@
 FROM node:24-bookworm-slim AS builder
 WORKDIR /app
 
-# The image reports the version committed in package.json. Without this, each build script
-# (server and client) would bump the patch number and the UI would show 1.3.1 for 1.3.0.
-ENV STACKPORT_KEEP_VERSION=1
-
 # ── Backend ────────────────────────────────────────
 COPY package*.json ./
 RUN npm ci
 COPY tsconfig.json ./
 COPY src/ ./src/
-# npm run build:api -> version:bump -> scripts/bump-version.cjs (and the client
-# build below calls the same script via ../scripts/bump-version.cjs). Deliberately
-# build:api, not the root "build" script — that one also runs build:client, which
-# would fail here since client/ isn't copied into the image until the next stage.
 COPY scripts/ ./scripts/
 RUN npm run build:api
 RUN npm prune --omit=dev

@@ -20,6 +20,9 @@ on:
       base:
         type: string
         required: true
+      head:
+        type: string
+        required: false
   workflow_dispatch:
     inputs:
       base:
@@ -39,10 +42,11 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+          ref: ${{ inputs.head }}
       - name: Run upgrade scenarios
         env:
           BASE: ${{ github.event.pull_request.base.sha || inputs.base }}
-          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || inputs.head || github.sha }}
         run: sudo --preserve-env=BASE,HEAD scripts/e2e/upgrade.sh "$BASE" "$HEAD"
       - name: Diagnostics
         if: failure()

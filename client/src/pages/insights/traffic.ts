@@ -124,63 +124,22 @@ export interface TrafficTotals {
   botRequests: number;
   p50Ms: number | null;
   p95Ms: number | null;
-  /** True when p50/p95 are request-weighted per-host values rather than exact percentiles. */
-  approxLatency: boolean;
   topPaths: Array<{ path: string; count: number }>;
   domains: NginxDomainStat[];
 }
 
-/** Whole-server numbers when `hosts` is null, otherwise the selected hosts merged together. */
-export function trafficTotals(nginx: NginxMetrics | null, hosts: Set<string> | null): TrafficTotals {
-  const allDomains = nginx?.domains ?? [];
-  if (!hosts) {
-    return {
-      requests: nginx?.totalRequests ?? 0,
-      bytes: nginx?.bytesTotal ?? 0,
-      statusCodes: nginx?.statusCodes ?? {},
-      timeSeries: nginx?.timeSeries ?? [],
-      uniqueIps: nginx?.uniqueIps ?? null,
-      botRequests: nginx?.botRequests ?? 0,
-      p50Ms: nginx?.p50ResponseMs ?? null,
-      p95Ms: nginx?.p95ResponseMs ?? null,
-      approxLatency: false,
-      topPaths: nginx?.topPaths ?? [],
-      domains: allDomains,
-    };
-  }
-
-  const domains = allDomains.filter((d) => hosts.has(d.host.toLowerCase()));
-  const statusCodes: Record<string, number> = {};
-  const paths = new Map<string, number>();
-  for (const d of domains) {
-    for (const [code, count] of Object.entries(d.statusCodes)) statusCodes[code] = (statusCodes[code] ?? 0) + count;
-    for (const p of d.topPaths) paths.set(p.path, (paths.get(p.path) ?? 0) + p.count);
-  }
-  const base = domains[0]?.timeSeries ?? nginx?.timeSeries?.map((pt) => ({ ...pt, count: 0, errors: 0, serverErrors: 0 })) ?? [];
-  const timeSeries = base.map((pt, i) => ({
-    ts: pt.ts,
-    count: domains.reduce((s, d) => s + (d.timeSeries[i]?.count ?? 0), 0),
-    errors: domains.reduce((s, d) => s + (d.timeSeries[i]?.errors ?? 0), 0),
-    serverErrors: domains.reduce((s, d) => s + (d.timeSeries[i]?.serverErrors ?? 0), 0),
-  }));
-  const weighted = (pick: (d: NginxDomainStat) => number | null) => {
-    const withRt = domains.filter((d) => pick(d) != null);
-    const req = withRt.reduce((s, d) => s + d.requests, 0);
-    return req ? Math.round(withRt.reduce((s, d) => s + (pick(d) ?? 0) * d.requests, 0) / req) : null;
-  };
-
+export function trafficTotals(nginx: NginxMetrics | null): TrafficTotals {
   return {
-    requests: domains.reduce((s, d) => s + d.requests, 0),
-    bytes: domains.reduce((s, d) => s + d.bytes, 0),
-    statusCodes,
-    timeSeries,
-    uniqueIps: domains.reduce((s, d) => s + (d.uniqueIps ?? 0), 0),
-    botRequests: domains.reduce((s, d) => s + (d.botRequests ?? 0), 0),
-    p50Ms: domains.length === 1 ? domains[0].p50ResponseMs : weighted((d) => d.p50ResponseMs),
-    p95Ms: domains.length === 1 ? domains[0].p95ResponseMs : weighted((d) => d.p95ResponseMs),
-    approxLatency: domains.length > 1,
-    topPaths: Array.from(paths.entries()).map(([path, count]) => ({ path, count })).sort((a, b) => b.count - a.count).slice(0, 15),
-    domains,
+    requests: nginx?.totalRequests ?? 0,
+    bytes: nginx?.bytesTotal ?? 0,
+    statusCodes: nginx?.statusCodes ?? {},
+    timeSeries: nginx?.timeSeries ?? [],
+    uniqueIps: nginx?.uniqueIps ?? null,
+    botRequests: nginx?.botRequests ?? 0,
+    p50Ms: nginx?.p50ResponseMs ?? null,
+    p95Ms: nginx?.p95ResponseMs ?? null,
+    topPaths: nginx?.topPaths ?? [],
+    domains: nginx?.domains ?? [],
   };
 }
 

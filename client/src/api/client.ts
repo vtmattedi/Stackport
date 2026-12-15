@@ -554,7 +554,8 @@ export const api = {
   getSystem: () => request<SystemData>("/system"),
   getVersion: () => request<AppVersionInfo>("/system/version"),
   getSelfUpdateStatus: () => request<SelfUpdateStatus | null>("/system/update/status"),
-  runSelfUpdate: () => request<SelfUpdateStatus>("/system/update", { method: "POST" }),
+  runSelfUpdate: (target: { sha: string; tag?: string }) =>
+    request<SelfUpdateStatus>("/system/update", { method: "POST", body: JSON.stringify(target) }),
   checkAppUpdate: () => request<AppUpdateCheck>("/system/update/check"),
   getUpdateConfig: () => request<SystemUpdateConfig>("/system/update-config"),
   updateUpdateConfig: (credentialId: number | null) =>
@@ -687,9 +688,9 @@ export const api = {
 
   // Metrics
   getMetrics: (days?: number, projectIds?: number[], hours?: number) => request<MetricsData>(`/metrics${buildQuery({ days: days ?? "", hours: hours ?? "", projects: projectIds?.join(",") ?? "" })}`),
-  getNginxMetrics: (params?: { period?: string; excludeServerIp?: boolean; excludeHealthChecks?: boolean; excludeHost?: string }) =>
+  getNginxMetrics: (params?: { period?: string; excludeServerIp?: boolean; excludeHealthChecks?: boolean; excludeHost?: string; hosts?: string; workloadOnly?: boolean }) =>
     request<NginxMetrics>(`/metrics/nginx${buildQuery(params ?? {})}`),
-  getNginxLogEntries: (params?: { period?: string; excludeServerIp?: boolean; excludeHealthChecks?: boolean; excludeHost?: string; host?: string; limit?: number }) =>
+  getNginxLogEntries: (params?: { period?: string; excludeServerIp?: boolean; excludeHealthChecks?: boolean; excludeHost?: string; host?: string; hosts?: string; workloadOnly?: boolean; limit?: number }) =>
     request<NginxLogEntriesResult>(`/metrics/nginx/requests${buildQuery(params ?? {})}`),
   clearNginxLogs: () => request<{ ok: boolean }>("/metrics/nginx/clear", { method: "POST" }),
 

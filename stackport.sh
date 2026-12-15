@@ -51,7 +51,7 @@ usage() {
 Usage:
   stackport install [--domain=<domain>] [--email=<email>] [--branch=<branch>] [--yes]
                     (--branch defaults to stable and is remembered for updates)
-  stackport update
+  stackport update [--version vMAJOR.MINOR.PATCH]
   stackport rollback
   stackport status
   stackport selfcheck
@@ -275,13 +275,13 @@ ensure_buildx() {
 
 ensure_prerequisites() {
   local cmd missing=0
-  for cmd in curl git openssl; do
+  for cmd in curl git openssl flock; do
     command -v "$cmd" >/dev/null 2>&1 || missing=1
   done
   if [[ "$missing" == 1 ]]; then
-    command -v apt-get >/dev/null 2>&1 || { error "install curl, git and openssl before continuing"; exit 1; }
+    command -v apt-get >/dev/null 2>&1 || { error "install curl, git, openssl and flock before continuing"; exit 1; }
     apt-get update
-    apt-get install -y curl git openssl ca-certificates
+    apt-get install -y curl git openssl ca-certificates util-linux
   fi
 }
 
@@ -450,15 +450,15 @@ pull_stackport() {
   if [[ -d "$APP_DIR/.git" ]]; then
     log "updating existing checkout at $APP_DIR"
     git_auth_args
-    GIT_TERMINAL_PROMPT=0 git "${GIT_AUTH_ARGS[@]}" -C "$APP_DIR" fetch --quiet origin "$branch"
-    git -C "$APP_DIR" checkout --quiet "origin/$branch"
+    checkout_install_version "$branch"
     return
   fi
 
   mkdir -p "$(dirname "$APP_DIR")"
   log "cloning $STACKPORT_REPO ($branch) into $APP_DIR"
   git_auth_args
-  if GIT_TERMINAL_PROMPT=0 git "${GIT_AUTH_ARGS[@]}" clone --quiet --branch "$branch" "$STACKPORT_REPO" "$APP_DIR"; then
+  if GIT_TERMINAL_PROMPT=0 git "${GIT_AUTH_ARGS[@]}" clone --quiet --no-checkout --branch "$branch" "$STACKPORT_REPO" "$APP_DIR"; then
+    checkout_install_version "$branch" fresh
     return
   fi
 
@@ -480,7 +480,7 @@ pull_stackport() {
   fi
 
   git_auth_args
-  if ! GIT_TERMINAL_PROMPT=0 git "${GIT_AUTH_ARGS[@]}" clone --quiet --branch "$branch" "$STACKPORT_REPO" "$APP_DIR"; then
+  if ! GIT_TERMINAL_PROMPT=0 git "${GIT_AUTH_ARGS[@]}" clone --quiet --no-checkout --branch "$branch" "$STACKPORT_REPO" "$APP_DIR"; then
     error "failed to clone $STACKPORT_REPO even with a token"
     exit 1
   fi
@@ -489,6 +489,35 @@ pull_stackport() {
   # ensure_secrets already set up (chmod 600, dir chmod 700).
   printf 'STACKPORT_REPO_TOKEN=%s\n' "$STACKPORT_REPO_TOKEN" >> "$SECRETS_ENV_FILE"
   log "saved repository access token to $SECRETS_ENV_FILE for future updates"
+  checkout_install_version "$branch" fresh
+}
+
+checkout_install_version() {
+  local branch="$1" checkout="${2:-existing}" known_catalog origin selected tag target index
+  if [[ "$branch" == stable ]]; then
+    known_catalog="$(remote_release_catalog)" || return 1
+    origin="$(git -C "$APP_DIR" remote get-url origin)" || return 1
+    if [[ -n "$known_catalog" ]] || is_official_release_repo "$origin"; then
+      selected="$(resolve_available_release "")" || return 1
+      if [[ -z "$selected" ]]; then error "no available Stackport release to install"; return 1; fi
+      read -r tag target <<< "$selected"
+      # A clone that previously failed release selection has yet to check out a version.
+      index="$(git -C "$APP_DIR" rev-parse --path-format=absolute --git-path index)" || return 1
+      if [[ -f "$index" ]] && ! git -C "$APP_DIR" merge-base --is-ancestor HEAD "$target"; then
+        error "$tag is outside this host's forward update history"
+        return 1
+      fi
+      verify_release_available "$tag" "$target" || return 1
+      git -C "$APP_DIR" checkout --quiet --detach "$target"
+      return
+    fi
+  fi
+  if [[ "$checkout" == fresh ]]; then
+    git -C "$APP_DIR" checkout --quiet "$branch"
+    return
+  fi
+  GIT_TERMINAL_PROMPT=0 git "${GIT_AUTH_ARGS[@]}" -C "$APP_DIR" fetch --quiet origin "$branch" || return 1
+  git -C "$APP_DIR" checkout --quiet --detach "origin/$branch"
 }
 
 # Regenerates the merged .env docker-compose.system.yml's stackport service reads
@@ -753,12 +782,42 @@ prune_staged_images() {
 }
 
 update_stackport() {
-  local branch current target
+  local branch current target tag="" expected="" selected="" origin="" known_catalog="" requested=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --version) [[ -n "${2:-}" ]] || { error "missing release tag"; return 1; }; tag="$2"; shift ;;
+      --version=*) tag="${1#*=}"; [[ -n "$tag" ]] || { error "missing release tag"; return 1; } ;;
+      --expected-sha=*) expected="${1#*=}"; [[ "$expected" =~ ^[0-9a-f]{40}$ ]] || { error "invalid expected commit"; return 1; } ;;
+      *) error "unknown update option: $1"; return 1 ;;
+    esac
+    shift
+  done
+  [[ -z "$tag" || "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { error "invalid release tag"; return 1; }
+  requested="$tag"
   branch="$(configured_branch)"
   load_secrets
   current="$(git -C "$APP_DIR" rev-parse HEAD)"
   git_auth_args
-  if ! GIT_TERMINAL_PROMPT=0 git "${GIT_AUTH_ARGS[@]}" -C "$APP_DIR" fetch --quiet origin "$branch" 2>/dev/null; then
+  if [[ "$branch" == stable || -n "$tag" ]]; then
+    origin="$(git -C "$APP_DIR" remote get-url origin)"
+    known_catalog="$(remote_release_catalog)" || return 1
+  fi
+  if [[ -n "$known_catalog" || -n "$tag" ]] || { [[ "$branch" == stable ]] && is_official_release_repo "$origin"; }; then
+    selected="$(resolve_available_release "$tag")" || return 1
+    if [[ -z "$selected" ]]; then
+      log "no available Stackport release"
+      return 0
+    fi
+    read -r tag target <<< "$selected"
+    if [[ "$current" != "$target" ]] && ! git -C "$APP_DIR" merge-base --is-ancestor "$current" "$target"; then
+      if [[ -z "$requested" ]] && git -C "$APP_DIR" merge-base --is-ancestor "$target" "$current"; then
+        log "no newer available Stackport release"
+        return 0
+      fi
+      error "$tag is outside this host's forward update history"
+      return 1
+    fi
+  elif ! GIT_TERMINAL_PROMPT=0 git "${GIT_AUTH_ARGS[@]}" -C "$APP_DIR" fetch --quiet origin "$branch" 2>/dev/null; then
     # Until CI has promoted a first commit, the repository has no stable branch.
     if [[ "$branch" == stable ]] && GIT_TERMINAL_PROMPT=0 git "${GIT_AUTH_ARGS[@]}" -C "$APP_DIR" fetch --quiet origin main; then
       warn "origin has no stable branch yet — following main"
@@ -768,7 +827,8 @@ update_stackport() {
       exit 1
     fi
   fi
-  target="$(git -C "$APP_DIR" rev-parse "origin/$branch")"
+  if [[ -z "$tag" ]]; then target="$(git -C "$APP_DIR" rev-parse "origin/$branch")"; fi
+  [[ -z "$expected" || "$expected" == "$target" ]] || { error "the update target changed; review the update again"; return 1; }
 
   if [[ "$current" == "$target" ]]; then
     log "already up to date (${current:0:7})"
@@ -780,7 +840,8 @@ update_stackport() {
     return 0
   fi
 
-  log "updating StackPort: ${current:0:7} -> ${target:0:7}"
+  log "updating StackPort: ${current:0:7} -> ${tag:-${target:0:7}}"
+  log "update phase: preparing"
   print_network_headroom
   if ! stage_update "$target"; then
     cleanup_staging
@@ -789,12 +850,23 @@ update_stackport() {
     exit 1
   fi
 
+  if [[ -n "$tag" ]] && ! verify_release_available "$tag" "$target"; then
+    cleanup_staging
+    state_set lastUpdate failed
+    return 1
+  fi
+  log "update phase: backup"
   # Fail closed — never touch the running install if the backup itself fails
   # (stackport_host_lifecycle.md §8.2).
   if ! create_update_backup "$current" "$target"; then
     cleanup_staging
     error "update aborted — backup failed, StackPort left untouched"
     exit 1
+  fi
+  if [[ -n "$tag" ]] && ! verify_release_available "$tag" "$target"; then
+    cleanup_staging
+    state_set lastUpdate failed
+    return 1
   fi
 
   # Keep the running image under a fixed tag so rollback needs no rebuild or network.
@@ -804,7 +876,8 @@ update_stackport() {
   state_set previous "$current"
   git -C "$APP_DIR" checkout --quiet "$target"
 
-  if swap_to_image "$STAGED_IMAGE" && verify_running_version; then
+  log "update phase: switching"
+  if swap_to_image "$STAGED_IMAGE" && { log "update phase: verifying"; verify_running_version; }; then
     state_set current "$target"
     state_set lastUpdate success
     install -m 0755 "$APP_DIR/stackport.sh" "$CLI_TARGET"
@@ -813,12 +886,86 @@ update_stackport() {
     prune_staged_images "$STAGED_IMAGE"
     log "update complete"
   else
+    log "update phase: rollback"
     error "new version failed verification — rolling back"
     state_set lastUpdate failed
     cleanup_staging
     rollback_stackport
   fi
 }
+
+is_official_release_repo() {
+  local origin="$1"
+  [[ "${origin,,}" =~ ^https://github\.com/vtmattedi/stackport(\.git)?/?$ ]]
+}
+
+remote_release_catalog() {
+  GIT_TERMINAL_PROMPT=0 git "${GIT_AUTH_ARGS[@]}" -C "$APP_DIR" ls-remote --refs origin refs/heads/release-catalog ||
+    { error "cannot check release availability"; return 1; }
+}
+
+fetch_release_catalog() {
+  GIT_TERMINAL_PROMPT=0 git "${GIT_AUTH_ARGS[@]}" -C "$APP_DIR" fetch --quiet --no-tags origin refs/heads/release-catalog &&
+    git -C "$APP_DIR" show 'FETCH_HEAD:releases.tsv' ||
+    { error "cannot read the Stackport release catalog"; return 1; }
+}
+
+resolve_available_release() {
+  local catalog selected tag target
+  catalog="$(fetch_release_catalog)" || return 1
+  selected="$(select_available_release "$catalog" "$1")" || return 1
+  [[ -n "$selected" ]] || return 0
+  read -r tag target <<< "$selected"
+  GIT_TERMINAL_PROMPT=0 git "${GIT_AUTH_ARGS[@]}" -C "$APP_DIR" fetch --quiet --no-tags origin "refs/tags/$tag" ||
+    { error "cannot fetch Stackport release $tag"; return 1; }
+  [[ "$(git -C "$APP_DIR" rev-parse 'FETCH_HEAD^{commit}')" == "$target" ]] ||
+    { error "$tag does not match its published commit"; return 1; }
+  printf '%s\n' "$selected"
+}
+
+verify_release_available() {
+  local tag="$1" target="$2" catalog selected
+  if ! catalog="$(fetch_release_catalog)" || ! selected="$(select_available_release "$catalog" "$tag")" ||
+     [[ "$selected" != "$tag $target" ]]; then
+    error "$tag is no longer available for this update"
+    return 1
+  fi
+}
+
+select_available_release() {
+  local catalog="$1" requested="$2" header tag sha date availability extra
+  local -A seen=()
+  local -a available=()
+  {
+    IFS= read -r header
+    [[ "$header" == stackport-releases-v1 ]] || { error "unsupported Stackport release catalog"; return 1; }
+    while IFS=$'\t' read -r tag sha date availability extra; do
+      if ! [[ "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ && "$sha" =~ ^[a-f0-9]{40}$ &&
+              "$date" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && "$availability" =~ ^(available|withdrawn)$ && -z "$extra" ]] ||
+         [[ -n "${seen[$tag]:-}" ]]; then
+        error "invalid Stackport release catalog row"
+        return 1
+      fi
+      seen["$tag"]=1
+      if [[ "$availability" == available && ( -z "$requested" || "$tag" == "$requested" ) ]]; then
+        available+=("$tag $sha")
+      fi
+    done
+  } <<< "$catalog"
+  if [[ "${#available[@]}" -gt 0 ]]; then
+    printf '%s\n' "${available[@]}" | sort -V -k1,1 | tail -n1
+  elif [[ -n "$requested" ]]; then
+    error "$requested is unavailable or has been withdrawn"
+    return 1
+  fi
+}
+
+with_update_lock() (
+  mkdir -p "$VAR_DIR/update"
+  exec 9>"$VAR_DIR/update/install.lock"
+  flock -n 9 || { error "another Stackport update or rollback is running"; exit 1; }
+  "$@"
+)
 
 # Restores the database snapshot taken by the update from $from to $to. Only used when
 # the previous version can't start on the current database, e.g. after a migration.
@@ -898,7 +1045,7 @@ rollback_stackport() {
 # update relies on are defined. Read-only; needs no root.
 selfcheck_stackport() {
   local tool fn failed=0
-  for tool in git docker curl; do
+  for tool in git docker curl flock; do
     command -v "$tool" >/dev/null 2>&1 || { error "selfcheck: $tool not found"; failed=1; }
   done
   docker compose version >/dev/null 2>&1 || { error "selfcheck: docker compose not available"; failed=1; }
@@ -1902,11 +2049,11 @@ case "$COMMAND" in
     ;;
   update)
     require_root
-    update_stackport
+    with_update_lock update_stackport "$@"
     ;;
   rollback)
     require_root
-    rollback_stackport
+    with_update_lock rollback_stackport
     ;;
   selfcheck)
     selfcheck_stackport

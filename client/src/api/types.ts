@@ -974,6 +974,8 @@ export interface SelfUpdateStatus {
   status: "running" | "success" | "failed" | "rolled-back";
   output: string;
   startedAt?: string;
+  phase?: "preparing" | "backup" | "switching" | "verifying" | "rollback";
+  target?: string;
 }
 
 export interface SetupStatus {
@@ -998,6 +1000,17 @@ export interface AppUpdateCheck {
   pending: CommitInfo[];
   commitUrl: string | null;
   checkedAt: string;
+  mode: "release" | "branch";
+  releases: StackportRelease[];
+  installedRelease: StackportRelease | null;
+  releaseUrl: string | null;
+}
+
+export interface StackportRelease {
+  tag: string;
+  sha: string;
+  publishedAt: string;
+  withdrawn: boolean;
 }
 
 export interface SystemUpdateConfig {
@@ -1104,6 +1117,7 @@ export interface LogCoverage {
 }
 
 export interface NginxMetrics {
+  latestAt?: string | null;
   available: boolean;
   error?: string;
   logPath?: string;

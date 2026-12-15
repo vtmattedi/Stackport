@@ -44,3 +44,21 @@ test("console exclusion precedes summary aggregation and the recent sample limit
   assert.equal(consoleOnly.entries.length, 2);
   assert.equal(parseNginxContent(log, false, 24, new Set(), false).totalRequests, 3);
 });
+
+test("multi-domain project traffic is aggregated and sampled before the request limit", () => {
+  const log = [
+    `${line("GET", "/one")} "ONE.example.test" 0.02`,
+    `${line("GET", "/two")} "two.example.test" 0.31`,
+    `${line("GET", "/unrelated")} "busy.example.test" 0.99`,
+  ].join("\n");
+  const hosts = new Set(["one.example.test", "two.example.test"]);
+  const stats = parseNginxContent(log, false, 24, new Set(), false, undefined, hosts);
+  assert.equal(stats.totalRequests, 2);
+  assert.equal(stats.bytesTotal, 20);
+  assert.equal(stats.p95ResponseMs, 310);
+  assert.equal(stats.uniqueIps, 1);
+  const sample = extractNginxEntries(log, false, 24, new Set(), false, undefined, 1, undefined, hosts);
+  assert.deepEqual(sample.entries.map((entry) => entry.path), ["/two"]);
+  assert.equal(sample.truncated, true);
+  assert.equal(stats.latestAt, sample.entries[0].time);
+});

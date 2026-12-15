@@ -7,6 +7,7 @@ import { enqueueNotificationTx } from "../notifications/operations";
 import { systemUpdateFailedEvent } from "../notifications/events";
 import { randomUUID } from "crypto";
 import { logger } from "../../shared/logger";
+import type { UpdateTarget } from "./releaseCatalog";
 
 const exec = promisify(execFile);
 const NAME = "stackport-updater";
@@ -17,6 +18,8 @@ export interface SelfUpdateStatus {
   status: "running" | "success" | "failed" | "rolled-back";
   output: string;
   startedAt?: string;
+  phase?: "preparing" | "backup" | "switching" | "verifying" | "rollback";
+  target?: string;
 }
 
 export class SelfUpdateBusyError extends Error {}
@@ -56,7 +59,10 @@ export async function getSelfUpdateStatus(): Promise<SelfUpdateStatus | null> {
   const output = [logs.stdout, logs.stderr].filter(Boolean).join("\n").slice(-120_000);
   const status = active(info) ? "running" : info.State.ExitCode !== 0 ? "failed"
     : /^\[stackport\] rollback complete$/m.test(output) ? "rolled-back" : "success";
-  return {id: info.Id, status, output, startedAt: info.Created};
+  const phase = [...output.matchAll(/^\[stackport\] update phase: (preparing|backup|switching|verifying|rollback)$/gm)]
+    .at(-1)?.[1] as SelfUpdateStatus["phase"];
+  const target = info.Config?.Labels?.["io.stackport.update-target"];
+  return {id: info.Id, status, output, startedAt: info.Created, phase, target};
 }
 
 /** The image the running Stackport container was started from; the updater runs from it. */
@@ -71,9 +77,10 @@ export async function currentImage(): Promise<string> {
  *  swapping the app does not kill it. Chroot runs the host's own CLI with its actual
  *  paths, credentials and Docker socket; host networking lets its localhost health
  *  checks work. */
-export function updaterRunArgs(image: string, name: string, command: string[], opts: {detach: boolean; /** Extra KEY=value pairs for the host command (never a secret: they show in `docker inspect`). */ env?: string[]}): string[] {
+export function updaterRunArgs(image: string, name: string, command: string[], opts: {detach: boolean; /** Extra KEY=value pairs for the host command (never a secret: they show in `docker inspect`). */ env?: string[]; target?: string}): string[] {
   return ["run", opts.detach ? "--detach" : "--rm", "--name", name,
     "--label", `${LABEL}=true`, "--label", "com.docker.compose.project=stackport",
+    ...(opts.target ? ["--label", `io.stackport.update-target=${opts.target}`] : []),
     "--network", "host", "--mount", "type=bind,src=/,dst=/host",
     "--entrypoint", "chroot", image, "/host", "/usr/bin/env", "-i",
     "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
@@ -82,7 +89,7 @@ export function updaterRunArgs(image: string, name: string, command: string[], o
 
 let launching = false;
 
-export async function startSelfUpdate(): Promise<SelfUpdateStatus> {
+export async function startSelfUpdate(selection?: UpdateTarget): Promise<SelfUpdateStatus> {
   if (launching) throw new SelfUpdateBusyError("A Stackport update is already starting.");
   launching = true;
   const launchId = `launch-${randomUUID()}`;
@@ -90,8 +97,12 @@ export async function startSelfUpdate(): Promise<SelfUpdateStatus> {
     const previous = await inspectUpdater();
     if (previous && active(previous)) throw new SelfUpdateBusyError("A Stackport update is already running.");
     if (previous) await docker(["rm", NAME]);
-    const started = await docker(updaterRunArgs(await currentImage(), NAME, ["/usr/local/bin/stackport", "update"], {detach: true}));
-    return {id: started.stdout.trim(), status: "running", output: "Stackport update started.", startedAt: new Date().toISOString()};
+    const command = ["/usr/local/bin/stackport", "update"];
+    if (selection?.tag) command.push(`--version=${selection.tag}`);
+    if (selection) command.push(`--expected-sha=${selection.sha}`);
+    const target = selection?.tag ?? selection?.sha.slice(0, 7);
+    const started = await docker(updaterRunArgs(await currentImage(), NAME, command, {detach: true, target}));
+    return {id: started.stdout.trim(), status: "running", output: "Stackport update started.", startedAt: new Date().toISOString(), phase: "preparing", target};
   } catch (error) {
     if (!(error instanceof SelfUpdateBusyError)) {
       try { await notifySystemUpdateFailed(launchId); }

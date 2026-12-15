@@ -65,16 +65,14 @@ operational constraints.
 
 ## Releases and updates
 
-Stackport separates development from the versions offered to installed servers.
-Changes land on `main`, where GitHub Actions runs CI and upgrade scenarios.
-The upgrade suite starts from the current `stable` revision and tests CLI and
-in-app updates, failed builds and runtimes, and rollback against a newer database.
-Only after both checks pass does the promotion workflow fast-forward `stable`.
+Changes land on `main`. GitHub Actions prepares release versions and publishes
+a tagged GitHub Release after CI and upgrade scenarios pass against the current
+`stable` revision. `stable` stays available for legacy installs.
 
-New installations and `stackport update` follow `stable` by default; an operator
-can explicitly configure a different branch. Promotion does not update running
-servers automatically. During an update, the host CLI backs up its database,
-checks the replacement's health and rolls back if the update fails.
+Use **Host → Maintenance** to review and install a published version. The CLI
+also accepts `stackport update --version v1.8.0`. The updater backs up its
+database, checks the replacement's health and rolls back on failure. See
+[release operations](docs/operations/releases.md) to withdraw an unsafe release.
 
 See [promotion](.github/workflows/promote.yml),
 [upgrade scenarios](.github/workflows/upgrade.yml), and the
@@ -83,7 +81,7 @@ See [promotion](.github/workflows/promote.yml),
 ## Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/vtmattedi/Stackport/main/stackport.sh -o stackport.sh
+curl -fsSL https://raw.githubusercontent.com/vtmattedi/Stackport/stable/stackport.sh -o stackport.sh
 chmod +x stackport.sh
 sudo ./stackport.sh install
 ```

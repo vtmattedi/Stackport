@@ -45,12 +45,10 @@ export default function MaintenanceSection() {
     }
   }
 
-  async function handleCleanupOrphanFolder(folderPath: string, folderName: string, hasCompose: boolean) {
+  async function handleCleanupOrphanFolder(folderPath: string, folderName: string) {
     const ok = await confirmDialog({
       title: `Delete "${folderName}"?`,
-      description: hasCompose
-        ? "This will run docker compose down (removing volumes and images), then permanently delete the folder."
-        : "This will permanently delete the folder and all its contents.",
+      description: "This will permanently delete the folder and all its contents.",
       confirmLabel: "Delete",
       destructive: true,
     });
@@ -171,16 +169,19 @@ export default function MaintenanceSection() {
                             <td data-label="Status">{folderStatusLabel(item.status)}</td>
                             <td data-label="Path"><span className="mono wrap-anywhere">{item.path}</span></td>
                             <td>
-                              <button
-                                type="button"
-                                className="btn btn-ghost btn-sm btn-danger"
-                                title={item.hasCompose ? "Compose down, remove images/volumes, delete folder" : "Delete folder"}
-                                disabled={cleaningFolder !== null}
-                                onClick={() => void handleCleanupOrphanFolder(item.path, item.folder, item.hasCompose)}
-                              >
-                                {cleaningFolder === item.path ? <Loader size={12} className="spin" /> : <Eraser size={12} />}
-                                Review deletion
-                              </button>
+                              {item.hasCompose ? (
+                                <span className="muted-text">Verify Docker ownership before removing</span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-sm btn-danger"
+                                  disabled={cleaningFolder !== null}
+                                  onClick={() => void handleCleanupOrphanFolder(item.path, item.folder)}
+                                >
+                                  {cleaningFolder === item.path ? <Loader size={12} className="spin" /> : <Eraser size={12} />}
+                                  Review deletion
+                                </button>
+                              )}
                             </td>
                           </tr>
                         ))}
