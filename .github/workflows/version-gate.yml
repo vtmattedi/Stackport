@@ -1,7 +1,6 @@
 name: Version gate
 
-# A pull request to main raises the version, and the version matches the branch name when the branch is named like one
-# (scripts/ci/version-gate.sh). The version a server shows comes from package.json, so it has to be right before the merge.
+# Ordinary PRs keep the current version. Release branches advance it.
 on:
   pull_request:
     branches: [main]
@@ -17,6 +16,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
       - name: Check the version
         env:
           HEAD_REF: ${{ github.event.pull_request.head.ref }}

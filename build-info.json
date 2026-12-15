@@ -1,8 +1,4 @@
 {
   "name": "stackport",
-  "version": "1.7.6",
-  "builtAt": "2026-12-09T19:22:19.133Z",
-  "gitCommit": "aae9547",
-  "gitBranch": "feat/compose-repair-review",
-  "gitMessage": "Merge pull request #73 from vtmattedi/fix/upgrade-promotion-clone"
+  "version": "1.7.6"
 }

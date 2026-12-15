@@ -229,10 +229,12 @@ function buildNginxStats(
   excludeIps: Set<string>,
   excludeSelf: boolean,
   excludeHost?: string,
+  hosts?: ReadonlySet<string>,
 ) {
   const lines = content.split("\n").filter(Boolean);
   const startIdx = isPartial ? 1 : 0;
 
+  let latestAt: Date | null = null;
   const now = Date.now();
   const periodMs = periodHours * 3600 * 1000;
   const periodStart = now - periodMs;
@@ -277,10 +279,13 @@ function buildNginxStats(
     learnSelfIp(entry);
     if (excludeIps.has(entry.ip)) continue;
     if (excludeSelf && entry.ua === HEALTH_CHECK_USER_AGENT) continue;
-    if (excludeHost && entry.host?.toLowerCase() === excludeHost) continue;
+    const host = entry.host?.toLowerCase();
+    if (excludeHost && host === excludeHost) continue;
+    if (hosts && (!host || !hosts.has(host))) continue;
     if (entry.host) hasExtendedFormat = true;
     if (!entry.date || entry.date.getTime() < periodStart) continue;
 
+    if (!latestAt || entry.date > latestAt) latestAt = entry.date;
     totalRequests++;
     totalBytes += entry.bytes;
     uniqueIps.add(entry.ip);
@@ -306,11 +311,11 @@ function buildNginxStats(
     const cleanPath = entry.path ? entry.path.split("?")[0] : null;
     if (cleanPath) pathCounts[cleanPath] = (pathCounts[cleanPath] ?? 0) + 1;
 
-    if (entry.host) {
-      let ds = domainMap.get(entry.host);
+    if (host) {
+      let ds = domainMap.get(host);
       if (!ds) {
         ds = { requests: 0, errors: 0, bytes: 0, rts: [], statusCodes: plainRecord<number>(), pathCounts: plainRecord<number>(), methodCounts: plainRecord<number>(), tsStats: plainRecord<TsBucket>(), ips: new Set(), botRequests: 0 };
-        domainMap.set(entry.host, ds);
+        domainMap.set(host, ds);
       }
       ds.requests++;
       ds.bytes += entry.bytes;
@@ -368,6 +373,7 @@ function buildNginxStats(
   allRts.sort((a, b) => a - b);
 
   return {
+    latestAt: latestAt?.toISOString() ?? null,
     totalRequests,
     errorRate: totalRequests > 0 ? errorCount / totalRequests : 0,
     statusCodes,
@@ -388,8 +394,8 @@ function buildNginxStats(
 export type NginxStats = ReturnType<typeof buildNginxStats>;
 
 /** Counts one nginx access-log chunk: totals, status codes, methods, top paths, per-domain and time-series. */
-export function parseNginxContent(content: string, isPartial: boolean, periodHours: number, excludeIps: Set<string>, excludeSelf: boolean, excludeHost?: string): NginxStats {
-  return buildNginxStats(content, isPartial, periodHours, excludeIps, excludeSelf, excludeHost?.toLowerCase());
+export function parseNginxContent(content: string, isPartial: boolean, periodHours: number, excludeIps: Set<string>, excludeSelf: boolean, excludeHost?: string, hosts?: ReadonlySet<string>): NginxStats {
+  return buildNginxStats(content, isPartial, periodHours, excludeIps, excludeSelf, excludeHost?.toLowerCase(), hosts);
 }
 
 /** What the traffic numbers actually cover: the oldest log entry read, whether the read
@@ -431,6 +437,13 @@ function readNginxLog(periodHours: number, bytes: number, cb: (err: Error | null
     });
 }
 
+function trafficHosts(value: unknown, workloadOnly: boolean): Set<string> | undefined {
+  if (typeof value === "string") return new Set(value.toLowerCase().split(",").filter(Boolean));
+  if (!workloadOnly) return undefined;
+  const domains = getDatabase().prepare("SELECT domain FROM project_domains").all() as Array<{ domain: string }>;
+  return new Set(domains.map(({ domain }) => domain.toLowerCase()));
+}
+
 router.get("/nginx", (req, res) => {
   const periodKey = periodKeyOf(req.query.period);
   const periodHours = PERIOD_HOURS[periodKey]!;
@@ -449,7 +462,7 @@ router.get("/nginx", (req, res) => {
       period: periodKey,
       serverIps: Array.from(serverIps),
       coverage,
-      ...parseNginxContent(stdout, false, periodHours, excludeIps, excludeSelf, excludeHost),
+      ...parseNginxContent(stdout, false, periodHours, excludeIps, excludeSelf, excludeHost, trafficHosts(req.query.hosts, req.query.workloadOnly === "true")),
     });
 
   readNginxLog(periodHours, tailBytes, (err, stdout, coverage) => {
@@ -479,6 +492,7 @@ export function extractNginxEntries(
   hostFilter: string | undefined,
   limit: number,
   excludeHost?: string,
+  hosts?: ReadonlySet<string>,
 ): { entries: NginxEntry[]; truncated: boolean; hasExtendedFormat: boolean } {
   const lines = content.split("\n").filter(Boolean);
   const startIdx = isPartial ? 1 : 0;
@@ -496,10 +510,12 @@ export function extractNginxEntries(
     learnSelfIp(entry);
     if (excludeIps.has(entry.ip)) continue;
     if (excludeSelf && entry.ua === HEALTH_CHECK_USER_AGENT) continue;
-    if (excludeHost && entry.host?.toLowerCase() === excludeHost) continue;
+    const host = entry.host?.toLowerCase();
+    if (excludeHost && host === excludeHost) continue;
+    if (hosts && (!host || !hosts.has(host))) continue;
     if (entry.host) hasExtendedFormat = true;
     if (!entry.date || entry.date.getTime() < periodStart) continue;
-    if (hostFilter && entry.host?.toLowerCase() !== hostFilter) continue;
+    if (hostFilter && host !== hostFilter) continue;
 
     matched++;
     if (entries.length < limit) {
@@ -540,7 +556,7 @@ router.get("/nginx/requests", (req, res) => {
       period: periodKey,
       serverIps: Array.from(serverIps),
       coverage,
-      ...extractNginxEntries(stdout, false, periodHours, excludeIps, excludeSelf, hostFilter, limit, excludeHost),
+      ...extractNginxEntries(stdout, false, periodHours, excludeIps, excludeSelf, hostFilter, limit, excludeHost, trafficHosts(req.query.hosts, req.query.workloadOnly === "true")),
     });
 
   readNginxLog(periodHours, tailBytes, (err, stdout, coverage) => {

@@ -36,8 +36,7 @@ export default function OverviewSection() {
       <StatTile label="Requests observed" value={requestsAvailable ? traffic.totals.requests.toLocaleString() : "—"} sub={periodLabel} />
       <StatTile label="Server errors" value={requestsAvailable ? rates.count5xx.toLocaleString() : "—"}
         sub={requestsAvailable && rates.total > 0 ? formatPct(rates.rate5xx) + " of observed requests" : undefined} />
-      <StatTile label="P95 latency" value={requestsAvailable ? formatMs(traffic.totals.p95Ms) : "—"}
-        sub={traffic.totals.approxLatency ? "Weighted across hosts" : undefined} />
+      <StatTile label="P95 latency" value={requestsAvailable ? formatMs(traffic.totals.p95Ms) : "—"} />
     </StatRow>
       <div className={styles.grid2}>
         <Panel title="Requests" icon={Radar} meta={`last ${periodLabel}`} actions={<Link to="/insights/traffic" className={styles.panelLink}>Traffic →</Link>}>

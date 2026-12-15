@@ -8,9 +8,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "version:bump": "node ../scripts/bump-version.cjs .",
     "build:dry": "tsc -b && vite build",
-    "build": "npm run version:bump && tsc -b && vite build",
+    "build": "npm run build:dry",
     "lint": "tsc --noEmit",
     "preview": "vite preview"
   },

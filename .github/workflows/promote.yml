@@ -1,52 +1,105 @@
 name: Promote
 
-# Servers update from `stable`. A commit on main reaches it only after CI and the
-# upgrade scenarios pass, starting from the version servers run now (stable's tip).
 on:
   push:
     branches: [main]
-
-# Only the newest push promotes; an older run finishing later would be a step back.
-concurrency:
-  group: promote
-  cancel-in-progress: true
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
   base:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     outputs:
       sha: ${{ steps.base.outputs.sha }}
+      candidate: ${{ steps.base.outputs.candidate }}
+      release: ${{ steps.base.outputs.release }}
+      prepare: ${{ steps.base.outputs.prepare }}
     steps:
       - uses: actions/checkout@v5
-      # Before the first promotion there is no stable branch: start from the previous
-      # main, which is what servers follow until their first update to this version.
+        with:
+          fetch-depth: 0
       - id: base
         env:
           BEFORE: ${{ github.event.before }}
         run: |
           stable="$(git ls-remote origin refs/heads/stable | cut -f1)"
-          echo "sha=${stable:-$BEFORE}" >> "$GITHUB_OUTPUT"
+          base="${stable:-${BEFORE:-$(git rev-parse HEAD^)}}"
+          git fetch --quiet --no-tags origin "$base"
+          bash scripts/ci/plan-release.sh "$base" >> "$GITHUB_OUTPUT"
 
-  ci:
-    uses: ./.github/workflows/ci.yml
-
-  upgrade:
+  prepare:
     needs: base
-    uses: ./.github/workflows/upgrade.yml
-    with:
-      base: ${{ needs.base.outputs.sha }}
-
-  promote:
-    needs: [ci, upgrade]
+    if: needs.base.outputs.prepare == 'true'
     runs-on: ubuntu-latest
+    concurrency: stackport-prepare-release
     permissions:
       contents: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      # A plain push only fast-forwards, so stable can never move to unrelated history.
-      - run: git push origin "$GITHUB_SHA:refs/heads/stable"
+          token: ${{ secrets.STACKPORT_RELEASE_TOKEN || github.token }}
+      - env:
+          BASE: ${{ needs.base.outputs.sha }}
+          GH_TOKEN: ${{ secrets.STACKPORT_RELEASE_TOKEN || github.token }}
+          AUTO_MERGE_RELEASES: ${{ secrets.STACKPORT_RELEASE_TOKEN != '' }}
+        run: bash scripts/ci/prepare-release.sh "$BASE"
+
+  ci:
+    needs: base
+    if: needs.base.outputs.release == 'true'
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.base.outputs.candidate }}
+
+  upgrade:
+    needs: base
+    if: needs.base.outputs.release == 'true'
+    uses: ./.github/workflows/upgrade.yml
+    with:
+      base: ${{ needs.base.outputs.sha }}
+      head: ${{ needs.base.outputs.candidate }}
+
+  promote:
+    needs: [base, ci, upgrade]
+    runs-on: ubuntu-latest
+    concurrency:
+      group: stackport-release-catalog
+      queue: max
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.base.outputs.candidate }}
+      - env:
+          BASE: ${{ needs.base.outputs.sha }}
+          CANDIDATE: ${{ needs.base.outputs.candidate }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          stable="$(git ls-remote origin refs/heads/stable | cut -f1)"
+          if [[ -n "$stable" && "$stable" != "$BASE" && "$stable" != "$CANDIDATE" ]]; then
+            echo "Stable changed during the upgrade tests. Rerun against its new head." >&2
+            exit 1
+          fi
+          tag="v$(jq -r .version package.json)"
+          if [[ -z "$(git ls-remote --refs origin "refs/tags/$tag")" ]]; then
+            git push origin "$CANDIDATE:refs/tags/$tag"
+          fi
+          git fetch --quiet --no-tags origin "refs/tags/$tag"
+          [[ "$(git rev-parse 'FETCH_HEAD^{commit}')" == "$CANDIDATE" ]]
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --verify-tag --generate-notes --title "$tag"
+          fi
+          published="$(gh release view "$tag" --json publishedAt,isDraft,isPrerelease --jq 'select(.isDraft == false and .isPrerelease == false).publishedAt')"
+          bash scripts/ci/release-catalog.sh publish "$tag" "$CANDIDATE" "${published:0:10}"
+          git push origin "$CANDIDATE:refs/heads/stable"
+          if [[ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$CANDIDATE" ]]; then
+            gh workflow run promote.yml --ref main
+          fi

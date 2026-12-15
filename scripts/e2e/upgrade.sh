@@ -106,8 +106,8 @@ assert_accepted "$HEAD" "back on head"
 step "2. head -> next, launched from the app the way the Update button does"
 NEXT="$(publish "$HEAD" "e2e: next release" 'marker next')"
 # The same driver can target HEAD from before or after the module migration.
-docker exec -u node stackport node -e \
-  "const fs = require('fs'); const entry = fs.existsSync('./dist/modules/maintenance/selfUpdate.js') ? './dist/modules/maintenance/selfUpdate' : './dist/services/selfUpdate'; require(entry).startSelfUpdate().then(r => console.log('updater', r.id.slice(0, 12)))"
+docker exec -e "SP_E2E_TARGET=$NEXT" -u node stackport node -e \
+  "const fs = require('fs'); const entry = fs.existsSync('./dist/modules/maintenance/selfUpdate.js') ? './dist/modules/maintenance/selfUpdate' : './dist/services/selfUpdate'; require(entry).startSelfUpdate({ sha: process.env.SP_E2E_TARGET }).then(r => console.log('updater', r.id.slice(0, 12)))"
 for _ in $(seq 1 450); do
   [[ "$(docker inspect --format '{{.State.Running}}' stackport-updater)" == false ]] && break
   sleep 2
@@ -144,5 +144,25 @@ git -C "$SCRATCH" push --quiet --force origin "$NEXT:refs/heads/stable"
 stackport update | tee "$WORK/behind.log"
 grep -q 'is ahead of origin/stable' "$WORK/behind.log" || fail "update did not recognise it is ahead of stable"
 assert_accepted "$FIXED" "stayed on the fix"
+
+if git -C "$SRC" cat-file -e "$HEAD:scripts/ci/release-catalog.sh" 2>/dev/null; then
+  step "a reviewed tag installs that release while a newer withdrawn tag is unavailable"
+  IFS=. read -r major minor patch < <(git -C "$SCRATCH" show "$FIXED:package.json" | jq -r .version)
+  PICKED_VERSION="$major.$minor.$((patch + 1))"
+  WITHDRAWN_VERSION="$major.$minor.$((patch + 2))"
+  PICKED="$(publish "$FIXED" "e2e: selectable release" "node scripts/set-release-version.cjs '$PICKED_VERSION'; marker selected")"
+  WITHDRAWN="$(publish "$PICKED" "e2e: withdrawn release" "node scripts/set-release-version.cjs '$WITHDRAWN_VERSION'; marker withdrawn")"
+  git -C "$SCRATCH" push --quiet origin "$PICKED:refs/tags/v$PICKED_VERSION" "$WITHDRAWN:refs/tags/v$WITHDRAWN_VERSION"
+  (
+    cd "$SCRATCH"
+    bash "$SRC/scripts/ci/release-catalog.sh" publish "v$PICKED_VERSION" "$PICKED" 2026-12-09
+    bash "$SRC/scripts/ci/release-catalog.sh" publish "v$WITHDRAWN_VERSION" "$WITHDRAWN" 2026-12-09
+    bash "$SRC/scripts/ci/release-catalog.sh" withdraw "v$WITHDRAWN_VERSION"
+  )
+  if stackport update --version "v$WITHDRAWN_VERSION"; then fail "withdrawn release was accepted"; fi
+  assert_accepted "$FIXED" "withdrawal left the current version alone"
+  stackport update --version "v$PICKED_VERSION" "--expected-sha=$PICKED"
+  assert_accepted "$PICKED" "installed the selected release"
+fi
 
 step "all upgrade scenarios passed"

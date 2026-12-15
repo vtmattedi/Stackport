@@ -433,7 +433,7 @@ function httpServerBlock(target: NginxTarget, hasCertificate: boolean): string {
     listen [::]:80;
 
     server_name ${domain};
-    access_log /var/log/nginx/access.log ${NGINX_LOG_FORMAT_NAME};
+    access_log /dev/stdout ${NGINX_LOG_FORMAT_NAME};
 ${acmeChallengeLocation()}
 
 ${body}
@@ -459,7 +459,7 @@ function wwwHttpRedirectBlock(target: NginxTarget, hasCertificate: boolean): str
     listen [::]:80;
 
     server_name ${www};
-    access_log /var/log/nginx/access.log ${NGINX_LOG_FORMAT_NAME};
+    access_log /dev/stdout ${NGINX_LOG_FORMAT_NAME};
 ${acmeChallengeLocation()}
     location / {
         ${response}
@@ -503,7 +503,7 @@ server {
     ssl_ciphers HIGH:!aNULL:!MD5;
     ssl_prefer_server_ciphers on;
 
-    access_log /var/log/nginx/access.log ${NGINX_LOG_FORMAT_NAME};
+    access_log /dev/stdout ${NGINX_LOG_FORMAT_NAME};
 ${locationBlock(target)}
 }`;
 }
@@ -526,7 +526,7 @@ function httpsServerBlock(target: NginxTarget): string {
     ssl_ciphers HIGH:!aNULL:!MD5;
     ssl_prefer_server_ciphers on;
 
-    access_log /var/log/nginx/access.log ${NGINX_LOG_FORMAT_NAME};
+    access_log /dev/stdout ${NGINX_LOG_FORMAT_NAME};
 ${locationBlock(target)}${renderExtraBlocks(target)}
 }`;
 }
@@ -542,7 +542,7 @@ function wwwHttpsRedirectBlock(target: NginxTarget): string {
     http2 on;
 
     server_name ${www};
-    access_log /var/log/nginx/access.log ${NGINX_LOG_FORMAT_NAME};
+    access_log /dev/stdout ${NGINX_LOG_FORMAT_NAME};
 
     ssl_certificate ${certBase}/fullchain.pem;
     ssl_certificate_key ${certBase}/privkey.pem;

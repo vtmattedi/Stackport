@@ -71,3 +71,26 @@ test("a missing repository is reported, not thrown", async () => {
     process.env["STACKPORT_REPO_URL"] = saved;
   }
 });
+
+test("only listed forward releases appear and withdrawn installations are identified", async () => {
+  git("branch", "-f", "stable", sha.e);
+  git("switch", "--orphan", "release-catalog");
+  fs.writeFileSync(path.join(origin, "releases.tsv"), [
+    "stackport-releases-v1",
+    `v1.8.0\t${sha.c}\t2026-12-09\tavailable`,
+    `v1.8.1\t${sha.d}\t2026-12-10\tavailable`,
+    `v1.8.2\t${sha.e}\t2026-12-11\twithdrawn`,
+    "",
+  ].join("\n"));
+  git("add", "releases.tsv");
+  git("commit", "-m", "release catalog");
+  const result = await checkForUpdates(null);
+  assert.equal(result.ok, true, result.error ?? "");
+  assert.equal(result.mode, "release");
+  assert.deepEqual(result.releases.map(({ tag }) => tag), ["v1.8.1", "v1.8.0"]);
+  assert.deepEqual(result.available, []);
+  process.env["STACKPORT_COMMIT"] = sha.e.slice(0, 7);
+  const withdrawn = await checkForUpdates(null);
+  assert.equal(withdrawn.installedRelease?.withdrawn, true);
+  assert.deepEqual(withdrawn.releases, []);
+});

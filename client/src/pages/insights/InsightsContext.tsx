@@ -70,12 +70,13 @@ export function useInsights() {
  * Fetch through the query cache, so moving between sections reuses what's already
  * loaded instead of refetching. `key` must identify the request fully; pass null to skip.
  */
-export function useInsightsQuery<T>(key: string | null, fetcher: () => Promise<T>) {
+export function useInsightsQuery<T>(key: string | null, fetcher: () => Promise<T>, refetchInterval?: number) {
   const query = useQuery({
     queryKey: ["insights", key],
     queryFn: fetcher,
     enabled: key !== null,
     staleTime: 60_000,
+    refetchInterval,
   });
   return { data: query.data ?? null, loading: key !== null && query.isLoading, error: query.isError, fetchedAt: query.dataUpdatedAt || null };
 }

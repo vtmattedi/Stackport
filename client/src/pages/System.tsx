@@ -10,6 +10,7 @@ import { DockerSection } from "./system/DockerSection";
 import { NetworksSection } from "./system/NetworksSection";
 import { NginxSection } from "./system/NginxSection";
 import { PowerSection } from "./system/PowerSection";
+import StackportUpdates from "./system/StackportUpdates";
 
 /** The Host page: sections live at /host/:section. Old /system/:section and
  *  /system?tab= links (including the poller and firewall, which moved to Settings)
@@ -62,7 +63,8 @@ function SystemPage({ activeTab }: { activeTab: HostTab }) {
           : activeTab === "networks" ? <NetworksSection />
             : activeTab === "nginx" ? <NginxSection />
               : activeTab === "certbot" ? <CertbotSection />
-                : <PowerSection />}
+                : activeTab === "maintenance" ? <StackportUpdates />
+                  : <PowerSection />}
     </SubShell>
   );
 }

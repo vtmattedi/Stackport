@@ -90,7 +90,7 @@ export function RequestDetail({ entry, onClose }: { entry: NginxLogEntry; onClos
                 <div key={k} className={styles.kvRow}><span>{k}</span><span className="mono">{v}</span></div>
               ))}
             </div>
-            <div className={styles.miniTitle} style={{ margin: "12px 0 4px" }}>{masked ? "Masked log line" : "Raw log line"}</div>
+            <div className={styles.miniTitle} style={{ margin: "12px 0 4px" }}>{masked ? "Masked request summary" : "Request summary"}</div>
             <div className="output-block">{raw}</div>
             {masked && <p className="muted-text mt-3">Reveal the full address to filter by it.</p>}
             <div className={styles.modalActions}>

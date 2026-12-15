@@ -56,28 +56,35 @@ export function useProjectResources(projectId: number | null) {
   );
 }
 
+const TRAFFIC_REFRESH_MS = 60_000;
+
 /** Aggregated nginx numbers for the period, narrowed to the project filter. */
 export function useTraffic() {
-  const { period, hideHealthChecks } = useInsights();
+  const { period, hideHealthChecks, trafficScope } = useInsights();
   const { hosts, excludeHost } = useScope();
+  const hostList = hosts ? [...hosts].sort().join(",") : undefined;
+  const workloadOnly = trafficScope === "projects" || undefined;
   const query = useInsightsQuery(
-    `nginx:${period}:${hideHealthChecks}:${excludeHost ?? ""}`,
-    () => api.getNginxMetrics({ period, excludeHealthChecks: hideHealthChecks || undefined, excludeHost }),
+    hostList === "" ? null : `nginx:${period}:${hideHealthChecks}:${excludeHost ?? ""}:${hostList ?? "*"}:${trafficScope}`,
+    () => api.getNginxMetrics({ period, excludeHealthChecks: hideHealthChecks || undefined, excludeHost, hosts: hostList, workloadOnly }),
+    TRAFFIC_REFRESH_MS,
   );
-  const totals = useMemo(() => trafficTotals(query.data, hosts), [query.data, hosts]);
+  const totals = useMemo(() => trafficTotals(query.data), [query.data]);
   return { ...query, totals };
 }
 
 /** The most recent LOG_LIMIT requests in scope, with anomaly flags applied. */
 export function useRequestSample(requestedHost?: string) {
-  const { period, hideHealthChecks, rules } = useInsights();
+  const { period, hideHealthChecks, trafficScope, rules } = useInsights();
   const { hosts, excludeHost } = useScope();
-  // The endpoint filters by one host server-side; for several, fetch everything and filter here.
+  const hostList = hosts ? [...hosts].sort().join(",") : undefined;
+  const workloadOnly = trafficScope === "projects" || undefined;
   const host = requestedHost || (hosts && hosts.size === 1 ? [...hosts][0] : undefined);
   const emptyScope = hosts?.size === 0 || (!!host && (host === excludeHost || (!!hosts && !hosts.has(host))));
   const query = useInsightsQuery(
-    emptyScope ? null : `nginx-requests:${period}:${hideHealthChecks}:${host ?? "*"}:${excludeHost ?? ""}`,
-    () => api.getNginxLogEntries({ period, excludeHealthChecks: hideHealthChecks || undefined, excludeHost, host, limit: LOG_LIMIT }),
+    emptyScope ? null : `nginx-requests:${period}:${hideHealthChecks}:${host ?? "*"}:${excludeHost ?? ""}:${hostList ?? "*"}:${trafficScope}`,
+    () => api.getNginxLogEntries({ period, excludeHealthChecks: hideHealthChecks || undefined, excludeHost, host, hosts: hostList, workloadOnly, limit: LOG_LIMIT }),
+    TRAFFIC_REFRESH_MS,
   );
   const entries = useMemo(() => {
     const all = query.data?.entries ?? [];

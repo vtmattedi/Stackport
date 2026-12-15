@@ -4,6 +4,7 @@ import { execFile } from "child_process";
 import { promisify } from "util";
 import { config } from "../../config/env";
 import { basicAuthHeader, buildGitEnv, gitCredentialProblem, gitUrlScope } from "../../shared/gitAuth";
+import { readReleaseCatalog, RELEASE_CATALOG_REF, type StackportRelease } from "./releaseCatalog";
 
 const exec = promisify(execFile);
 
@@ -33,11 +34,16 @@ export interface UpdateCheck {
   /** Base URL for commit links when the repository is on GitHub. */
   commitUrl: string | null;
   checkedAt: string;
+  mode: "release" | "branch";
+  releases: StackportRelease[];
+  installedRelease: StackportRelease | null;
+  releaseUrl: string | null;
 }
 
 const LIST_LIMIT = 20;
 const RELEASE_BRANCH = "stable";
 const DEVELOPMENT_BRANCH = "main";
+const CATALOG_CACHE_REF = "refs/remotes/origin/release-catalog";
 
 export function packageVersion(): string {
   try {
@@ -109,6 +115,12 @@ async function hasRef(ref: string): Promise<boolean> {
   catch { return false; }
 }
 
+async function isForwardUpdate(current: string, target: string): Promise<boolean> {
+  if (current === target) return false;
+  try { await git(["merge-base", "--is-ancestor", current, target]); return true; }
+  catch { return false; }
+}
+
 export async function getAppVersion(): Promise<AppVersion> {
   const sha = runningSha();
   return {version: packageVersion(), commit: sha ? await describe(sha) : null};
@@ -131,6 +143,7 @@ async function runCheck(authHeader: string | null): Promise<UpdateCheck> {
   const result: UpdateCheck = {
     ok: false, error: null, branch, current: sha ? await describe(sha) : null,
     available: [], pending: [], commitUrl: githubCommitUrl(url), checkedAt: new Date().toISOString(),
+    mode: "branch", releases: [], installedRelease: null, releaseUrl: null,
   };
   if (!url) {
     result.error = "Stackport's repository is not configured. Run 'sudo stackport repair' on the server.";
@@ -147,11 +160,33 @@ async function runCheck(authHeader: string | null): Promise<UpdateCheck> {
       const problem = await gitCredentialProblem();
       if (problem) { result.error = problem; return result; }
     }
-    await git(["fetch", "--quiet", "--no-tags", "--filter=blob:none", "--prune", url, ...refspecs], 120_000,
-      buildGitEnv(process.env, header, gitUrlScope(url)));
+    const env = buildGitEnv(process.env, header, gitUrlScope(url));
+    if (branch === RELEASE_BRANCH) {
+      const catalog = await git(["ls-remote", "--refs", url, RELEASE_CATALOG_REF], 15_000, env);
+      const official = result.commitUrl?.toLowerCase() === "https://github.com/vtmattedi/stackport/commit/";
+      if (catalog.trim() || official) {
+        result.mode = "release";
+        if (!catalog.trim()) throw new Error("The Stackport release catalog is unavailable.");
+        result.releaseUrl = result.commitUrl?.replace(/commit\/$/, "releases/tag/") ?? null;
+        await git(["fetch", "--quiet", "--no-tags", url, `+${RELEASE_CATALOG_REF}:${CATALOG_CACHE_REF}`], 120_000, env);
+      }
+    }
+    await git(["fetch", "--quiet", "--no-tags", "--filter=blob:none", "--prune", url, ...refspecs], 120_000, env);
+    if (result.mode === "release") {
+      if (!sha || !await hasRef(sha)) throw new Error("Cannot match the running build to the release history.");
+      const running = await describe(sha);
+      result.current = running;
+      const catalog = readReleaseCatalog(await git(["show", `${CATALOG_CACHE_REF}:releases.tsv`]));
+      result.installedRelease = catalog.find((release) => release.sha === running.sha) ?? null;
+      for (const release of catalog) {
+        if (!release.withdrawn && await isForwardUpdate(running.sha, release.sha)) result.releases.push(release);
+      }
+      result.ok = true;
+      return result;
+    }
   } catch (error) {
     const stderr = String((error as {stderr?: string}).stderr ?? "").trim();
-    result.error = stderr.split("\n").pop() || "Cannot reach Stackport's repository.";
+    result.error = stderr.split("\n").pop() || (error instanceof Error && !("stderr" in error) ? error.message : "Cannot reach Stackport's repository.");
     return result;
   }
 

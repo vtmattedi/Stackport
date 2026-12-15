@@ -1,0 +1,34 @@
+name: Withdraw Stackport release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published tag to withdraw, for example v1.8.0
+        required: true
+        type: string
+      reason:
+        description: Reason for withdrawal
+        required: true
+        type: string
+
+concurrency:
+  group: stackport-release-catalog
+  queue: max
+permissions:
+  contents: write
+
+jobs:
+  withdraw:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - env:
+          TAG: ${{ inputs.version }}
+          RELEASE_REASON: ${{ inputs.reason }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash scripts/ci/release-catalog.sh withdraw "$TAG"
+          gh release edit "$TAG" --prerelease --latest=false

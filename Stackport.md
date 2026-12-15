@@ -126,24 +126,25 @@ The CLI and Settings share the same source-update and rollback flow. A detached 
 
 ### Release promotion and update branch
 
-Development happens on `main`, but installed servers follow `stable` by default.
-On each push to `main`, [`promote.yml`](.github/workflows/promote.yml)
+Development happens on `main`. The [release workflow](.github/workflows/promote.yml)
+generates version PRs and publishes tagged releases. For a release commit it
 runs the reusable [CI workflow](.github/workflows/ci.yml) and
 [upgrade scenarios](.github/workflows/upgrade.yml). The upgrade job installs
 the version at the current `stable` tip on a fresh runner and tests the
 transition to the candidate commit, including CLI and in-app update paths,
 broken builds, broken runtimes, and rollback against a newer database.
-If either validation job fails, promotion does not run. The promotion job
-uses a non-forced push, so `stable` only fast-forwards.
+After both validation jobs pass, the publisher verifies the tag, records it in
+the release catalog, and fast-forwards the legacy `stable` branch.
 
 The host CLI's `configured_branch()` defaults to `stable`. An explicit
 `stackport install --branch=<name>` saves another branch for subsequent
 updates; `STACKPORT_BRANCH` overrides the configured branch for one invocation.
-The installer script can be downloaded from `main`, but installation still
-checks out `stable` unless overridden.
+Hosts following the official stable channel use the catalog to select and verify
+installs and updates by tag and commit.
+Custom branch installations continue to use their configured branch.
 
 Promotion is not a fleet rollout: running installations update only when
-the operator invokes `stackport update` (directly or through Settings).
+the operator invokes `stackport update` or reviews a version under Host → Maintenance.
 The updater backs up the Stackport database before switching versions,
 checks the replacement's health, and rolls back to the previous recorded
 version on failure. Managed projects are not updated by this operation.

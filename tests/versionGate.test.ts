@@ -9,17 +9,13 @@ const gate = (branch: string, head: string, base: string): { status: number | nu
   return { status: run.status, out: `${run.stdout}${run.stderr}` };
 };
 
-test("the version has to be raised, and has to match a branch that is named like a version", () => {
-  assert.equal(gate("1.3.9", "1.3.9", "1.3.8").status, 0);
-  assert.equal(gate("some-feature", "1.4.0", "1.3.8").status, 0, "a branch with another name only has to raise the version");
-  assert.equal(gate("1.3.10", "1.3.10", "1.3.9").status, 0, "compared as numbers, not text");
-  const same = gate("1.3.9", "1.3.8", "1.3.8");
-  assert.equal(same.status, 1);
-  assert.match(same.out, /not higher than main's 1\.3\.8/);
-  assert.equal(gate("1.3.9", "1.3.7", "1.3.8").status, 1, "lower than main");
-  assert.equal(gate("1.3.9", "1.3.9", "1.3.10").status, 1, "1.3.9 is below 1.3.10");
-  const mismatch = gate("1.3.9", "1.3.8", "1.3.7");
-  assert.equal(mismatch.status, 1);
-  assert.match(mismatch.out, /branch is named 1\.3\.9 but package\.json says 1\.3\.8/);
-  assert.equal(gate("1.3.9", "v1.3.9", "1.3.8").status, 1, "not a plain version");
+test("regular PRs can keep the version while release PRs have to advance it", () => {
+  assert.equal(gate("feature/example", "1.3.8", "1.3.8").status, 0);
+  assert.equal(gate("feature/example", "1.3.9", "1.3.8").status, 1);
+  assert.equal(gate("release/next", "1.3.10", "1.3.9").status, 0);
+  assert.equal(gate("release/next", "1.3.8", "1.3.8").status, 1);
+  assert.match(gate("feature/example", "1.3.9", "1.3.10").out, /older than main/);
+  assert.equal(gate("release/v1.3.9", "1.3.8", "1.3.7").status, 1);
+  assert.equal(gate("release/v1.3.9", "1.3.9", "1.3.8").status, 0);
+  assert.equal(gate("feature/example", "v1.3.9", "1.3.8").status, 1);
 });
