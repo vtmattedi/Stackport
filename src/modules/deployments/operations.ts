@@ -847,6 +847,19 @@ export function getProjectById(id: number): Project | null {
   return row ? rowToProject(row) : null;
 }
 
+function repoFolderProjectId(folder: string): number | null {
+  const match = /^(\d+)-.+$/.exec(folder);
+  return match ? Number(match[1]) : null;
+}
+
+/** Any top-level YAML can be selected at deploy time. Keep the deployed snapshot
+ *  protected even if the original Compose file has since been removed. */
+async function hasDeployCompose(folderPath: string): Promise<boolean> {
+  const entries = await fs.readdir(folderPath, { withFileTypes: true });
+  return entries.some((entry) => !entry.isDirectory() &&
+    (COMPOSE_FILE_EXT_RE.test(entry.name) || entry.name === DEPLOYED_COMPOSE_SNAPSHOT));
+}
+
 export async function scanProjectRepoFolders(): Promise<ProjectRepoFolderScanResult> {
   const root = deployRoot();
   const rows = getDatabase()
@@ -866,8 +879,7 @@ export async function scanProjectRepoFolders(): Promise<ProjectRepoFolderScanRes
   const folderNameSet = new Set(folderNames);
 
   const folders = await Promise.all(folderNames.map(async (folder): Promise<ProjectRepoFolderScanFolder> => {
-    const idMatch = /^(\d+)-.+$/.exec(folder);
-    const projectId = idMatch ? Number(idMatch[1]) : null;
+    const projectId = repoFolderProjectId(folder);
     const project = projectId != null ? projectsById.get(projectId) ?? null : null;
     const expectedFolder = project ? `${project.id}-${slugify(project.name)}` : null;
     const status: ProjectRepoFolderScanFolder["status"] =
@@ -880,9 +892,7 @@ export async function scanProjectRepoFolders(): Promise<ProjectRepoFolderScanRes
             : "no-project";
 
     const folderPath = path.join(root, folder);
-    const hasCompose = await fs.access(path.join(folderPath, "docker-compose.yml"))
-      .then(() => true)
-      .catch(() => fs.access(path.join(folderPath, "compose.yml")).then(() => true).catch(() => false));
+    const hasCompose = await hasDeployCompose(folderPath);
 
     return {
       folder,
@@ -984,27 +994,25 @@ export async function renameProjectRepoFolder(projectId: number, currentFolder: 
 
 export async function cleanOrphanFolder(folderPath: string): Promise<{ ok: boolean; log: string }> {
   const root = deployRoot();
-  const rel = path.relative(root, path.resolve(folderPath));
-  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
-    throw new Error("Path is outside the deploy root");
+  const folder = path.relative(root, path.resolve(folderPath));
+  if (!folder || folder.startsWith(".") || path.isAbsolute(folder) || path.dirname(folder) !== ".") {
+    throw new Error("Expected a visible folder directly inside the deploy root.");
   }
 
-  const log: string[] = [];
-
-  const hasCompose = await fs.access(path.join(folderPath, "docker-compose.yml"))
-    .then(() => true)
-    .catch(() => fs.access(path.join(folderPath, "compose.yml")).then(() => true).catch(() => false));
-
-  if (hasCompose) {
-    // An orphan directory is not proof of ownership of the Compose resources.
-    // Running "down --volumes" here could destroy a different project's data
-    // when the file declares a shared top-level name.
-    return { ok: false, log: "Orphan folder contains a Compose file. Refusing destructive cleanup; verify Docker resource ownership and remove it manually." };
+  const target = path.join(root, folder);
+  const stat = await fs.lstat(target);
+  if (!stat.isDirectory()) throw new Error("Expected a deploy directory.");
+  if (await hasDeployCompose(target)) {
+    return { ok: false, log: "Folder contains deploy configuration. Verify Docker resource ownership before removing it manually." };
   }
 
-  await fs.rm(folderPath, { recursive: true, force: true });
-  log.push(`\nDeleted ${folderPath}\n`);
-  return { ok: true, log: log.join("") };
+  const projectId = repoFolderProjectId(folder);
+  if (projectId !== null && getProjectById(projectId)) {
+    return { ok: false, log: "This folder belongs to a saved project. Scan deploy folders again." };
+  }
+
+  await fs.rm(target, { recursive: true, force: true });
+  return { ok: true, log: `Deleted ${target}` };
 }
 
 export const COMMIT_SHA_RE = /^[0-9a-f]{7,40}$/;
