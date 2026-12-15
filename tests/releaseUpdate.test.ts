@@ -139,7 +139,7 @@ esac
 GH
 chmod +x "$work/bin/gh"
 export PATH="$work/bin:$PATH" FIXTURE_RESULT="$work/pr"
-AUTO_MERGE_RELEASES=false bash "$root/scripts/ci/prepare-release.sh" "$base"
+bash "$root/scripts/ci/prepare-release.sh" "$base"
 [[ "$(node -p "require('./package.json').version")" == 1.9.0 ]]
 [[ "$(node -p "require('./client/public/version.json').version")" == 1.9.0 ]]
 [[ "$(git branch --show-current)" == release/next ]]
@@ -165,7 +165,7 @@ if grep -Eq '^(candidate=|release=true)' <<< "$plan"; then exit 10; fi
 git push --quiet origin HEAD:refs/heads/main
 git clone --quiet "file://$work/origin.git" "$work/recovery"
 cd "$work/recovery"
-AUTO_MERGE_RELEASES=true bash "$root/scripts/ci/prepare-release.sh" "$base"
+bash "$root/scripts/ci/prepare-release.sh" "$base"
 [[ "$(node -p "require('./package.json').version")" == 2.0.0 ]]
 grep -q -- '--title Release v2.0.0' "$work/pr"
 echo "release planning verified"

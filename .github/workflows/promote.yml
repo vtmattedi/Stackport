@@ -46,7 +46,6 @@ jobs:
       - env:
           BASE: ${{ needs.base.outputs.sha }}
           GH_TOKEN: ${{ secrets.STACKPORT_RELEASE_TOKEN || github.token }}
-          AUTO_MERGE_RELEASES: ${{ secrets.STACKPORT_RELEASE_TOKEN != '' }}
         run: bash scripts/ci/prepare-release.sh "$BASE"
 
   ci:
