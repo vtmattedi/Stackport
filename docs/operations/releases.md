@@ -10,6 +10,8 @@ A maintainer reviews and merges each PR, including the generated release PR. The
 
 If Promote pushed `release/next` but GitHub blocked PR creation, use an authenticated account with PR access. Compare `origin/main...origin/release/next` to confirm the branch contains only the version update. Find or open the PR from `release/next` into `main`, then check it with `gh pr checks <number>`. If the branch is stale, rerun Promote on `main` before opening the PR. Leave review and merge to the maintainer.
 
+To request a specific version, run **Promote** on `main` with the `version` input. For example, `gh workflow run promote.yml --ref main -f version=1.29` prepares `v1.29.0`. The request must meet the minimum version calculated from the included commits. Later pushes to `main` keep the requested version as long as it still meets that minimum. Open or update the generated PR and hand it to the maintainer for merge.
+
 Promotion checks the version against the changes included in the actual release merge. If changes landed after the release PR was generated and require a higher version, the workflow prepares a corrected release PR using the previous `stable` version as its baseline. A valid release merge is tested against the previous `stable` commit. After CI and the upgrade tests pass, the workflow verifies the GitHub release tag, records the version in the catalog, and advances `stable` for older clients. The catalog is on the `release-catalog` branch and is maintained by the publishing and withdrawal workflows. A publication can be retried for the same tagged commit. Configure branch and tag rules so release metadata and tags can only be changed by the intended maintainers and workflows.
 
 ## Choose or withdraw a version

@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      version:
+        description: Optional release version, for example 1.29 or 1.29.0
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -24,11 +29,21 @@ jobs:
       - id: base
         env:
           BEFORE: ${{ github.event.before }}
+          REQUESTED_VERSION: ${{ inputs.version }}
         run: |
           stable="$(git ls-remote origin refs/heads/stable | cut -f1)"
           base="${stable:-${BEFORE:-$(git rev-parse HEAD^)}}"
           git fetch --quiet --no-tags origin "$base"
-          bash scripts/ci/plan-release.sh "$base" >> "$GITHUB_OUTPUT"
+          plan="$(bash scripts/ci/plan-release.sh "$base")"
+          if [[ -n "$REQUESTED_VERSION" ]]; then
+            if grep -Fxq 'release=true' <<< "$plan"; then
+              echo "::error::Publish the already merged release before preparing another version."
+              exit 1
+            fi
+            printf 'sha=%s\nprepare=true\n' "$base" >> "$GITHUB_OUTPUT"
+          else
+            printf '%s\n' "$plan" >> "$GITHUB_OUTPUT"
+          fi
 
   prepare:
     needs: base
@@ -46,7 +61,8 @@ jobs:
       - env:
           BASE: ${{ needs.base.outputs.sha }}
           GH_TOKEN: ${{ secrets.STACKPORT_RELEASE_TOKEN || github.token }}
-        run: bash scripts/ci/prepare-release.sh "$BASE"
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: bash scripts/ci/prepare-release.sh "$BASE" "$REQUESTED_VERSION"
 
   ci:
     needs: base
