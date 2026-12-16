@@ -45,6 +45,8 @@ export const TABLE_TIERS: Record<string, TableTier> = {
 
   // Never — sessions and one-time credentials, queues, caches, samples, logs and delivery history.
   auth_tokens: "never",
+  admin_passkeys: "never", // Portable restores must not resurrect revoked or hostname-bound sign-in credentials.
+  passkey_challenges: "never",
   // OAuth for MCP: in-flight approvals, one-time codes and refresh tokens are live credentials, so no archive carries them (like sessions).
   // Client registrations are not credentials and stay in l1 (below), so a recovered instance's clients do not have to register again.
   oauth_requests: "never",
@@ -107,7 +109,7 @@ export function tierIncluded(tier: TableTier | undefined, level: BackupLevel): b
 }
 
 /** The host values a backup records so a restore can show what differs, but never applies by itself. */
-export const HOST_ENV_KEYS: readonly string[] = ["STACKPORT_DOMAIN", "CERTBOT_EMAIL", "ALLOWED_ORIGINS", "STACKPORT_ISOLATION_RANGE"];
+export const HOST_ENV_KEYS: readonly string[] = ["STACKPORT_DOMAIN", "CERTBOT_EMAIL", "ALLOWED_ORIGINS", "STACKPORT_ISOLATION_RANGE", "STACKPORT_PASSKEY_ORIGIN", "STACKPORT_PASSKEY_RP_ID"];
 
 /** The keys the stored ciphertext and sessions depend on. They travel inside the encrypted archive, never beside it. */
 export const SECRET_ENV_KEYS: readonly string[] = ["JWT_SECRET", "ENCRYPTION_KEY", "ENCRYPTION_KEY_PREVIOUS", "WEBHOOK_SECRET"];

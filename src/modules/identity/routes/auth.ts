@@ -1,14 +1,14 @@
 import { Router, Request, Response } from "express";
 import bcrypt from "bcryptjs";
-import { config } from "../../../config/env";
 import { auditLog } from "../../../shared/logger";
 import { authLimiter } from "../../../application/http/rateLimiter";
 import { getActivePasswordHash } from "./admin";
 import { requireAuth } from "../middleware/session";
 import { invalidateAuthToken, issueAuthToken } from "../sessions";
 import { disconnectSessionSockets } from "../../../application/realtime";
-import { buildClearedSessionCookie, buildSessionCookie, CLIENT_HEADER, CLIENT_HEADER_VALUE } from "../sessionCookie";
+import { buildClearedSessionCookie } from "../sessionCookie";
 import { getActiveAdminUsername } from "../installation";
+import { sendLoginSession } from "../loginSession";
 
 const router = Router();
 
@@ -31,14 +31,7 @@ router.post("/login", authLimiter, async (req: Request, res: Response): Promise<
     return;
   }
 
-  const token = issueAuthToken(username);
-
-  auditLog(username, "login", "admin", "ok", { ip: req.ip });
-  res.append("Set-Cookie", buildSessionCookie(token, { secure: req.secure, maxAgeSeconds: config.sessionIdleHours * 3600 }));
-  // The web app lives on the cookie and never sees the token; scripts that send no
-  // client header get it to use as a bearer token.
-  const fromWebApp = req.get(CLIENT_HEADER) === CLIENT_HEADER_VALUE;
-  res.json({ ...(fromWebApp ? {} : { token }), expiresInHours: config.sessionIdleHours, maxHours: config.sessionMaxHours });
+  sendLoginSession(req, res, username, issueAuthToken(username));
 });
 
 router.post("/logout", requireAuth, (req: Request, res: Response): void => {

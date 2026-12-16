@@ -2,7 +2,7 @@ import { SlidersHorizontal, GitBranch, Bell, KeyRound, ShieldCheck, Shield, Plug
 
 export const SETTINGS_SECTIONS = [
   { path: "general", label: "Updates", icon: SlidersHorizontal, group: "Instance", description: "Installed version, release channel and update activity." },
-  { path: "account", label: "Account", icon: KeyRound, group: "Instance", description: "Administrator password and encryption key rotation." },
+  { path: "account", label: "Account", icon: KeyRound, group: "Instance", description: "Administrator password, passkeys and encryption key rotation." },
   { path: "access", label: "Instance access", icon: Globe, group: "Instance", description: "Manage the address and HTTPS certificate used to open the Stackport console." },
   { path: "notifications", label: "Notifications", icon: Bell, group: "Instance", description: "Email and browser push alerts, event preferences, registered browsers and delivery history." },
   { path: "github", label: "Source control", icon: GitBranch, group: "Deploy", description: "GitHub connection, deploy triggers, and delivery history." },

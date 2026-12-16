@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { Router, Request, Response } from "express";
 import bcrypt from "bcryptjs";
+import { getDatabase } from "../../../config/database";
 import { auditLog } from "../../../shared/logger";
 import { authLimiter } from "../../../application/http/rateLimiter";
 import { requireSetupAuth } from "../middleware/setup";
@@ -119,9 +120,17 @@ router.post("/recovery", requireSetupAuth("recovery"), async (req: Request, res:
 
   const previousUsername = getActiveAdminUsername();
   const passwordHash = await bcrypt.hash(parsed.password, 12);
-  markInitialized(parsed.username, passwordHash);
-  consumeCredential(credential.id);
-  invalidateAuthTokens();
+  const recovered = getDatabase().transaction(() => {
+    if (findActiveCredential("recovery")?.id !== credential.id) return false;
+    markInitialized(parsed.username, passwordHash);
+    consumeCredential(credential.id);
+    invalidateAuthTokens();
+    return true;
+  }).immediate();
+  if (!recovered) {
+    res.status(409).json({ error: "Recovery session is no longer valid." });
+    return;
+  }
   if (previousUsername) disconnectUserSockets(previousUsername, "admin-recovery");
 
   auditLog(parsed.username, "setup.recovery", "admin", "ok", { ip: req.ip });
