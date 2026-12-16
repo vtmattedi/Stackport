@@ -13,6 +13,14 @@ Use a Conventional Commit title for the change. A feature starts with `feat:`, a
 
 Keep the current version in ordinary PRs and run the normal builds and tests. The Promote workflow prepares the release PR and updates all version metadata together. The maintainer reviews and merges the PR. After it merges, CI and the upgrade suite verify the source commit before publication. Use [Stackport release operations](../../../docs/operations/releases.md) for launch, failed promotion, and withdrawal procedures.
 
+### Recover a release PR when GitHub Actions cannot open it
+
+If Promote pushed `release/next` and then reported that GitHub Actions could not create a pull request, fetch `main` and `release/next`. Confirm that the release commit's parent is current `origin/main` and that `git diff origin/main...origin/release/next` shows only the intended version metadata changes. If the branch is stale, dispatch Promote again on `main` with the original version input when one was supplied.
+
+Use an authenticated account with PR access to find or open `Release v<version>` from `release/next` into `main`. Follow `gh pr checks <number> --watch` and leave the PR open for maintainer review with auto-merge disabled. After the maintainer merges it, follow the new Promote run and verify that the GitHub Release, release catalog entry, and `stable` point to the tested release commit.
+
+## Deploying projects on Stackport
+
 Stackport deploys one GitHub repository (or a manually uploaded Compose file plus support files) as one project. It clones or stages the project, writes configured `.env` files, runs Docker Compose against the selected top-level Compose file, and joins routed services to the shared ingress network (`stackport-proxy`) under the alias `sp<project id>-<service>`, so two projects with a service of the same name never mix. Git gets a repository credential only in its environment, scoped to github.com, never on the command line, and never Stackport's own secrets. Compose runs with a minimal environment: Stackport's own settings and secrets are never visible to the project, so every `${VAR}` the Compose file interpolates must come from the project's own root `.env` (a Stackport env file) or have a default. HTTP traffic is routed through Stackport's nginx with optional Let's Encrypt certificates. Generic TCP traffic is routed through Stackport-owned TCP proxy containers without protocol inspection or TLS termination. Prepare the project so this flow is boring and repeatable.
 
 ## The one invariant that matters most
