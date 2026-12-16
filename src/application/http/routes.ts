@@ -1,5 +1,6 @@
 import { Router } from "express";
 import authRouter from "../../modules/identity/routes/auth";
+import passkeysRouter from "../../modules/identity/routes/passkeys";
 import setupRouter from "../../modules/identity/routes/setup";
 import logsRouter from "../../modules/observability/routes/logs";
 import projectsRouter from "./projects";
@@ -24,6 +25,7 @@ import scheduledBackupRouter from "./scheduledBackup";
 
 const router = Router();
 
+router.use("/auth/passkeys", passkeysRouter);
 router.use("/auth", authRouter);
 router.use("/setup", setupRouter);
 router.use("/logs", logsRouter);

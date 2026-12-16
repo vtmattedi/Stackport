@@ -1,8 +1,8 @@
 import { useState, useEffect, type FC } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { GitCommitHorizontal, Globe2, KeyRound, Lock, Rocket, Server, User } from "lucide-react";
-import { api, markSignedIn, isAuthenticated, setSetupToken, clearSetupToken } from "../api/client";
-import { ApiError } from "../api/client";
+import { browserSupportsWebAuthn, startAuthentication } from "@simplewebauthn/browser";
+import { api, ApiError, markSignedIn, isAuthenticated, setSetupToken, clearSetupToken } from "../api/client";
 import { afterLogin } from "../lib/afterLogin";
 import { StackPortBrand, StackPortWordmark } from "../logo/StackPortBrand";
 import styles from "./Login.module.scss";
@@ -28,6 +28,8 @@ const Login: FC = () => {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
+  const [passkeyAvailable, setPasskeyAvailable] = useState(false);
+  const [passkeyLoading, setPasskeyLoading] = useState(false);
 
   const [setupUsername, setSetupUsername] = useState("");
   const [setupPassword, setSetupPassword] = useState("");
@@ -43,18 +45,47 @@ const Login: FC = () => {
       .catch(() => setMode("login"));
   }, [navigate, destination]);
 
+  useEffect(() => {
+    if (mode !== "login" || !browserSupportsWebAuthn()) return;
+    let active = true;
+    void api.passkeyStatus()
+      .then(({ origin }) => { if (active) setPasskeyAvailable(origin === window.location.origin); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [mode]);
+
+  function finishLogin() {
+    markSignedIn();
+    navigate(destination, { replace: true });
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (loading || passkeyLoading) return;
     setError("");
     setLoading(true);
     try {
       await api.login(username, password);
-      markSignedIn();
-      navigate(destination, { replace: true });
+      finishLogin();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Login failed");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handlePasskeyLogin() {
+    setError("");
+    setPasskeyLoading(true);
+    try {
+      const optionsJSON = await api.passkeyLoginOptions();
+      const response = await startAuthentication({ optionsJSON });
+      await api.verifyPasskeyLogin(optionsJSON.challenge, response);
+      finishLogin();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Passkey sign-in did not complete. Try again or use your password.");
+    } finally {
+      setPasskeyLoading(false);
     }
   }
 
@@ -182,10 +213,17 @@ const Login: FC = () => {
                   required
                 />
               </div>
-              <button type="submit" className="btn btn-primary btn-full" disabled={loading}>
+              <button type="submit" className="btn btn-primary btn-full" disabled={loading || passkeyLoading}>
                 {loading ? "Logging in..." : "Login"}
               </button>
             </form>
+            {passkeyAvailable && (
+              <button type="button" className={`btn btn-full ${styles.passkeyButton}`} disabled={loading || passkeyLoading}
+                onClick={() => void handlePasskeyLogin()}>
+                <KeyRound size={14} />
+                {passkeyLoading ? "Waiting for passkey..." : "Sign in with passkey"}
+              </button>
+            )}
           </>
         )}
 

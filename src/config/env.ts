@@ -32,6 +32,8 @@ export const config = {
   // A session ends after this long without use, and in any case this long after login (S6).
   sessionIdleHours: positiveNumber(process.env["SESSION_IDLE_HOURS"], 24),
   sessionMaxHours: positiveNumber(process.env["SESSION_MAX_HOURS"], 12),
+  passkeyOrigin: (process.env["STACKPORT_PASSKEY_ORIGIN"] ?? "").trim(),
+  passkeyRpId: (process.env["STACKPORT_PASSKEY_RP_ID"] ?? "").trim().toLowerCase(),
   // Legacy override only (Phase 1.9) — installs no longer set these. The source of
   // truth is app_meta (admin_username/admin_password_hash), generated through the
   // one-time bootstrap flow (modules/identity/installation.ts). Kept optional so an install

@@ -1,3 +1,16 @@
+export interface PasskeyInfo {
+  id: number;
+  name: string;
+  rpId: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export interface PasskeySettings {
+  scope: { origin: string; rpId: string } | null;
+  passkeys: PasskeyInfo[];
+}
+
 export type DeployTrigger = "poller" | "webhook" | "manual";
 
 export interface ProjectClassification {

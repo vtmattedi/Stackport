@@ -1,5 +1,9 @@
 import type { DnsApproval, DnsChange, DnsPreview, DnsRecord, DnsZone, DomainSearchResult, HostingerConfiguration, HostingerSettings, HostingerVps, VerificationResult } from "./domainManagement";
 import type {
+  AuthenticationResponseJSON, PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON, RegistrationResponseJSON,
+} from "@simplewebauthn/browser";
+import type {
+  PasskeySettings,
   AuditLogQuery,
   RevisionPreview,
   ComposePolicyResult,
@@ -342,6 +346,26 @@ export const api = {
       { method: "POST", body: JSON.stringify({ username, password }) },
       { skipAuthRedirect: true }
     ),
+  passkeyStatus: () => request<{ origin: string | null }>("/auth/passkeys/status", {}, { skipAuthRedirect: true }),
+  passkeyLoginOptions: () => request<PublicKeyCredentialRequestOptionsJSON>(
+    "/auth/passkeys/login/options", { method: "POST" }, { skipAuthRedirect: true },
+  ),
+  verifyPasskeyLogin: (challenge: string, response: AuthenticationResponseJSON) => request<{ expiresInHours: number; maxHours: number }>(
+    "/auth/passkeys/login/verify", { method: "POST", body: JSON.stringify({ challenge, response }) }, { skipAuthRedirect: true },
+  ),
+  listPasskeys: () => request<PasskeySettings>("/auth/passkeys"),
+  passkeyRegistrationOptions: (name: string, currentPassword: string) => request<PublicKeyCredentialCreationOptionsJSON>(
+    "/auth/passkeys/register/options", { method: "POST", body: JSON.stringify({ name, currentPassword }) },
+  ),
+  verifyPasskeyRegistration: (challenge: string, response: RegistrationResponseJSON) => request<void>(
+    "/auth/passkeys/register/verify", { method: "POST", body: JSON.stringify({ challenge, response }) },
+  ),
+  renamePasskey: (id: number, name: string, currentPassword: string) => request<void>(
+    `/auth/passkeys/${id}`, { method: "PATCH", body: JSON.stringify({ name, currentPassword }) },
+  ),
+  revokePasskey: (id: number, currentPassword: string) => request<void>(
+    `/auth/passkeys/${id}`, { method: "DELETE", body: JSON.stringify({ currentPassword }) },
+  ),
   logout: () => request<void>("/auth/logout", { method: "POST" }),
 
   // Setup — bootstrap (first install) and admin-recovery share this flow. See

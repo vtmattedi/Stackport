@@ -22,6 +22,25 @@ docker logs --tail 200 stackport
 docker logs --since 1h stackport 2>&1 | grep -E '"level":(40|50)'    # warnings (40) and errors (50)
 ```
 
+## Administrator passkeys
+
+Sign in with your administrator password and open **Settings → Account → Passkeys**. Select **Add passkey**, enter a name and your current password, then follow the browser prompt to use your device or a FIDO2 security key that supports discoverable credentials and user verification. You can enroll multiple passkeys. **Sign in with passkey** appears at the configured origin once a passkey has been registered.
+
+Stackport defaults to the saved HTTPS dashboard address managed by its Nginx integration. The origin includes the scheme, hostname and any non-default port. The relying party ID (RP ID) defaults to the hostname alone.
+
+For a custom HTTPS reverse proxy, put the public browser origin in `/etc/stackport/stackport.env`. Use an origin with no trailing slash or path. Set `STACKPORT_PASSKEY_RP_ID` only if you need a stable parent domain and control its use. The RP ID must be the origin hostname or a registrable parent of it.
+
+```dotenv
+STACKPORT_PASSKEY_ORIGIN=https://admin.example.com:8443
+STACKPORT_PASSKEY_RP_ID=admin.example.com
+```
+
+Run `sudo stackport repair` to regenerate the application environment, then `sudo docker restart stackport` to load it. TLS must reach Stackport directly or be reported by a trusted reverse proxy using `X-Forwarded-Proto: https`. For local development you can explicitly set `STACKPORT_PASSKEY_ORIGIN=http://localhost:5173` with RP ID `localhost`.
+
+Before changing the dashboard hostname, confirm that you can still sign in with your password. If the RP ID changes, enroll new passkeys at the new address and revoke the old ones in Settings. If the new hostname still matches your explicitly configured RP ID, set the new exact origin and existing passkeys for that RP ID can continue to work.
+
+Revoke a lost passkey in Settings to prevent future sign-ins. Revoking a passkey leaves sessions already issued to it active until they expire or are ended. Changing the administrator password ends existing sessions and keeps registered passkeys. Completing `sudo stackport admin-recovery` as described in [administrator recovery](../../Stackport.md#32-locked-out--stackport-admin-recovery) ends existing sessions and revokes every passkey. Portable backup archives omit passkeys, so sign in with the administrator password after a restore and enroll them again.
+
 ## A project's site is down or returns 502
 
 Three commands, in this order. Each one narrows it down.

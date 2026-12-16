@@ -175,6 +175,10 @@ Root + an interactive TTY are required. Generates a fresh recovery credential (i
 
 A successful login sets the session in an httpOnly, `SameSite=Strict` cookie that scripts on the page cannot read. A session slides forward while in use (`SESSION_IDLE_HOURS`, default 24) but ends a fixed time after login (`SESSION_MAX_HOURS`, default 12). State-changing requests authenticated by the cookie must also send `X-Requested-With: stackport`; scripts can use the token from a login that sends no such header as `Authorization: Bearer`. Tokens are additionally tracked server-side (`auth_tokens` table), making them properly revocable: logout, password change, and admin-recovery all delete the relevant rows rather than just waiting for expiry.
 
+### 3.4 Passkeys
+
+The administrator can enroll multiple passkeys under **Settings → Account → Passkeys** and use any of them to start a normal browser session. Adding, renaming, and revoking a passkey requires the current administrator password. WebAuthn registration and sign-in require user verification and use a single-use challenge that expires after five minutes. Successful administrator recovery revokes all enrolled passkeys and ends existing sessions. See the [passkey operating instructions](docs/operations/runbook.md#administrator-passkeys) for origin and RP ID settings.
+
 ---
 
 ## 4. Managing StackPort itself (day to day)
