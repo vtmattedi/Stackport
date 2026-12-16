@@ -5,7 +5,7 @@ const migration: Migration = {
   name: "administrator passkeys",
   up(db) {
     db.exec(`
-      CREATE TABLE admin_passkeys (
+      CREATE TABLE IF NOT EXISTS admin_passkeys (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         credential_id TEXT NOT NULL UNIQUE,
         username TEXT NOT NULL,
@@ -17,9 +17,9 @@ const migration: Migration = {
         created_at TEXT NOT NULL,
         last_used_at TEXT
       );
-      CREATE INDEX idx_admin_passkeys_owner ON admin_passkeys (username, rp_id);
+      CREATE INDEX IF NOT EXISTS idx_admin_passkeys_owner ON admin_passkeys (username, rp_id);
 
-      CREATE TABLE passkey_challenges (
+      CREATE TABLE IF NOT EXISTS passkey_challenges (
         challenge TEXT PRIMARY KEY,
         username TEXT NOT NULL,
         origin TEXT NOT NULL,
@@ -28,11 +28,11 @@ const migration: Migration = {
         name TEXT,
         expires_at INTEGER NOT NULL
       );
-      CREATE INDEX idx_passkey_challenges_expiry ON passkey_challenges (expires_at);
-      CREATE INDEX idx_passkey_challenges_session ON passkey_challenges (session_id);
+      CREATE INDEX IF NOT EXISTS idx_passkey_challenges_expiry ON passkey_challenges (expires_at);
+      CREATE INDEX IF NOT EXISTS idx_passkey_challenges_session ON passkey_challenges (session_id);
 
       -- A recovery must revoke passkeys even while running an older release after rollback.
-      CREATE TRIGGER passkeys_after_admin_recovery
+      CREATE TRIGGER IF NOT EXISTS passkeys_after_admin_recovery
       AFTER UPDATE OF consumed_at ON setup_credentials
       WHEN NEW.kind = 'recovery' AND OLD.consumed_at IS NULL AND NEW.consumed_at IS NOT NULL
       BEGIN
