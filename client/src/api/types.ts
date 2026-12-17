@@ -1577,6 +1577,9 @@ export interface ScheduledBackupRun {
   uploadError: string | null; uploadAttempts: number; uploadRetryAt: number | null;
   uploadedAt: number | null; bucket: string | null; objectKey: string | null;
 }
+export type ProjectBackupCopyMode = "verified" | "live" | "stop" | "dump";
+export interface ProjectBackupSettings { copyMode: ProjectBackupCopyMode; dumpService: string | null; dumpCommand: string | null }
+export interface ProjectBackupSettingsView extends ProjectBackupSettings { projectId: number; projectName: string }
 export interface ScheduledBackupStatus {
   settings: BackupScheduleSettings;
   runs: ScheduledBackupRun[];

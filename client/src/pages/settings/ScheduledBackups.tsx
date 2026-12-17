@@ -14,6 +14,7 @@ import { Switch } from "../../components/ui/switch";
 import { Hint, Prose } from "../../components/ui/text";
 import { notify } from "../../lib/notify";
 import { BackupPassphrase } from "./BackupPassphrase";
+import { ProjectBackupModes } from "./ProjectBackupModes";
 
 type Save = (changes: BackupScheduleUpdate) => Promise<BackupScheduleSettings>;
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
@@ -94,7 +95,7 @@ function ScheduleForm({ schedule, configured, busy, save, reload }: {
     <form onSubmit={submit} className="rounded border border-[var(--border)] p-4">
       <Stack gap={3}>
         <CheckRow title={full ? "Configuration and project data" : "Configuration only"}
-          hint={full ? "Copies supported volumes while projects run. Plan and test database recovery using the database's own backup tools." : "Includes instance settings, project definitions, managed env files, and uploaded source."}
+          hint={full ? "Copies supported volumes while projects run, using each project's copy mode below. Use the dump mode for databases such as Postgres." : "Includes instance settings, project definitions, managed env files, and uploaded source."}
           control={<Switch aria-label={full ? "Enable full backups" : "Enable configuration backups"} checked={draft.enabled} onCheckedChange={(enabled) => setDraft({ ...draft, enabled })} />} />
         <div className="grid items-start gap-3 sm:grid-cols-2">
           <Field label="Frequency" htmlFor={`${id}-frequency`} className="sm:col-start-1"><AppSelect id={`${id}-frequency`} value={draft.weekday === null ? "daily" : "weekly"} options={[{ value: "daily", label: "Daily" }, { value: "weekly", label: "Weekly" }]}
@@ -174,6 +175,7 @@ export function ScheduledBackups() {
         <div className="grid items-start gap-3 xl:grid-cols-2">
           {settings.schedules.map((schedule) => <ScheduleForm key={schedule.scope} schedule={schedule} configured={settings.passphraseConfigured} busy={busy} save={save} reload={status.refetch} />)}
         </div>
+        <ProjectBackupModes />
         <details id="backup-encryption" className="rounded border border-border p-3" open={!settings.passphraseConfigured}>
           <summary className="cursor-pointer text-sm font-semibold">Archive encryption</summary>
           <div className="mt-3"><PassphraseForm configured={settings.passphraseConfigured} save={save} /></div>

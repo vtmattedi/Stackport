@@ -42,6 +42,7 @@ export const TABLE_TIERS: Record<string, TableTier> = {
   project_deployments: "l2",
   network_group_services: "l2",
   legacy_mount_sources: "l2",
+  project_backup_settings: "l2", // how a scheduled backup copies the project while it runs
 
   // Never — sessions and one-time credentials, queues, caches, samples, logs and delivery history.
   auth_tokens: "never",

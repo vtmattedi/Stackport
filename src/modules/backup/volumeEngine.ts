@@ -43,6 +43,8 @@ export interface FullBackupVolumeEngine extends VolumeEngine {
   stopContainers(ids: string[], signal?: AbortSignal): Promise<void>;
   startContainers(ids: string[]): Promise<void>;
   mountedVolumeNames(composeProject: string): Promise<string[]>;
+  /** Runs `command` with `sh -c` in the running container of one Compose service and writes its standard output to `file`. */
+  dumpToFile?(composeProject: string, service: string, command: string, file: string, checkWrite?: (bytes: number) => void): Promise<{ size: number }>;
 }
 
 /** Prints one NUL-separated record per entry, then each file's SHA-256, both sorted in the C locale: the same tree gives the same bytes on any host. */
@@ -213,6 +215,16 @@ export class DockerVolumeEngine implements FullBackupVolumeEngine {
     if (!ids.length) return [];
     const { stdout } = await run(["inspect", "--type", "container", "--format", '{{range .Mounts}}{{if eq .Type "volume"}}{{println .Name}}{{end}}{{end}}', ...ids]);
     return [...new Set(stdout.toString("utf8").split(/\s+/).filter(Boolean))];
+  }
+
+  async dumpToFile(composeProject: string, service: string, command: string, file: string, checkWrite?: (bytes: number) => void): Promise<{ size: number }> {
+    const { stdout } = await run(["ps", "--no-trunc", "--filter", `label=com.docker.compose.project=${composeProject}`,
+      "--filter", `label=com.docker.compose.service=${service}`, "--format", "{{.ID}}"]);
+    const id = stdout.toString("utf8").split("\n").map((line) => line.trim()).find(Boolean);
+    if (!id) throw new Error(`The service ${service} is not running, so its dump command could not run.`);
+    // The command is the project owner's own setting and runs inside their container, as the container's user, like `docker compose exec` would.
+    const result = await run(["exec", id, "sh", "-c", command], { stdoutFile: file, checkWrite, timeoutMs: this.helperTimeoutMs ?? 6 * 60 * 60 * 1000 });
+    return { size: result.size };
   }
 
   async namedVolumes(composeProject: string): Promise<{ name: string; key: string }[]> {

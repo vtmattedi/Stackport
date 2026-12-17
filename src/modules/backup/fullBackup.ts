@@ -11,7 +11,7 @@ import { rebasePath } from "../../shared/hostPath";
 import { actionRegistry, projectRepoKey } from "../actions/registry";
 import { healthChecker } from "../deployments/health";
 import { composeProject, getProjectById } from "../deployments/operations";
-import { currentVolumeRoots } from "../deployments/compose/managedVolumes";
+import { currentVolumeRoots, managedVolumesRoot } from "../deployments/compose/managedVolumes";
 import { expectedComposeProjectName } from "../projects/workspace";
 import { packageVersion } from "../maintenance/version";
 import { backupWriteGuard, backupsDir, ensureBackupSpace, restorePlanExists, scheduledBackupFile, scheduledBackupsDir, sha256Backup } from "./backupFiles";
@@ -20,6 +20,7 @@ import { fullBackupInWorker, type ProjectBackupPart } from "./backupWorkers";
 import { ensureInstanceIdentity } from "./instance";
 import { LATEST_SCHEMA_VERSION } from "./manifest";
 import { exportProject, type SourceHostname } from "./projectArchive";
+import { DUMP_DIRECTORY, projectBackupSettings, type ProjectBackupSettings } from "./projectBackupSettings";
 import { DockerVolumeEngine, reconcileBackupHelpers, type FullBackupVolumeEngine } from "./volumeEngine";
 
 /**
@@ -27,7 +28,8 @@ import { DockerVolumeEngine, reconcileBackupHelpers, type FullBackupVolumeEngine
  * restore from its dashboard. Inside it, `full.json` comes first and says what the parts are; each part is itself a sealed archive made with the same passphrase,
  * so a part can be checked and used on its own.
  *
- * Projects are copied one at a time. Scheduled runs verify staged archives online. Manual runs stop each project and record its original state so a restart can recover it.
+ * Projects are copied one at a time. Manual runs stop each project and record its original state so a restart can recover it. Scheduled runs copy a running
+ * project the way its copy mode says (projectBackupSettings.ts): online and verified, online accepting changes, after a dump, or stopped like a manual run.
  */
 
 export const FULL_FORMAT = 1;
@@ -118,6 +120,28 @@ async function giveBack(projectId: number, original: Original, engine: FullBacku
     db.prepare("UPDATE projects SET paused = ?, updated_at = ? WHERE id = ?").run(original.paused ? 1 : 0, now(), projectId);
     const restored = getProjectById(projectId);
     if (restored) healthChecker.schedule(restored);
+  }
+}
+
+/** Runs the project's dump command and keeps its output in the project's managed data directory, which the copy that follows carries. */
+async function writeDump(project: { id: number; name: string }, settings: ProjectBackupSettings, composeName: string, engine: FullBackupVolumeEngine | null, signal: AbortSignal): Promise<void> {
+  const { dumpService: service, dumpCommand: command } = settings;
+  if (!service || !command) throw new Error(`${project.name} is set to dump before its backup, but has no dump service or command.`);
+  if (!engine?.dumpToFile) throw new Error(`${project.name}'s dump needs Docker, which is not reachable from here.`);
+  const root = managedVolumesRoot(currentVolumeRoots(), project.id).container;
+  const dir = path.join(root, DUMP_DIRECTORY);
+  await fs.promises.mkdir(root, { recursive: true });
+  await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
+  const file = path.join(dir, `${service}.dump`);
+  const partial = `${file}.partial`;
+  signal.throwIfAborted();
+  try {
+    await engine.dumpToFile(composeName, service, command, partial, backupWriteGuard(dir));
+    signal.throwIfAborted();
+    await fs.promises.rename(partial, file);
+  } catch (error) {
+    await fs.promises.rm(partial, { force: true });
+    throw new Error(`The dump command for ${project.name} (service ${service}) failed: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 
@@ -254,14 +278,18 @@ async function run(id: string, final: string, passphrase: string, engine: FullBa
       const project = getProjectById(entry.id);
       if (!project) continue;
       const partPath = path.join(dir, `project-${project.id}.spbackup`);
-      const copyProject = async (mountedVolumeNames: string[], online: boolean) => {
+      const settings = projectBackupSettings(db, project.id);
+      /** `false` copies a stopped project; `verified` and `live` copy a running one, failing on changes or accepting them. */
+      const copyProject = async (mountedVolumeNames: string[], copy: false | "verified" | "live") => {
         signal.throwIfAborted();
+        const online = copy !== false;
+        const acceptOnlineChanges = copy === "live";
         if (!(engine instanceof DockerVolumeEngine)) {
-          return exportProject({ projectId: project.id, outPath: partPath, passphrase, engine, db, mountedVolumeNames, checkWrite, allowRunning: online, verifyOnlineCopy: online });
+          return exportProject({ projectId: project.id, outPath: partPath, passphrase, engine, db, mountedVolumeNames, checkWrite, allowRunning: online, verifyOnlineCopy: online, acceptOnlineChanges });
         }
         try {
           const manifest = await fullBackupInWorker({ kind: "project", file: partPath, database: db.name, passphrase, guard: !!scheduled,
-            image: engine.image, operation: id, projectId: project.id, online, mountedVolumeNames, roots: currentVolumeRoots(), deployRoot: config.deployRoot }, signal);
+            image: engine.image, operation: id, projectId: project.id, online, acceptOnlineChanges, mountedVolumeNames, roots: currentVolumeRoots(), deployRoot: config.deployRoot }, signal);
           if (!manifest) throw new Error("The project backup worker returned no manifest.");
           return manifest;
         } catch (error) {
@@ -286,10 +314,21 @@ async function run(id: string, final: string, passphrase: string, engine: FullBa
             const mountedVolumeNames = engine ? await engine.mountedVolumeNames(composeName) : [];
             signal.throwIfAborted();
             original = { wasRunning: containerIds.length > 0, paused: getProjectById(project.id)?.paused ?? project.paused, containerIds };
-            if (scheduled) {
+            // A scheduled run copies running projects online unless the project asks to be stopped for the copy; a manual run always stops them.
+            if (scheduled && !(original.wasRunning && settings.copyMode === "stop")) {
               if (scheduled.windowEndsAt && Date.now() >= scheduled.windowEndsAt) throw new Error("The backup window ended before all projects could be copied.");
-              step(id, `Project ${index + 1} of ${rows.length}: ${project.name} (online copy)`, db);
-              resolve(await copyProject(mountedVolumeNames, original.wasRunning));
+              if (!original.wasRunning) {
+                step(id, `Project ${index + 1} of ${rows.length}: ${project.name}`, db);
+                resolve(await copyProject(mountedVolumeNames, false));
+                return { ok: true, output: "backed up" };
+              }
+              if (settings.copyMode === "dump") {
+                step(id, `Project ${index + 1} of ${rows.length}: ${project.name} (dumping ${settings.dumpService ?? "the database"})`, db);
+                await writeDump(project, settings, composeName, engine, signal);
+              }
+              const copy = settings.copyMode === "verified" ? "verified" : "live";
+              step(id, `Project ${index + 1} of ${rows.length}: ${project.name} (${copy === "verified" ? "online copy" : "online copy, changes accepted"})`, db);
+              resolve(await copyProject(mountedVolumeNames, copy));
               return { ok: true, output: "backed up online" };
             }
             step(id, `Project ${index + 1} of ${rows.length}: ${project.name}${original.wasRunning ? " (stopped while it is copied)" : ""}`, db);
@@ -332,7 +371,9 @@ async function run(id: string, final: string, passphrase: string, engine: FullBa
         name: `parts/project-${project.id}.spbackup`, size: fs.statSync(partPath).size, sha256: await sha256Backup(partPath, signal),
         id: project.id, projectName: project.name, wasRunning: original.wasRunning, paused: original.paused, digest: manifest.digest, hostnames: manifest.hostnames, auth: authOf(project.id, db),
         storageNotes: [
-          ...(manifest.onlineCopy && manifest.content.volumes?.length ? ["Project volumes were copied online and the staged files were verified. Check application data consistency before starting the restored project."] : []),
+          ...(manifest.onlineCopy && manifest.content.volumes?.length ? [manifest.onlineChangesAccepted
+            ? "Project volumes were copied while the project was running, and changes made during the copy were accepted. A database may need its own recovery: if the project has a dump in its .stackport-dumps directory, restore from it."
+            : "Project volumes were copied online and the staged files were verified. Check application data consistency before starting the restored project."] : []),
           ...(manifest.content.volumes ?? []).flatMap((volume) => volume.nameSuffix === undefined ? [] :
             [`Volume "${volume.key}" is restored with the new project's Compose prefix and suffix "_${volume.nameSuffix}". If its Compose file uses a literal name, update it to the restored volume's name before starting the project.`]),
         ],

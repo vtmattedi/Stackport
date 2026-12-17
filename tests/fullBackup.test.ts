@@ -23,6 +23,7 @@ import { ScheduledBackupWorker } from "../src/modules/backup/scheduledBackups";
 import { backupRun, queueBackupNow } from "../src/modules/backup/scheduledRuns";
 import { saveBackupSettings } from "../src/modules/backup/scheduledSettings";
 import { setInstanceName } from "../src/modules/backup/instance";
+import { DUMP_DIRECTORY, saveProjectBackupSettings } from "../src/modules/backup/projectBackupSettings";
 import { actionRegistry, projectRepoKey } from "../src/modules/actions/registry";
 import { emitProjectDeploy } from "../src/application/realtime";
 
@@ -46,6 +47,7 @@ class FakeDocker implements FullBackupVolumeEngine {
   async importTar(source: VolumeSource, file: string): Promise<void> { this.volumes.set(this.key(source), JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, string>); }
   async treeDigest(source: VolumeSource): Promise<string> { return crypto.createHash("sha256").update(JSON.stringify(this.volumes.get(this.key(source)) ?? {})).digest("hex"); }
   stagedTreeDigest?: FullBackupVolumeEngine["stagedTreeDigest"];
+  dumpToFile?: FullBackupVolumeEngine["dumpToFile"];
   async remove(source: VolumeSource): Promise<void> { this.volumes.delete(this.key(source)); }
 }
 
@@ -142,6 +144,113 @@ test("a scheduled full backup rejects a staged volume mismatch even when the liv
     assert.equal(fs.existsSync(scheduledBackupFile("full", job.id)), false);
     assert.deepEqual([...docker.running], [composeName]);
   } finally { await worker.stop(); }
+});
+
+async function scheduledRun(db: Parameters<typeof startFullBackup>[1]) {
+  const job = await startFullBackup(PASS, db, { id: crypto.randomUUID(), windowEndsAt: null });
+  try {
+    return await until(() => {
+      const progress = getFullBackup(job.id, db);
+      return progress?.state !== "running" ? progress : null;
+    }, "the scheduled backup");
+  } finally { await stopFullBackups(); }
+}
+
+async function runningProject(name: string) {
+  const { getDatabase } = await import("../src/config/database");
+  {
+    const db = getDatabase();
+    const id = Number(db.prepare("INSERT INTO projects (name, source_type) VALUES (?, 'github')").run(name).lastInsertRowid);
+    const roots = currentVolumeRoots();
+    fs.mkdirSync(`${roots.containerDataRoot}/volumes/${id}`, { recursive: true });
+    const bind = `bind:${managedVolumesRoot(roots, id).host}`;
+    docker.volumes.set(bind, { database: "before" });
+    const composeName = expectedComposeProjectName({ id, name });
+    docker.running.add(composeName);
+    return { db, id, bind, composeName };
+  }
+}
+
+test("a scheduled backup in live mode keeps changes made during the copy and records what it archived", async () => {
+  const { db, id, bind, composeName } = await runningProject("Broker");
+  saveProjectBackupSettings(db, id, { copyMode: "live" });
+  docker.stopContainers = async () => assert.fail("Live mode keeps the project running");
+  const staged: string[] = [];
+  docker.stagedTreeDigest = async (_target, file, checkWrite) => {
+    const body = fs.readFileSync(file);
+    checkWrite(body.length);
+    staged.push(body.toString());
+    return crypto.createHash("sha256").update(body).digest("hex");
+  };
+  const exportTar = docker.exportTar.bind(docker);
+  let strict: boolean | undefined;
+  docker.exportTar = async (source, file, checkWrite, options) => {
+    strict = options?.strict;
+    docker.volumes.set(bind, { database: "changed during capture" });
+    const archived = await exportTar(source, file, checkWrite, options);
+    docker.volumes.set(bind, { database: "changed again" });
+    return archived;
+  };
+  const done = await scheduledRun(db);
+  assert.equal(done.state, "done", done.error ?? "");
+  assert.equal(strict, false, "tar may report a file that changed while it was read");
+  assert.deepEqual(staged.map((body) => JSON.parse(body) as unknown), [{ database: "changed during capture" }]);
+  assert.ok(done.steps.some((entry) => /changes accepted/.test(entry.text)));
+  assert.deepEqual([...docker.running], [composeName]);
+});
+
+test("a scheduled backup in stop mode stops the project for the copy and starts it again", async () => {
+  const { db, id, composeName } = await runningProject("Ledger");
+  saveProjectBackupSettings(db, id, { copyMode: "stop" });
+  let stopped = 0;
+  const stop = docker.stopContainers.bind(docker);
+  docker.stopContainers = async (ids) => { stopped += 1; return stop(ids); };
+  docker.stagedTreeDigest = async () => assert.fail("A stopped project is copied directly");
+  const done = await scheduledRun(db);
+  assert.equal(done.state, "done", done.error ?? "");
+  assert.equal(stopped, 1);
+  assert.ok(done.steps.some((entry) => /stopped while it is copied/.test(entry.text)));
+  assert.deepEqual([...docker.running], [composeName]);
+  assert.equal(getProjectById(id)?.paused, false);
+});
+
+test("a scheduled backup in dump mode runs the dump in the service first and keeps it with the project's data", async () => {
+  const { db, id, composeName } = await runningProject("Orders");
+  saveProjectBackupSettings(db, id, { copyMode: "dump", dumpService: "db", dumpCommand: "pg_dump app" });
+  const calls: string[][] = [];
+  let order = "";
+  docker.dumpToFile = async (project, service, command, file) => {
+    calls.push([project, service, command]);
+    order += "dump,";
+    fs.writeFileSync(file, "dump bytes");
+    return { size: 10 };
+  };
+  const exportTar = docker.exportTar.bind(docker);
+  docker.exportTar = async (...args) => { order += "copy,"; return exportTar(...args); };
+  docker.stagedTreeDigest = async (_target, file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+  docker.stopContainers = async () => assert.fail("Dump mode keeps the project running");
+  const done = await scheduledRun(db);
+  assert.equal(done.state, "done", done.error ?? "");
+  assert.deepEqual(calls, [[composeName, "db", "pg_dump app"]]);
+  assert.equal(order, "dump,copy,");
+  const dump = path.join(managedVolumesRoot(currentVolumeRoots(), id).container, DUMP_DIRECTORY, "db.dump");
+  assert.equal(fs.readFileSync(dump, "utf8"), "dump bytes");
+  assert.equal(fs.existsSync(`${dump}.partial`), false);
+});
+
+test("a failed dump fails the scheduled backup and leaves no partial dump", async () => {
+  const { db, id, composeName } = await runningProject("Billing");
+  saveProjectBackupSettings(db, id, { copyMode: "dump", dumpService: "db", dumpCommand: "pg_dump app" });
+  docker.dumpToFile = async (_project, _service, _command, file) => {
+    fs.writeFileSync(file, "half a dump");
+    throw new Error("pg_dump: connection refused");
+  };
+  const failed = await scheduledRun(db);
+  assert.equal(failed.state, "failed");
+  assert.match(failed.error ?? "", /dump command for Billing \(service db\) failed: pg_dump: connection refused/);
+  const dir = path.join(managedVolumesRoot(currentVolumeRoots(), id).container, DUMP_DIRECTORY);
+  assert.deepEqual(fs.readdirSync(dir), []);
+  assert.deepEqual([...docker.running], [composeName]);
 });
 
 test("cancelling a full backup stops its subprocess, clears staging, and permits retries", async () => {

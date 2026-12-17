@@ -97,6 +97,8 @@ import type {
   ScheduledBackupScope,
   ScheduledBackupRun,
   ScheduledBackupStatus,
+  ProjectBackupSettings,
+  ProjectBackupSettingsView,
   RestorePreview,
   RestoreStatus,
   LocalBackupSource,
@@ -772,6 +774,9 @@ export const api = {
   getScheduledBackups: () => request<ScheduledBackupStatus>("/backup/scheduled"),
   updateBackupSchedule: (settings: BackupScheduleUpdate) =>
     request<BackupScheduleSettings>("/backup/scheduled/settings", { method: "PATCH", body: JSON.stringify(settings) }),
+  getProjectBackupSettings: () => request<{ projects: ProjectBackupSettingsView[]; postgresDumpCommand: string }>("/backup/scheduled/projects"),
+  saveProjectBackupSettings: (projectId: number, settings: ProjectBackupSettings) =>
+    request<ProjectBackupSettingsView>(`/backup/scheduled/projects/${projectId}`, { method: "PUT", body: JSON.stringify(settings) }),
   runScheduledBackup: (scope: ScheduledBackupScope) =>
     request<ScheduledBackupRun>("/backup/scheduled/run", { method: "POST", body: JSON.stringify({ scope }) }),
   testBackupDestination: (provider: string, destination: BackupDestination) =>
