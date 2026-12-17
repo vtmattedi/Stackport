@@ -15,6 +15,7 @@ import { Hint, Prose } from "../../components/ui/text";
 import { notify } from "../../lib/notify";
 import { BackupPassphrase } from "./BackupPassphrase";
 import { ProjectBackupModes } from "./ProjectBackupModes";
+import { ProjectBackups } from "./ProjectBackups";
 
 type Save = (changes: BackupScheduleUpdate) => Promise<BackupScheduleSettings>;
 const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
@@ -145,6 +146,7 @@ export function ScheduledBackupHistory({ runs, reload }: { runs: ScheduledBackup
               <Button variant="outline" size="sm" disabled={retrying === run.id} onClick={() => void retry(run.id)}>Retry upload</Button>}
           </div>
           {run.archiveError && <div className="mt-2 text-[var(--danger)]">{run.archiveError}</div>}
+          {run.archiveWarning && <div className="mt-2 text-[var(--danger)]">{run.archiveWarning}</div>}
           {run.uploadError && <div className="mt-2 text-[var(--danger)]">{run.uploadError}{run.uploadRetryAt ? ` Next retry ${date(run.uploadRetryAt)}.` : ""}</div>}
           {run.uploadState === "done" && run.objectKey && <Hint>Restore from B2 using <code className="break-all">{run.bucket}/{run.objectKey}</code>.</Hint>}
         </li>
@@ -176,6 +178,7 @@ export function ScheduledBackups() {
           {settings.schedules.map((schedule) => <ScheduleForm key={schedule.scope} schedule={schedule} configured={settings.passphraseConfigured} busy={busy} save={save} reload={status.refetch} />)}
         </div>
         <ProjectBackupModes />
+        <ProjectBackups configured={settings.passphraseConfigured} />
         <details id="backup-encryption" className="rounded border border-border p-3" open={!settings.passphraseConfigured}>
           <summary className="cursor-pointer text-sm font-semibold">Archive encryption</summary>
           <div className="mt-3"><PassphraseForm configured={settings.passphraseConfigured} save={save} /></div>

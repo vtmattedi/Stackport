@@ -77,6 +77,8 @@ export const TABLE_TIERS: Record<string, TableTier> = {
   scheduled_backup_settings: "never",
   backup_schedules: "never",
   scheduled_backup_runs: "never",
+  project_backup_schedules: "never", // like backup_schedules: a restored instance starts with schedules off
+  project_backup_runs: "never",
   hostinger_quota_alerts: "never",
 };
 

@@ -1572,7 +1572,7 @@ export interface BackupScheduleUpdate {
 export interface ScheduledBackupRun {
   id: string; scope: ScheduledBackupScope; scheduledFor: number | null; createdAt: number;
   finishedAt: number | null; archiveState: "queued" | "running" | "done" | "failed" | "missed" | "canceled";
-  archiveError: string | null; size: number | null; sha256: string | null; localAvailable: boolean;
+  archiveError: string | null; archiveWarning: string | null; size: number | null; sha256: string | null; localAvailable: boolean;
   uploadState: "disabled" | "pending" | "uploading" | "retrying" | "done" | "failed";
   uploadError: string | null; uploadAttempts: number; uploadRetryAt: number | null;
   uploadedAt: number | null; bucket: string | null; objectKey: string | null;
@@ -1580,6 +1580,16 @@ export interface ScheduledBackupRun {
 export type ProjectBackupCopyMode = "verified" | "live" | "stop" | "dump";
 export interface ProjectBackupSettings { copyMode: ProjectBackupCopyMode; dumpService: string | null; dumpCommand: string | null }
 export interface ProjectBackupSettingsView extends ProjectBackupSettings { projectId: number; projectName: string }
+export interface ProjectBackupScheduleInput { enabled: boolean; timeUtc: string; weekday: number | null; keepCount: number }
+export interface ProjectBackupSchedule extends ProjectBackupScheduleInput { projectId: number; projectName: string; nextRun: number | null }
+export interface ProjectBackupRun {
+  id: string; projectId: number; projectName: string; scheduledFor: number | null; createdAt: number; finishedAt: number | null;
+  archiveState: ScheduledBackupRun["archiveState"]; archiveError: string | null; size: number | null; localAvailable: boolean;
+  uploadState: ScheduledBackupRun["uploadState"]; uploadError: string | null; uploadRetryAt: number | null; uploadedAt: number | null;
+  bucket: string | null; objectKey: string | null;
+  restoreState: "running" | "done" | "failed" | null; restoreError: string | null; restoredProjectId: number | null; restoredName: string | null;
+}
+export interface ProjectBackupStatus { schedules: ProjectBackupSchedule[]; runs: ProjectBackupRun[] }
 export interface ScheduledBackupStatus {
   settings: BackupScheduleSettings;
   runs: ScheduledBackupRun[];
