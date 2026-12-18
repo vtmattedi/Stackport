@@ -16,6 +16,13 @@ export const scheduledBackupName = (scope: ScheduledBackupScope, id: string): st
 };
 export const scheduledBackupFile = (scope: ScheduledBackupScope, id: string): string =>
   path.join(scheduledBackupsDir(), scheduledBackupName(scope, id));
+/** A project's own scheduled archive. It is a project archive, the same kind a full archive carries for each project. */
+export const projectBackupName = (projectId: number, id: string): string => {
+  if (!BACKUP_ID.test(id) || !Number.isSafeInteger(projectId) || projectId <= 0) throw new Error("Invalid backup ID.");
+  return `stackport-project-${projectId}-${id}.spbackup`;
+};
+export const projectBackupFile = (projectId: number, id: string): string =>
+  path.join(scheduledBackupsDir(), projectBackupName(projectId, id));
 
 export async function sha256Backup(file: string, signal?: AbortSignal): Promise<string> {
   const hash = createHash("sha256");
