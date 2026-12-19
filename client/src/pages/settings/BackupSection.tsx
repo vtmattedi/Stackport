@@ -65,7 +65,7 @@ function BackupNow({ showArchives }: { showArchives: () => void }) {
     <section className="card mb-0!" aria-labelledby="backup-now-heading">
       <h2 id="backup-now-heading" className="card-title"><Archive size={13} />Create a full backup</h2>
       <Stack gap={4}>
-        <Prose>Creates one encrypted archive with instance settings, secrets, project files, and supported volume data. Each running project stops briefly while Stackport copies its data, then starts again.</Prose>
+        <Prose>Creates one encrypted archive with instance settings, secrets, project files, and supported volume data. Running projects keep running: each is copied from a snapshot, pausing it only for a moment at the end, unless its copy mode says otherwise.</Prose>
         {running ? <p role="status" className="text-sm">A full backup is running. Open Archives to follow its progress or cancel it.</p> : (
           <form className="grid gap-3" onSubmit={(event) => void start(event)}>
             <BackupPassphrase value={passphrase} onChange={setPassphrase} repeat={{ value: repeat, onChange: setRepeat }} />

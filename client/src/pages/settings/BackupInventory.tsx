@@ -79,7 +79,7 @@ export function BackupOverview() {
                 : "Scheduled backups are stored on this instance."}</Hint>
           <p className="text-sm">{restoreState}</p>
           {!settings.passphraseConfigured && <Hint>Set an archive passphrase under Schedules to enable automatic backups.</Hint>}
-          {recoveringProjects && <Alert variant="destructive"><TriangleAlert size={14} /><AlertDescription>Stackport is recovering projects stopped during a backup.</AlertDescription></Alert>}
+          {recoveringProjects && <Alert variant="destructive"><TriangleAlert size={14} /><AlertDescription>Stackport is giving back projects a backup paused or stopped.</AlertDescription></Alert>}
           {lastFailure && <Alert><TriangleAlert size={14} /><AlertDescription>{scopeLabel[lastFailure.scope]} backup on {date(lastFailure.createdAt)} reported {lastFailure.archiveState === "missed" ? "a missed window" : lastFailure.archiveState === "failed" ? "an archive failure" : "an upload failure"}. See Archives for details.</AlertDescription></Alert>}
         </Stack>
       </section>
@@ -124,6 +124,7 @@ export function BackupArchives() {
                       : <Button type="button" variant="ghost" size="sm" onClick={() => void remove(backup.id)}><Trash2 size={13} />Delete backup</Button>}
                   </div>
                   {backup.error && <Alert variant="destructive" className="mt-2"><AlertDescription>{backup.error}</AlertDescription></Alert>}
+                  {backup.warning && <Alert className="mt-2"><TriangleAlert size={14} /><AlertDescription>{backup.warning}</AlertDescription></Alert>}
                   {backup.steps.length > 0 && <details className="mt-2 text-xs">
                     <summary className="cursor-pointer">Archive log</summary>
                     <ol className="mt-1 list-decimal pl-5 text-[var(--dim)]">{backup.steps.map((step, index) => <li key={index}>{step.text}</li>)}</ol>

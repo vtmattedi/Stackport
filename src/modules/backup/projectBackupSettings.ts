@@ -2,15 +2,18 @@ import type Database from "better-sqlite3";
 import { z } from "zod";
 
 /**
- * How a scheduled backup copies a project whose containers are running. A project that is not running is always copied as it is.
+ * How a backup copies a project whose containers are running. A project that is not running is always copied as it is. Manual, scheduled and per-project
+ * backups all follow this setting.
  *
- * - `verified`: copy online and fail if the data changed during the copy (the default, and what older releases did).
- * - `live`: copy online and accept changes. The archive records what was actually copied, so a restore still verifies the archive, but a database that was
- *   writing may need its own crash recovery.
- * - `stop`: stop the project's containers for the copy and start them again, like a manual full backup does.
- * - `dump`: run a command in one service first (for example `pg_dump`) and keep its output with the project's data, then copy like `live`.
+ * - `snapshot`: the default. Copy while the project runs, then pause its containers only for a last, short catch-up copy and resume them, so every volume is
+ *   archived as it was at one moment (crash-consistent, like a filesystem snapshot). Nothing is stopped or restarted.
+ * - `dump`: run a command in one service first (for example `pg_dump`) and keep its output with the project's data, then take a snapshot.
+ * - `live`: copy online and accept changes, never pausing. The archive records what was actually copied, but files may be from different moments.
+ * - `verified`: copy online and fail if the data changed during the copy (what older releases did).
+ * - `stop`: stop the project's containers for the copy and start them again. Only when the project owner chooses it.
  */
-export const COPY_MODES = ["verified", "live", "stop", "dump"] as const;
+export const COPY_MODES = ["snapshot", "dump", "live", "verified", "stop"] as const;
+export const DEFAULT_COPY_MODE = "snapshot";
 export type CopyMode = typeof COPY_MODES[number];
 
 export interface ProjectBackupSettings { copyMode: CopyMode; dumpService: string | null; dumpCommand: string | null }
@@ -45,8 +48,8 @@ export type ProjectBackupSettingsInput = z.infer<typeof projectBackupSettingsInp
 interface Row { copy_mode: CopyMode; dump_service: string | null; dump_command: string | null }
 
 export function projectBackupSettings(db: Database.Database, projectId: number): ProjectBackupSettings {
-  const row = db.prepare("SELECT copy_mode, dump_service, dump_command FROM project_backup_settings WHERE project_id = ?").get(projectId) as Row | undefined;
-  if (!row || !COPY_MODES.includes(row.copy_mode)) return { copyMode: "verified", dumpService: null, dumpCommand: null };
+  const row = db.prepare("SELECT copy_mode, dump_service, dump_command FROM project_backup_copy_modes WHERE project_id = ?").get(projectId) as Row | undefined;
+  if (!row || !COPY_MODES.includes(row.copy_mode)) return { copyMode: DEFAULT_COPY_MODE, dumpService: null, dumpCommand: null };
   return { copyMode: row.copy_mode, dumpService: row.dump_service, dumpCommand: row.dump_command };
 }
 
@@ -64,7 +67,7 @@ export function parseProjectBackupSettings(body: unknown): ProjectBackupSettings
 export function saveProjectBackupSettings(db: Database.Database, projectId: number, input: ProjectBackupSettingsInput, at: Date = new Date()): ProjectBackupSettingsView {
   const project = db.prepare("SELECT id, name FROM projects WHERE id = ?").get(projectId) as { id: number; name: string } | undefined;
   if (!project) throw new ProjectBackupSettingsError(404, "The project does not exist.");
-  db.prepare(`INSERT INTO project_backup_settings (project_id, copy_mode, dump_service, dump_command, updated_at) VALUES (?, ?, ?, ?, ?)
+  db.prepare(`INSERT INTO project_backup_copy_modes (project_id, copy_mode, dump_service, dump_command, updated_at) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(project_id) DO UPDATE SET copy_mode = excluded.copy_mode, dump_service = excluded.dump_service, dump_command = excluded.dump_command, updated_at = excluded.updated_at`)
     .run(projectId, input.copyMode, input.dumpService || null, input.dumpCommand || null, at.toISOString());
   return { projectId: project.id, projectName: project.name, ...projectBackupSettings(db, projectId) };
