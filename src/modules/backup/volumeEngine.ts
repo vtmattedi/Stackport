@@ -329,20 +329,20 @@ export class DockerVolumeEngine implements FullBackupVolumeEngine {
    * Each item's levels are kept in `scratch/<index>`; its final tar is written to the item's `file`, and the digest returned is the tree of what that tar holds.
    */
   async snapshotTars(items: { source: VolumeSource; file: string }[], scratch: { container: string; host: string }, hooks: SnapshotHooks, checkWrite?: (bytes: number) => void): Promise<SnapshotResult> {
-    const dirs = items.map((_, index) => ({ container: path.join(scratch.container, String(index)), host: path.posix.join(scratch.host, String(index)) }));
-    for (const dir of dirs) fs.mkdirSync(dir.container, { recursive: true, mode: 0o700 });
-    const level = (index: number, n: number, timeoutMs?: number) => this.helper(items[index].source, true, SNAPSHOT_LEVEL,
-      { work: dirs[index].host, stdoutFile: path.join(dirs[index].container, `level-${n}.tar`), checkWrite, collect: false, ...(timeoutMs ? { timeoutMs } : {}) });
-    for (let n = 0; n < 2; n += 1) for (const index of items.keys()) await level(index, n);
+    const copies = items.map((item, index) => ({ ...item, container: path.join(scratch.container, String(index)), host: path.posix.join(scratch.host, String(index)) }));
+    for (const copy of copies) fs.mkdirSync(copy.container, { recursive: true, mode: 0o700 });
+    const level = (copy: typeof copies[number], n: number, timeoutMs?: number) => this.helper(copy.source, true, SNAPSHOT_LEVEL,
+      { work: copy.host, stdoutFile: path.join(copy.container, `level-${n}.tar`), checkWrite, collect: false, ...(timeoutMs ? { timeoutMs } : {}) });
+    for (const n of [0, 1]) for (const copy of copies) await level(copy, n);
     let pausedMs = 0;
     const started = Date.now();
     try {
       await hooks.freeze();
       const deadline = Date.now() + hooks.maxFreezeMs;
-      for (const index of items.keys()) {
+      for (const copy of copies) {
         const left = deadline - Date.now();
         if (left <= 0) throw new SnapshotTimeout("timed out");
-        try { await level(index, 2, left); }
+        try { await level(copy, 2, left); }
         catch (error) { throw Date.now() >= deadline ? new SnapshotTimeout(String(error)) : error; }
       }
     } finally {
@@ -350,10 +350,10 @@ export class DockerVolumeEngine implements FullBackupVolumeEngine {
       pausedMs = Date.now() - started;
     }
     const trees: string[] = [];
-    for (const [index, item] of items.entries()) {
-      const tree: VolumeSource = { kind: "bind", hostPath: path.posix.join(dirs[index].host, "tree") };
+    for (const copy of copies) {
+      const tree: VolumeSource = { kind: "bind", hostPath: path.posix.join(copy.host, "tree") };
       try {
-        await this.helper({ kind: "bind", hostPath: dirs[index].host }, false, SNAPSHOT_ASSEMBLE, { stdoutFile: item.file, checkWrite, collect: false });
+        await this.helper({ kind: "bind", hostPath: copy.host }, false, SNAPSHOT_ASSEMBLE, { stdoutFile: copy.file, checkWrite, collect: false });
         trees.push(await this.treeDigest(tree));
       } finally { await this.remove(tree); }
     }
