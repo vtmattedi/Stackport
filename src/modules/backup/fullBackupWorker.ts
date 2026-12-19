@@ -31,9 +31,9 @@ async function run(work: FullBackupWork): Promise<ProjectBackupPart | null> {
       const engine = new DockerVolumeEngine(work.image, work.operation);
       const part = await exportProject({
         projectId: work.projectId, outPath: work.file, passphrase: work.passphrase, db, engine, roots: work.roots, deployRoot: work.deployRoot,
-        mountedVolumeNames: work.mountedVolumeNames, allowRunning: work.online, verifyOnlineCopy: work.online, checkWrite,
+        mountedVolumeNames: work.mountedVolumeNames, allowRunning: work.online, verifyOnlineCopy: work.online, acceptOnlineChanges: work.online && !!work.acceptOnlineChanges, checkWrite,
       });
-      return { digest: part.digest, hostnames: part.hostnames, onlineCopy: part.onlineCopy, content: { volumes: part.content.volumes } };
+      return { digest: part.digest, hostnames: part.hostnames, onlineCopy: part.onlineCopy, onlineChangesAccepted: part.onlineChangesAccepted, content: { volumes: part.content.volumes } };
     }
   } finally { db.close(); }
 }

@@ -58,6 +58,14 @@ export function systemUpdateFailedEvent(operationId: string, outcome: "failed" |
     url: "/settings/general", createdAt: new Date().toISOString() };
 }
 
+/** A scheduled full backup finished without some projects. The archive is usable; the skipped projects have no copy in it. */
+export function backupPartialEvent(id: string): StackportNotification {
+  return { eventKey: `backup_failed:${id}:partial`, type: "backup_failed", severity: "warning",
+    title: "Scheduled backup skipped some projects",
+    body: "The backup finished, but one or more projects could not be copied. Open Settings → Backup for details.",
+    url: "/settings/backup", createdAt: new Date().toISOString() };
+}
+
 export function backupFailedEvent(id: string, stage: "archive" | "upload"): StackportNotification {
   return { eventKey: `backup_failed:${id}:${stage}`, type: "backup_failed", severity: "error",
     title: stage === "archive" ? "Scheduled backup failed" : "Offsite backup upload failed",

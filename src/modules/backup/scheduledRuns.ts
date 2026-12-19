@@ -10,7 +10,7 @@ type UploadState = "disabled" | "pending" | "uploading" | "retrying" | "done" | 
 
 export interface BackupRun {
   id: string; scope: ScheduledBackupScope; scheduled_for: number | null; window_ends_at: number | null;
-  created_at: number; finished_at: number | null; archive_state: ArchiveState; archive_error: string | null;
+  created_at: number; finished_at: number | null; archive_state: ArchiveState; archive_error: string | null; archive_warning?: string | null;
   size: number | null; sha256: string | null; pruned_at: number | null;
   upload_state: UploadState; upload_error: string | null; upload_attempts: number; upload_retry_at: number | null; uploaded_at: number | null;
   remote_bucket: string | null; remote_key: string | null;
@@ -18,7 +18,7 @@ export interface BackupRun {
 }
 interface BackupRunView {
   id: string; scope: ScheduledBackupScope; scheduledFor: number | null; createdAt: number; finishedAt: number | null;
-  archiveState: ArchiveState; archiveError: string | null; size: number | null; sha256: string | null; localAvailable: boolean;
+  archiveState: ArchiveState; archiveError: string | null; archiveWarning: string | null; size: number | null; sha256: string | null; localAvailable: boolean;
   uploadState: UploadState; uploadError: string | null; uploadAttempts: number; uploadRetryAt: number | null;
   uploadedAt: number | null; bucket: string | null; objectKey: string | null;
 }
@@ -109,7 +109,7 @@ export function retryBackupUpload(db: Database.Database, id: string): void {
 export function backupRunView(run: BackupRun): BackupRunView {
   return {
     id: run.id, scope: run.scope, scheduledFor: run.scheduled_for, createdAt: run.created_at,
-    finishedAt: run.finished_at, archiveState: run.archive_state, archiveError: run.archive_error,
+    finishedAt: run.finished_at, archiveState: run.archive_state, archiveError: run.archive_error, archiveWarning: run.archive_warning ?? null,
     size: run.size, sha256: run.sha256, localAvailable: run.archive_state === "done" && run.pruned_at === null,
     uploadState: run.upload_state, uploadError: run.upload_error, uploadAttempts: run.upload_attempts,
     uploadRetryAt: run.upload_retry_at, uploadedAt: run.uploaded_at, bucket: run.remote_bucket, objectKey: run.remote_key,

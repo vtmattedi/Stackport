@@ -12,6 +12,13 @@ A job on the instance being copied. Projects are copied **one at a time** under 
 
 Scheduled full backups keep services online. Stackport rejects tar warnings about changing files and extracts each staged tar into a temporary directory on the backup filesystem, with free-space checks during extraction. The extracted tree must match the source digests taken before and after capture. Restore checks the imported volume against the recorded digest. Online files can still reflect different moments, so recovery pauses these projects for application review. After local archive verification, the scheduled worker can upload the encrypted archive to B2.
 
+Each project chooses how a scheduled run copies it while it runs (Settings > Backup > Schedules > Project copy modes, stored in `project_backup_settings`; no row means `verified`). A project that is not running is always copied as it is, and manual full backups always stop projects.
+
+- `verified`: the online copy described above. Any change during the copy fails the run.
+- `live`: the same staged extraction, but changes are accepted. tar warnings about changing files are tolerated, and each volume records the digest of the staged tree, so the archive still verifies on restore. The manifest sets `onlineChangesAccepted`, and restore warns that a database may need its own recovery.
+- `dump`: runs the project's dump command with `sh -c` in the running container of the chosen Compose service (`docker exec`), writes its standard output to `.stackport-dumps/<service>.dump` in the project's managed data directory, then copies like `live`. For Postgres the suggested command is `pg_dump --format=custom`; restore it with `pg_restore`.
+- `stop`: stops the project's containers for the copy and starts them again, with the same recovery records as a manual run.
+
 Full backups copy instance and project data and seal the archive in a subprocess. The server records progress, owns project locks, and returns stopped projects to their prior state after cancellation or a restart. Cancel a running manual backup from Settings → Backup. The Docker volume helpers are named and labeled so cancellation can remove the helpers for one operation, and startup removes abandoned helpers for the installation.
 
 Stackport records the IDs of the running containers and restarts those same containers after copying. Their existing images and environment are preserved, and services that were already stopped stay stopped. The project's original pause flag is restored even when a container fails to restart. A failed recovery stops the backup and keeps its recovery record for the monitor to retry under the project's action slot. A new backup and deletion of that record are refused until recovery succeeds.
