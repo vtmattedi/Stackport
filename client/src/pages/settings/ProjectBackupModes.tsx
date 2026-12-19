@@ -13,10 +13,11 @@ import { Hint, Prose } from "../../components/ui/text";
 import { notify } from "../../lib/notify";
 
 const modes: { value: ProjectBackupCopyMode; label: string; hint: string }[] = [
+  { value: "snapshot", label: "Snapshot (default)", hint: "Copies while the project runs, then pauses its containers for a moment to catch up on the last changes, so every volume is saved as it was at one instant. Nothing is stopped or restarted." },
+  { value: "dump", label: "Dump, then snapshot", hint: "Runs a command in one service first (such as pg_dump) and keeps its output in the project's .stackport-dumps directory, then takes a snapshot. The cleanest copy of a database." },
+  { value: "live", label: "Online, accept changes", hint: "Copies while the project runs and never pauses it. Files written during the copy may come from different moments." },
   { value: "verified", label: "Online, verified", hint: "Copies while the project runs and fails if its data changes during the copy." },
-  { value: "live", label: "Online, accept changes", hint: "Copies while the project runs and keeps whatever was written during the copy. Good for MQTT brokers and file stores; a database may need its own recovery." },
-  { value: "dump", label: "Dump, then copy online", hint: "Runs a command in one service first (such as pg_dump) and keeps its output in the project's .stackport-dumps directory, then copies like \"Online, accept changes\"." },
-  { value: "stop", label: "Stop during the copy", hint: "Stops the project's containers while it is copied and starts them again afterwards. The copy is consistent, but the project is offline for that time." },
+  { value: "stop", label: "Stop during the copy", hint: "Stops the project's containers while it is copied and starts them again afterwards. The project is offline for that time." },
 ];
 const SERVICE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/;
 
@@ -70,7 +71,7 @@ function ProjectRow({ project, postgresDumpCommand, reload }: { project: Project
   );
 }
 
-/** How the scheduled full backup copies each running project. */
+/** How backups copy each running project. */
 export function ProjectBackupModes() {
   const status = useQuery({ queryKey: ["backup", "scheduled", "projects"], queryFn: api.getProjectBackupSettings });
   const data = status.data;
@@ -79,7 +80,7 @@ export function ProjectBackupModes() {
       <summary className="cursor-pointer text-sm font-semibold">Project copy modes</summary>
       <div className="mt-3">
         <Stack gap={3}>
-          <Prose>Choose how the scheduled full backup copies each project while it runs. A stopped project is always copied as it is, and a manual full backup always stops projects during the copy.</Prose>
+          <Prose>Choose how full and project backups, manual and scheduled, copy each project while it runs. A stopped project is always copied as it is. Docker volumes a project mounts without declaring them, such as an image's anonymous volumes, are backed up too.</Prose>
           {status.error ? <Alert variant="destructive"><AlertDescription>{status.error.message}</AlertDescription></Alert>
             : !data ? <Loader className="spin" size={16} aria-label="Loading project copy modes" />
             : data.projects.length === 0 ? <Hint>No projects yet.</Hint>
@@ -87,7 +88,7 @@ export function ProjectBackupModes() {
               {data.projects.map((project) => <ProjectRow key={`${project.projectId}-${project.copyMode}-${project.dumpService ?? ""}-${project.dumpCommand ?? ""}`}
                 project={project} postgresDumpCommand={data.postgresDumpCommand} reload={status.refetch} />)}
             </ul>}
-          <Hint>For Postgres, use "Dump, then copy online": a running database's files copied without a dump may not start cleanly after a restore. Restore the dump with pg_restore.</Hint>
+          <Hint>A snapshot is enough for most projects, and a database recovers from it as after a power cut. For Postgres, "Dump, then snapshot" adds a pg_dump you can restore with pg_restore.</Hint>
         </Stack>
       </div>
     </details>

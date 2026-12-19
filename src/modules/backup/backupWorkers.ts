@@ -5,14 +5,20 @@ import type { BackupManifest } from "./manifest";
 import type { FullManifest } from "./fullBackup";
 import type { ProjectManifest } from "./projectArchive";
 import type { VolumeRoots } from "../deployments/compose/managedVolumes";
+import type { MountedVolume } from "./volumeEngine";
 
-export type ProjectBackupPart = Pick<ProjectManifest, "digest" | "hostnames" | "onlineCopy" | "onlineChangesAccepted"> & {
+/** How one project's data is copied. */
+export type ProjectCopy = "stopped" | "verified" | "live" | "snapshot";
+
+export type ProjectBackupPart = Pick<ProjectManifest, "digest" | "hostnames" | "onlineCopy" | "onlineChangesAccepted" | "snapshotCopy" | "snapshotPausedMs"> & {
   content: Pick<ProjectManifest["content"], "volumes">;
 };
 
 export type FullBackupWork =
   | { kind: "instance"; file: string; passphrase: string; database: string; guard: boolean; scriptsDir: string; deployRoot: string }
-  | { kind: "project"; file: string; passphrase: string; database: string; guard: boolean; projectId: number; image: string; operation: string; mountedVolumeNames: string[]; online: boolean; acceptOnlineChanges?: boolean; roots: VolumeRoots; deployRoot: string }
+  | { kind: "project"; file: string; passphrase: string; database: string; guard: boolean; projectId: number; image: string; operation: string; mountedVolumes: MountedVolume[];
+      /** `stopped`: the project is not running. `verified`/`live`: copy while it runs. `snapshot`: pause `freezeIds` only for the last catch-up copy. */
+      copy: ProjectCopy; freezeIds?: string[]; roots: VolumeRoots; deployRoot: string }
   | { kind: "seal"; file: string; passphrase: string; guard: boolean; dir: string; instancePath: string; manifest: FullManifest };
 
 function runWorker<T>(entry: string, workerData: object): Promise<T> {

@@ -1545,7 +1545,7 @@ export interface StatusSummary {
 }
 
 // ── full backup and restore ────────────────────────────────────────────────
-export interface FullBackupView { id: string; state: "running" | "done" | "failed"; steps: { at: string; text: string }[]; file: string | null; size: number | null; error: string | null; createdAt: string }
+export interface FullBackupView { id: string; state: "running" | "done" | "failed"; steps: { at: string; text: string }[]; file: string | null; size: number | null; error: string | null; warning?: string | null; createdAt: string }
 
 export type ScheduledBackupScope = "configuration" | "full";
 export interface BackupSchedule {
@@ -1577,7 +1577,7 @@ export interface ScheduledBackupRun {
   uploadError: string | null; uploadAttempts: number; uploadRetryAt: number | null;
   uploadedAt: number | null; bucket: string | null; objectKey: string | null;
 }
-export type ProjectBackupCopyMode = "verified" | "live" | "stop" | "dump";
+export type ProjectBackupCopyMode = "snapshot" | "dump" | "live" | "verified" | "stop";
 export interface ProjectBackupSettings { copyMode: ProjectBackupCopyMode; dumpService: string | null; dumpCommand: string | null }
 export interface ProjectBackupSettingsView extends ProjectBackupSettings { projectId: number; projectName: string }
 export interface ProjectBackupScheduleInput { enabled: boolean; timeUtc: string; weekday: number | null; keepCount: number }

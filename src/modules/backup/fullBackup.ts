@@ -16,20 +16,21 @@ import { expectedComposeProjectName } from "../projects/workspace";
 import { packageVersion } from "../maintenance/version";
 import { backupWriteGuard, backupsDir, ensureBackupSpace, restorePlanExists, scheduledBackupFile, scheduledBackupsDir, sha256Backup } from "./backupFiles";
 export { backupsDir } from "./backupFiles";
-import { fullBackupInWorker, type ProjectBackupPart } from "./backupWorkers";
+import { fullBackupInWorker, type ProjectBackupPart, type ProjectCopy } from "./backupWorkers";
 import { ensureInstanceIdentity } from "./instance";
 import { LATEST_SCHEMA_VERSION } from "./manifest";
 import { exportProject, type SourceHostname } from "./projectArchive";
 import { DUMP_DIRECTORY, projectBackupSettings, type ProjectBackupSettings } from "./projectBackupSettings";
-import { DockerVolumeEngine, reconcileBackupHelpers, type FullBackupVolumeEngine } from "./volumeEngine";
+import { DockerVolumeEngine, reconcileBackupHelpers, type FullBackupVolumeEngine, type MountedVolume } from "./volumeEngine";
 
 /**
  * A full backup: this instance's settings and secrets (level 1) and every project with its data (level 3), in ONE sealed file that another Stackport can
  * restore from its dashboard. Inside it, `full.json` comes first and says what the parts are; each part is itself a sealed archive made with the same passphrase,
  * so a part can be checked and used on its own.
  *
- * Projects are copied one at a time. Manual runs stop each project and record its original state so a restart can recover it. Scheduled runs copy a running
- * project the way its copy mode says (projectBackupSettings.ts): online and verified, online accepting changes, after a dump, or stopped like a manual run.
+ * Projects are copied one at a time, each the way its copy mode says (projectBackupSettings.ts). The default is a snapshot: the project keeps running and is
+ * paused only for a short catch-up copy, so its volumes are archived as they were at one moment. A project is stopped only when its owner chose that. Before
+ * a project is paused or stopped its original state is recorded, so a restart gives it back.
  */
 
 export const FULL_FORMAT = 1;
@@ -49,7 +50,7 @@ export interface FullManifest {
   source: { instance: { id: string; name: string } };
   instance: FullPart;
   projects: FullProject[];
-  /** Projects a scheduled run could not copy. The rest of the archive is still complete and verified. */
+  /** Projects the run could not copy. The rest of the archive is still complete and verified. */
   skippedProjects?: { id: number; projectName: string; error: string }[];
   notCarried: string[];
 }
@@ -59,7 +60,8 @@ export interface FullStep { at: string; text: string }
 export interface FullView { id: string; state: FullState; steps: FullStep[]; file: string | null; size: number | null; error: string | null; warning: string | null; createdAt: string }
 
 interface Row { id: string; state: FullState; steps_json: string; quiesced_json: string; file: string | null; size: number | null; error: string | null; warning: string | null; created_at: string; updated_at: string; scheduled: number; cleanup_pending: number }
-interface Original { wasRunning: boolean; paused: boolean; containerIds?: string[] }
+/** A project as it was before its copy. `frozenIds`: the containers a snapshot paused, which are resumed rather than started. */
+interface Original { wasRunning: boolean; paused: boolean; containerIds?: string[]; frozenIds?: string[] }
 
 /** What this module calls out to, so a test can stand in for Docker. */
 export const fullDeps = {
@@ -97,6 +99,11 @@ async function giveBack(projectId: number, original: Original, engine: FullBacku
   const project = getProjectById(projectId);
   if (!project) return null;
   try {
+    if (original.frozenIds) {
+      if (!engine?.unpauseContainers) return `${project.name} could not be resumed: Docker is unavailable.`;
+      await engine.unpauseContainers(original.frozenIds);
+      return null;
+    }
     if (original.wasRunning) {
       const composeName = expectedComposeProjectName(project);
       if (original.containerIds) {
@@ -298,17 +305,17 @@ async function run(id: string, final: string, passphrase: string, engine: FullBa
       const partPath = path.join(dir, `project-${project.id}.spbackup`);
       try {
         const settings = projectBackupSettings(db, project.id);
-        /** `false` copies a stopped project; `verified` and `live` copy a running one, failing on changes or accepting them. */
-        const copyProject = async (mountedVolumeNames: string[], copy: false | "verified" | "live") => {
+        /** Copies the project's data: as it is when it is not running, online (`verified`, `live`), or from a snapshot that pauses `freezeIds` briefly. */
+        const copyProject = async (mountedVolumes: MountedVolume[], copy: ProjectCopy, freezeIds: string[] = []) => {
           signal.throwIfAborted();
-          const online = copy !== false;
-          const acceptOnlineChanges = copy === "live";
+          const online = copy === "verified" || copy === "live";
           if (!(engine instanceof DockerVolumeEngine)) {
-            return exportProject({ projectId: project.id, outPath: partPath, passphrase, engine, db, mountedVolumeNames, checkWrite, allowRunning: online, verifyOnlineCopy: online, acceptOnlineChanges });
+            const snapshot = copy === "snapshot" ? { freeze: () => engine?.pauseContainers?.(freezeIds) ?? Promise.resolve(), thaw: () => engine?.unpauseContainers?.(freezeIds) ?? Promise.resolve() } : undefined;
+            return exportProject({ projectId: project.id, outPath: partPath, passphrase, engine, db, mountedVolumes, checkWrite, allowRunning: online, verifyOnlineCopy: online, acceptOnlineChanges: copy === "live", snapshot });
           }
           try {
             const manifest = await fullBackupInWorker({ kind: "project", file: partPath, database: db.name, passphrase, guard: !!scheduled,
-              image: engine.image, operation: id, projectId: project.id, online, acceptOnlineChanges, mountedVolumeNames, roots: currentVolumeRoots(), deployRoot: config.deployRoot }, signal);
+              image: engine.image, operation: id, projectId: project.id, copy, freezeIds, mountedVolumes, roots: currentVolumeRoots(), deployRoot: config.deployRoot }, signal);
             if (!manifest) throw new Error("The project backup worker returned no manifest.");
             return manifest;
           } catch (error) {
@@ -331,39 +338,46 @@ async function run(id: string, final: string, passphrase: string, engine: FullBa
               const composeName = expectedComposeProjectName(project);
               const containerIds = engine ? await engine.runningContainerIds(composeName) : [];
               signal.throwIfAborted();
-              const mountedVolumeNames = engine ? await engine.mountedVolumeNames(composeName) : [];
+              const mountedVolumes = engine ? await engine.mountedVolumes(composeName) : [];
               signal.throwIfAborted();
               original = { wasRunning: containerIds.length > 0, paused: getProjectById(project.id)?.paused ?? project.paused, containerIds };
-              // A scheduled run copies running projects online unless the project asks to be stopped for the copy; a manual run always stops them.
-              if (scheduled && !(original.wasRunning && settings.copyMode === "stop")) {
-                if (scheduled.windowEndsAt && Date.now() >= scheduled.windowEndsAt) throw new StopRun("The backup window ended before all projects could be copied.");
-                if (!original.wasRunning) {
-                  step(id, `Project ${index + 1} of ${rows.length}: ${project.name}`, db);
-                  resolve(await copyProject(mountedVolumeNames, false));
-                  return { ok: true, output: "backed up" };
-                }
-                if (settings.copyMode === "dump") {
-                  step(id, `Project ${index + 1} of ${rows.length}: ${project.name} (dumping ${settings.dumpService ?? "the database"})`, db);
-                  await writeDump(project, settings, composeName, engine, signal);
-                }
-                const copy = settings.copyMode === "verified" ? "verified" : "live";
-                step(id, `Project ${index + 1} of ${rows.length}: ${project.name} (${copy === "verified" ? "online copy" : "online copy, changes accepted"})`, db);
-                resolve(await copyProject(mountedVolumeNames, copy));
+              const label = `Project ${index + 1} of ${rows.length}: ${project.name}`;
+              if (!original.wasRunning) {
+                step(id, label, db);
+                resolve(await copyProject(mountedVolumes, "stopped"));
+                return { ok: true, output: "backed up" };
+              }
+              // A running project is copied the way its copy mode says, for manual and scheduled runs alike. Only "stop" (the owner's own choice) stops it.
+              const mode = settings.copyMode;
+              if (mode === "verified" || mode === "live") {
+                step(id, `${label} (${mode === "verified" ? "online copy" : "online copy, changes accepted"})`, db);
+                resolve(await copyProject(mountedVolumes, mode));
                 return { ok: true, output: "backed up online" };
               }
-              step(id, `Project ${index + 1} of ${rows.length}: ${project.name}${original.wasRunning ? " (stopped while it is copied)" : ""}`, db);
+              if (mode === "dump") {
+                step(id, `${label} (dumping ${settings.dumpService ?? "the database"})`, db);
+                await writeDump(project, settings, composeName, engine, signal);
+              }
+              const snapshot = mode !== "stop";
+              // A snapshot pauses only what is running and not already paused, and resumes exactly that.
+              const freezeIds = snapshot ? (engine?.unpausedContainerIds ? await engine.unpausedContainerIds(composeName) : containerIds) : [];
+              step(id, snapshot ? `${label} (snapshot; it keeps running)` : `${label} (stopped while it is copied, as its copy mode asks)`, db);
               let manifest: ProjectBackupPart | undefined;
               let copyError: unknown;
+              if (snapshot) original = { ...original, frozenIds: freezeIds };
               try {
                 quiesced[String(project.id)] = original;
                 setQuiesced(id, quiesced, db); // recorded before anything is touched: a restart now gives the project back
-                db.prepare("UPDATE projects SET paused = 1, updated_at = ? WHERE id = ?").run(now(), project.id);
                 healthChecker.unschedule(project.id);
-                if (engine && containerIds.length) {
-                  await engine.stopContainers(containerIds, signal);
-                  if ((await engine.runningContainerIds(composeName)).length) throw new Error(`${project.name} still has running containers after it was stopped.`);
+                if (snapshot) manifest = await copyProject(mountedVolumes, "snapshot", freezeIds);
+                else {
+                  db.prepare("UPDATE projects SET paused = 1, updated_at = ? WHERE id = ?").run(now(), project.id);
+                  if (engine && containerIds.length) {
+                    await engine.stopContainers(containerIds, signal);
+                    if ((await engine.runningContainerIds(composeName)).length) throw new Error(`${project.name} still has running containers after it was stopped.`);
+                  }
+                  manifest = await copyProject(mountedVolumes, "stopped");
                 }
-                manifest = await copyProject(mountedVolumeNames, false);
               } catch (error) {
                 copyError = error;
               }
@@ -373,10 +387,11 @@ async function run(id: string, final: string, passphrase: string, engine: FullBa
                 delete quiesced[String(project.id)];
                 setQuiesced(id, quiesced, db);
               }
-              // A project left stopped ends the run: nothing else is stopped until the monitor gives it back.
+              // A project left stopped or paused ends the run: nothing else is touched until the monitor gives it back.
               if (problem) throw new StopRun([copyError instanceof Error ? copyError.message : copyError ? String(copyError) : null, problem].filter(Boolean).join(" "));
               if (copyError) throw copyError;
               if (!manifest) throw new Error(`${project.name} was not archived.`);
+              if (manifest.snapshotPausedMs !== undefined) step(id, `${project.name} was paused for ${(manifest.snapshotPausedMs / 1000).toFixed(1)} s while its snapshot was finished.`, db);
               // Do not advance or report success until this project's recovery ends.
               resolve(manifest);
               return { ok: true, output: "backed up" };
@@ -392,6 +407,8 @@ async function run(id: string, final: string, passphrase: string, engine: FullBa
           name: `parts/project-${project.id}.spbackup`, size: fs.statSync(partPath).size, sha256: await sha256Backup(partPath, signal),
           id: project.id, projectName: project.name, wasRunning: original.wasRunning, paused: original.paused, digest: manifest.digest, hostnames: manifest.hostnames, auth: authOf(project.id, db),
           storageNotes: [
+            // A snapshot is one consistent moment, like a stopped copy, so it does not hold the project back for review on restore (the import still says how it was made).
+            ...(manifest.content.volumes ?? []).flatMap((volume) => volume.attached ? [`Docker volume ${volume.attached.path ? `mounted at ${volume.attached.path}${volume.attached.service ? ` in service ${volume.attached.service}` : ""}` : volume.attached.sourceName ?? volume.key} is not a Compose volume of the project. It is restored as "${volume.key}"; mount it in the Compose file before starting the restored project.`] : []),
             ...(manifest.onlineCopy && manifest.content.volumes?.length ? [manifest.onlineChangesAccepted
               ? "Project volumes were copied while the project was running, and changes made during the copy were accepted. A database may need its own recovery: if the project has a dump in its .stackport-dumps directory, restore from it."
               : "Project volumes were copied online and the staged files were verified. Check application data consistency before starting the restored project."] : []),
@@ -401,8 +418,8 @@ async function run(id: string, final: string, passphrase: string, engine: FullBa
           ...(project.branchParentId ? { branchDeployment: { parentId: project.branchParentId, sharedEnv: !!project.branchShareEnv, commentOnPullRequest: !!project.branchComment } } : {}),
         });
       } catch (error) {
-        // A scheduled full run keeps going without this project, so one broken project does not cost every other project its backup.
-        if (!scheduled || only || signal.aborted || error instanceof StopRun) throw error;
+        // A full run keeps going without this project, so one broken project does not cost every other project its backup.
+        if (only || signal.aborted || error instanceof StopRun) throw error;
         const message = error instanceof Error ? error.message : String(error);
         skipped.push({ id: project.id, projectName: project.name, error: message.slice(0, 500) });
         step(id, `Skipped ${project.name}: ${message}`, db);
