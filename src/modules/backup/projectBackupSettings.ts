@@ -48,7 +48,7 @@ export type ProjectBackupSettingsInput = z.infer<typeof projectBackupSettingsInp
 interface Row { copy_mode: CopyMode; dump_service: string | null; dump_command: string | null }
 
 export function projectBackupSettings(db: Database.Database, projectId: number): ProjectBackupSettings {
-  const row = db.prepare("SELECT copy_mode, dump_service, dump_command FROM project_backup_settings WHERE project_id = ?").get(projectId) as Row | undefined;
+  const row = db.prepare("SELECT copy_mode, dump_service, dump_command FROM project_backup_copy_modes WHERE project_id = ?").get(projectId) as Row | undefined;
   if (!row || !COPY_MODES.includes(row.copy_mode)) return { copyMode: DEFAULT_COPY_MODE, dumpService: null, dumpCommand: null };
   return { copyMode: row.copy_mode, dumpService: row.dump_service, dumpCommand: row.dump_command };
 }
@@ -67,7 +67,7 @@ export function parseProjectBackupSettings(body: unknown): ProjectBackupSettings
 export function saveProjectBackupSettings(db: Database.Database, projectId: number, input: ProjectBackupSettingsInput, at: Date = new Date()): ProjectBackupSettingsView {
   const project = db.prepare("SELECT id, name FROM projects WHERE id = ?").get(projectId) as { id: number; name: string } | undefined;
   if (!project) throw new ProjectBackupSettingsError(404, "The project does not exist.");
-  db.prepare(`INSERT INTO project_backup_settings (project_id, copy_mode, dump_service, dump_command, updated_at) VALUES (?, ?, ?, ?, ?)
+  db.prepare(`INSERT INTO project_backup_copy_modes (project_id, copy_mode, dump_service, dump_command, updated_at) VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(project_id) DO UPDATE SET copy_mode = excluded.copy_mode, dump_service = excluded.dump_service, dump_command = excluded.dump_command, updated_at = excluded.updated_at`)
     .run(projectId, input.copyMode, input.dumpService || null, input.dumpCommand || null, at.toISOString());
   return { projectId: project.id, projectName: project.name, ...projectBackupSettings(db, projectId) };

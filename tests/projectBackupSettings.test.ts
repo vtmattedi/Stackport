@@ -7,7 +7,7 @@ import {
 
 beforeEach(() => {
   initializeDatabase();
-  getDatabase().exec("DELETE FROM project_backup_settings; DELETE FROM projects;");
+  getDatabase().exec("DELETE FROM project_backup_copy_modes; DELETE FROM projects;");
 });
 after(() => closeDatabase());
 
@@ -26,7 +26,7 @@ test("the snapshot mode can be saved, and every earlier mode still can", () => {
     saveProjectBackupSettings(db, id, parseProjectBackupSettings({ copyMode }));
     assert.equal(projectBackupSettings(db, id).copyMode, copyMode);
   }
-  assert.throws(() => db.prepare("UPDATE project_backup_settings SET copy_mode = 'paused' WHERE project_id = ?").run(id), /CHECK/);
+  assert.throws(() => db.prepare("UPDATE project_backup_copy_modes SET copy_mode = 'paused' WHERE project_id = ?").run(id), /CHECK/);
 });
 
 test("a saved copy mode is read back and replaced on a second save", () => {
@@ -53,5 +53,5 @@ test("saving for a missing project fails, and deleting a project removes its set
   const id = project("Short lived");
   saveProjectBackupSettings(db, id, { copyMode: "stop" });
   db.prepare("DELETE FROM projects WHERE id = ?").run(id);
-  assert.equal(db.prepare("SELECT COUNT(*) FROM project_backup_settings").pluck().get(), 0);
+  assert.equal(db.prepare("SELECT COUNT(*) FROM project_backup_copy_modes").pluck().get(), 0);
 });
