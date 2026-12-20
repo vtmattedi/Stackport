@@ -5,6 +5,7 @@ import fs from "fs";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { currentImage } from "../maintenance/selfUpdate";
+import path from "path";
 import { currentVolumeRoots } from "../deployments/compose/managedVolumes";
 
 /**
@@ -36,13 +37,32 @@ export interface VolumeEngine {
   stagedTreeDigest?(source: Extract<VolumeSource, { kind: "bind" }>, file: string, checkWrite: (bytes: number) => void): Promise<string>;
   /** Removes what an import created. Idempotent. */
   remove(source: VolumeSource): Promise<void>;
+  /** A point-in-time copy of several volumes at once without stopping anything (see `DockerVolumeEngine.snapshotTars`). */
+  snapshotTars?(items: { source: VolumeSource; file: string }[], scratch: { container: string; host: string }, hooks: SnapshotHooks, checkWrite?: (bytes: number) => void): Promise<SnapshotResult>;
 }
+
+/** What a snapshot does to the project around its short catch-up copy: pause its containers, then resume them. */
+export interface SnapshotHooks { freeze(): Promise<void>; thaw(): Promise<void>; /** The longest the project may stay paused. */ maxFreezeMs: number }
+/** The tree digest of each tar, in the order of the items, and how long the project was paused. */
+export interface SnapshotResult { trees: string[]; pausedMs: number }
+
+/** A Docker volume mounted into one of a project's containers, with the Compose service and the path it is mounted at. */
+export interface MountedVolume { name: string; service: string; destination: string }
+
+/** Thrown when the catch-up copy did not finish while the project was paused. The project was resumed and nothing was archived. */
+export class SnapshotTimeout extends Error {}
 
 export interface FullBackupVolumeEngine extends VolumeEngine {
   runningContainerIds(composeProject: string): Promise<string[]>;
   stopContainers(ids: string[], signal?: AbortSignal): Promise<void>;
   startContainers(ids: string[]): Promise<void>;
-  mountedVolumeNames(composeProject: string): Promise<string[]>;
+  /** Every Docker volume mounted into the project's containers, running or not, Compose-labeled or anonymous. */
+  mountedVolumes(composeProject: string): Promise<MountedVolume[]>;
+  /** Running containers of the project that are not already paused: what a snapshot pauses. */
+  unpausedContainerIds?(composeProject: string): Promise<string[]>;
+  pauseContainers?(ids: string[]): Promise<void>;
+  /** Resumes those of `ids` that are paused; the rest are left alone. */
+  unpauseContainers?(ids: string[]): Promise<void>;
   /** Runs `command` with `sh -c` in the running container of one Compose service and writes its standard output to `file`. */
   dumpToFile?(composeProject: string, service: string, command: string, file: string, checkWrite?: (bytes: number) => void): Promise<{ size: number }>;
 }
@@ -137,12 +157,21 @@ export async function reconcileBackupHelpers(operation?: string): Promise<void> 
   if (failed.length) throw new Error(`Docker could not remove ${failed.length} owned backup helper(s).`);
 }
 
-function mountArgs(source: VolumeSource, readOnly: boolean): string[] {
+function mountArgs(source: VolumeSource, readOnly: boolean, target = "/v"): string[] {
   const src = source.kind === "named" ? source.name : source.hostPath;
   // --mount is a comma-separated list: a comma or quote in a path would change what is mounted (and the helper runs as root).
   if (/[",\n\r]/.test(src)) throw new Error(`The path ${JSON.stringify(src)} cannot be given to the helper container (it contains a comma or a quote).`);
-  return ["--mount", `type=${source.kind === "named" ? "volume" : "bind"},src=${src},dst=/v${readOnly ? ",readonly" : ""}`];
+  return ["--mount", `type=${source.kind === "named" ? "volume" : "bind"},src=${src},dst=${target}${readOnly ? ",readonly" : ""}`];
 }
+
+/** One level of a GNU tar incremental chain: `/w/snar` records what was copied, so the next level holds only what changed since (and what was deleted). */
+const SNAPSHOT_LEVEL = ["tar", "-C", "/v", "--numeric-owner", "--no-check-device", "--listed-incremental=/w/snar", "-cf", "-", ".", ";", "rc=$?;", "[", "$rc", "-le", "1", "]"];
+/** Replays the levels in order into `/v/tree` (deletions included), drops them, and writes a plain tar of the result. */
+const SNAPSHOT_ASSEMBLE = [
+  "set -e;", "mkdir /v/tree;",
+  "for level in /v/level-*.tar; do tar -C /v/tree --numeric-owner --same-owner -p --incremental -xf \"$level\"; rm -f \"$level\"; done;",
+  "rm -f /v/snar;", "tar -C /v/tree --numeric-owner -cf - .",
+];
 
 export class DockerVolumeEngine implements FullBackupVolumeEngine {
   constructor(readonly image: string, readonly operation: string = crypto.randomUUID(), private readonly helperTimeoutMs?: number) {}
@@ -158,12 +187,12 @@ export class DockerVolumeEngine implements FullBackupVolumeEngine {
     }
   }
 
-  private async helper(source: VolumeSource, readOnly: boolean, command: string[], options: RunOptions = {}, strictPipes = false): Promise<Awaited<ReturnType<typeof run>>> {
+  private async helper(source: VolumeSource, readOnly: boolean, command: string[], options: RunOptions & { work?: string } = {}, strictPipes = false): Promise<Awaited<ReturnType<typeof run>>> {
     const name = NAME_PREFIX + crypto.randomUUID();
     // --user 0: the point of the helper. No network, no capabilities beyond what tar needs to restore owners.
     const args = ["create", "--pull=never", "--name", name, "--label", `${SCOPE_LABEL}=${scope()}`, "--label", `${OPERATION_LABEL}=${this.operation}`,
       "--user", "0", "--network", "none", "--cap-drop", "ALL", "--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER", "--cap-add", "DAC_READ_SEARCH",
-      ...(options.stdin ? ["-i"] : []), ...mountArgs(source, readOnly), "--entrypoint", strictPipes ? "bash" : "sh", this.image,
+      ...(options.stdin ? ["-i"] : []), ...mountArgs(source, readOnly), ...(options.work ? mountArgs({ kind: "bind", hostPath: options.work }, false, "/w") : []), "--entrypoint", strictPipes ? "bash" : "sh", this.image,
       ...(strictPipes ? ["-e", "-o", "pipefail"] : []), "-c", command.join(" ")];
     let failure: unknown;
     try {
@@ -210,11 +239,40 @@ export class DockerVolumeEngine implements FullBackupVolumeEngine {
     if (ids.length) await run(["start", "--", ...ids], { timeoutMs: 120_000 });
   }
 
-  async mountedVolumeNames(composeProject: string): Promise<string[]> {
+  async mountedVolumes(composeProject: string): Promise<MountedVolume[]> {
     const ids = await this.containerIds(composeProject, ["--all"]);
     if (!ids.length) return [];
-    const { stdout } = await run(["inspect", "--type", "container", "--format", '{{range .Mounts}}{{if eq .Type "volume"}}{{println .Name}}{{end}}{{end}}', ...ids]);
-    return [...new Set(stdout.toString("utf8").split(/\s+/).filter(Boolean))];
+    const { stdout } = await run(["inspect", "--type", "container", "--format",
+      '{{range .Mounts}}{{if eq .Type "volume"}}{{index $.Config.Labels "com.docker.compose.service"}}\t{{.Name}}\t{{.Destination}}{{println}}{{end}}{{end}}', ...ids]);
+    const seen = new Map<string, MountedVolume>();
+    for (const line of stdout.toString("utf8").split("\n")) {
+      const [service, name, destination] = line.split("\t");
+      if (name && !seen.has(name)) seen.set(name, { name, service: service ?? "", destination: destination ?? "" });
+    }
+    return [...seen.values()];
+  }
+
+  async unpausedContainerIds(composeProject: string): Promise<string[]> {
+    const ids = await this.runningContainerIds(composeProject);
+    return (await this.pausedState(ids)).filter(([, paused]) => !paused).map(([id]) => id);
+  }
+
+  /** `docker ps` lists paused containers as running: only inspect tells them apart. */
+  private async pausedState(ids: string[]): Promise<[string, boolean][]> {
+    if (!ids.length) return [];
+    const { stdout } = await run(["inspect", "--type", "container", "--format", "{{.Id}} {{.State.Paused}}", ...ids]);
+    return stdout.toString("utf8").split("\n").filter(Boolean).map((line) => { const [id, paused] = line.trim().split(" "); return [id, paused === "true"]; });
+  }
+
+  async pauseContainers(ids: string[]): Promise<void> {
+    if (ids.length) await run(["pause", "--", ...ids], { timeoutMs: 30_000 });
+  }
+
+  async unpauseContainers(ids: string[]): Promise<void> {
+    // A container removed meanwhile is nothing to resume.
+    const existing = ids.length ? (await run(["ps", "--all", "--no-trunc", "--format", "{{.ID}}"])).stdout.toString("utf8").split("\n").map((id) => id.trim()) : [];
+    const paused = (await this.pausedState(ids.filter((id) => existing.includes(id)))).filter(([, state]) => state).map(([id]) => id);
+    if (paused.length) await run(["unpause", "--", ...paused], { timeoutMs: 30_000 });
   }
 
   async dumpToFile(composeProject: string, service: string, command: string, file: string, checkWrite?: (bytes: number) => void): Promise<{ size: number }> {
@@ -260,6 +318,46 @@ export class DockerVolumeEngine implements FullBackupVolumeEngine {
     const result = await this.helper(source, false, ["trap 'find /v -mindepth 1 -delete || :' EXIT;", "tar -C /v --numeric-owner --same-owner -p -xf -;", TREE_SCRIPT],
       { stdin: file, checkExtract: checkWrite, collect: false }, true);
     return result.sha256;
+  }
+
+  /**
+   * A point-in-time copy of several volumes without stopping the project. Each volume is copied twice while the project runs (a full copy, then what changed
+   * during it), with GNU tar's incremental snapshot recording what was copied. Then `hooks.freeze` pauses the project's containers, a last level copies only
+   * what changed since, and `hooks.thaw` resumes them, so the pause lasts as long as that small last copy. Replaying the levels gives every volume exactly as it
+   * was while the containers were paused: one crash-consistent moment across all of them, like a filesystem snapshot.
+   *
+   * Each item's levels are kept in `scratch/<index>`; its final tar is written to the item's `file`, and the digest returned is the tree of what that tar holds.
+   */
+  async snapshotTars(items: { source: VolumeSource; file: string }[], scratch: { container: string; host: string }, hooks: SnapshotHooks, checkWrite?: (bytes: number) => void): Promise<SnapshotResult> {
+    const copies = items.map((item, index) => ({ ...item, container: path.join(scratch.container, String(index)), host: path.posix.join(scratch.host, String(index)) }));
+    for (const copy of copies) fs.mkdirSync(copy.container, { recursive: true, mode: 0o700 });
+    const level = (copy: typeof copies[number], n: number, timeoutMs?: number) => this.helper(copy.source, true, SNAPSHOT_LEVEL,
+      { work: copy.host, stdoutFile: path.join(copy.container, `level-${n}.tar`), checkWrite, collect: false, ...(timeoutMs ? { timeoutMs } : {}) });
+    for (const n of [0, 1]) for (const copy of copies) await level(copy, n);
+    let pausedMs = 0;
+    const started = Date.now();
+    try {
+      await hooks.freeze();
+      const deadline = Date.now() + hooks.maxFreezeMs;
+      for (const copy of copies) {
+        const left = deadline - Date.now();
+        if (left <= 0) throw new SnapshotTimeout("timed out");
+        try { await level(copy, 2, left); }
+        catch (error) { throw Date.now() >= deadline ? new SnapshotTimeout(String(error)) : error; }
+      }
+    } finally {
+      await hooks.thaw();
+      pausedMs = Date.now() - started;
+    }
+    const trees: string[] = [];
+    for (const copy of copies) {
+      const tree: VolumeSource = { kind: "bind", hostPath: path.posix.join(copy.host, "tree") };
+      try {
+        await this.helper({ kind: "bind", hostPath: copy.host }, false, SNAPSHOT_ASSEMBLE, { stdoutFile: copy.file, checkWrite, collect: false });
+        trees.push(await this.treeDigest(tree));
+      } finally { await this.remove(tree); }
+    }
+    return { trees, pausedMs };
   }
 
   async remove(source: VolumeSource): Promise<void> {
