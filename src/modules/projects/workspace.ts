@@ -7,7 +7,7 @@ export function deployRoot(): string {
 }
 
 /** What names a project on disk and in Docker: its id and, once stored, a slug that a rename leaves alone. A row not yet given one derives it from the name. */
-export type ProjectNaming = Pick<Project, "id" | "name"> & { composeSlug?: string | null; compose_slug?: string | null };
+export type ProjectNaming = Pick<Project, "id" | "name"> & ({ composeSlug: string | null | undefined } | { compose_slug: string | null | undefined });
 
 export function projectRepoDir(project: ProjectNaming): string {
   return path.join(deployRoot(), expectedComposeProjectName(project));
@@ -19,5 +19,5 @@ export function slugify(value: string): string {
 }
 
 export function expectedComposeProjectName(project: ProjectNaming): string {
-  return `${project.id}-${project.composeSlug || project.compose_slug || slugify(project.name)}`;
+  return `${project.id}-${("composeSlug" in project ? project.composeSlug : project.compose_slug) || slugify(project.name)}`;
 }

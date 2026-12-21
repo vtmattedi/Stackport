@@ -168,10 +168,10 @@ export function createBackup(options: CreateBackupOptions): BackupManifest {
     const snapshot = new Database(dbFile);
     let report: ScrubReport;
     let schemaVersion: number;
-    let projectsForFiles: { id: number; name: string }[] = [];
+    let projectsForFiles: { id: number; name: string; compose_slug: string | null }[] = [];
     try {
       if (level >= 2) {
-        projectsForFiles = snapshot.prepare("SELECT id, name FROM projects WHERE source_type = 'upload' ORDER BY id").all() as { id: number; name: string }[];
+        projectsForFiles = snapshot.prepare("SELECT id, name, compose_slug FROM projects WHERE source_type = 'upload' ORDER BY id").all() as { id: number; name: string; compose_slug: string | null }[];
       }
       report = scrubDatabase(snapshot, level);
       schemaVersion = snapshot.pragma("user_version", { simple: true }) as number;

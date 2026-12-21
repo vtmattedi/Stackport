@@ -62,7 +62,7 @@ const BUILT_IN = new Set(["bridge", "host", "none"]);
 /** Stackport's own stack is Compose project `stackport` (docker-compose.system.yml). */
 const SYSTEM_COMPOSE_PROJECT = "stackport";
 
-export interface ProjectRef { id: number; name: string }
+export interface ProjectRef { id: number; name: string; compose_slug: string | null | undefined }
 
 export function classifyNetwork(raw: RawNetwork, projects: ProjectRef[]): NetworkOwner {
   const name = raw.Name ?? "";
@@ -105,7 +105,7 @@ export function describeNetwork(raw: RawNetwork, projects: ProjectRef[], pools: 
 }
 
 function listProjectRefs(): ProjectRef[] {
-  return getDatabase().prepare("SELECT id, name FROM projects").all() as ProjectRef[];
+  return getDatabase().prepare("SELECT id, name, compose_slug FROM projects").all() as ProjectRef[];
 }
 
 /** Every network with its owner, and the pool headroom computed from the same read. */
