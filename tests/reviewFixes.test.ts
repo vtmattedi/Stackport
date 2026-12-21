@@ -81,7 +81,7 @@ test("a socket that never had a session id is closed, and the sweep closes only 
 // ---- 4. a restart only restarts what is running
 
 function gitRepoFor(projectId: number, name: string): { dir: string; head: () => string; commit: (file: string) => string } {
-  const dir = projectRepoDir({ id: projectId, name, compose_slug: null });
+  const dir = projectRepoDir({ id: projectId, name, compose_slug: null, deploy_folder: null });
   fs.mkdirSync(dir, { recursive: true });
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], { cwd: dir, encoding: "utf8" }).trim();
   git("init", "-q");

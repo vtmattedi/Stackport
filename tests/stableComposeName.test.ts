@@ -55,9 +55,40 @@ test("every lookup that finds a project's stack, folder or network keeps working
   const row = (name: string) => ({ composeProject: name, name: `${name}-web-1` }) as Parameters<typeof containersOf>[1][number];
   assert.equal(containersOf(renamed, [row(compose), row("other")]).length, 1, "the dashboard still sees the running containers");
 
-  const stored = getDatabase().prepare("SELECT id, name, compose_slug, source_type FROM projects WHERE id = ?").get(project.id) as { id: number; name: string; compose_slug: string | null; source_type: string };
+  const stored = getDatabase().prepare("SELECT id, name, compose_slug, deploy_folder, source_type FROM projects WHERE id = ?").get(project.id) as { id: number; name: string; compose_slug: string | null; deploy_folder: string | null; source_type: string };
   assert.equal(projectDirs(stored, currentVolumeRoots(), "/deploy").repo, `/deploy/${compose}`, "backups and moves read the folder the files are in");
 
   const net = classifyNetwork({ Name: `${compose}_default`, Labels: { "com.docker.compose.project": compose } } as never, [stored]);
   assert.equal(net.projectId, project.id, "the network still belongs to the project");
+});
+
+test("the deploy folder is stored with the project and does not move when it is renamed", async () => {
+  const { projectFolderName } = await import("../src/modules/projects/workspace");
+  const project = createProject({ name: "Folder Test", sourceType: "upload" });
+  assert.equal(project.deployFolder, `${project.id}-folder-test`);
+  const renamed = updateProject(project.id, { name: "Anything else" }).project;
+  assert.equal(renamed.deployFolder, project.deployFolder);
+  assert.equal(projectRepoDir(renamed), projectRepoDir(project));
+
+  // A row stored without a folder falls back to its Compose name, and is given one the first time it is renamed.
+  getDatabase().prepare("UPDATE projects SET deploy_folder = NULL WHERE id = ?").run(project.id);
+  const legacy = getDatabase().prepare("SELECT id, name, compose_slug, deploy_folder FROM projects WHERE id = ?").get(project.id) as { id: number; name: string; compose_slug: string | null; deploy_folder: string | null };
+  assert.equal(projectFolderName(legacy), `${project.id}-folder-test`);
+  const again = updateProject(project.id, { name: "Third" }).project;
+  assert.equal(again.deployFolder, `${project.id}-folder-test`);
+});
+
+test("the folder is independent of the Compose name: the stored folder wins", async () => {
+  const { projectFolderName } = await import("../src/modules/projects/workspace");
+  assert.equal(projectFolderName({ id: 7, name: "x", composeSlug: "shop", deployFolder: "legacy-dir" }), "legacy-dir");
+  assert.equal(expectedComposeProjectName({ id: 7, name: "x", composeSlug: "shop" }), "7-shop");
+});
+
+test("migration 045 gives existing projects the folder they already had", async () => {
+  const migration45 = (await import("../src/migrations/045_project_deploy_folder")).default;
+  const project = createProject({ name: "Backfill", sourceType: "upload" });
+  getDatabase().prepare("UPDATE projects SET deploy_folder = NULL WHERE id = ?").run(project.id);
+  migration45.up(getDatabase());
+  const row = getDatabase().prepare("SELECT deploy_folder AS f FROM projects WHERE id = ?").get(project.id) as { f: string };
+  assert.equal(row.f, `${project.id}-backfill`);
 });

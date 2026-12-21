@@ -7,7 +7,7 @@ import Database from "better-sqlite3";
 import { config } from "../../config/env";
 import { getDatabase } from "../../config/database";
 import { packageVersion } from "../maintenance/version";
-import { expectedComposeProjectName } from "../projects/workspace";
+import { projectFolderName } from "../projects/workspace";
 import { projectCertificateSuggestionsForArchive } from "../ingress/certificates/projectExports";
 import { ArchiveWriter } from "./archive";
 import { HOST_ENV_KEYS, META_KEYS, SECRET_ENV_KEYS, TABLE_TIERS, tierIncluded, type BackupLevel } from "./classification";
@@ -168,10 +168,10 @@ export function createBackup(options: CreateBackupOptions): BackupManifest {
     const snapshot = new Database(dbFile);
     let report: ScrubReport;
     let schemaVersion: number;
-    let projectsForFiles: { id: number; name: string; compose_slug: string | null }[] = [];
+    let projectsForFiles: { id: number; name: string; compose_slug: string | null; deploy_folder: string | null }[] = [];
     try {
       if (level >= 2) {
-        projectsForFiles = snapshot.prepare("SELECT id, name, compose_slug FROM projects WHERE source_type = 'upload' ORDER BY id").all() as { id: number; name: string; compose_slug: string | null }[];
+        projectsForFiles = snapshot.prepare("SELECT id, name, compose_slug, deploy_folder FROM projects WHERE source_type = 'upload' ORDER BY id").all() as { id: number; name: string; compose_slug: string | null; deploy_folder: string | null }[];
       }
       report = scrubDatabase(snapshot, level);
       schemaVersion = snapshot.pragma("user_version", { simple: true }) as number;
@@ -189,7 +189,7 @@ export function createBackup(options: CreateBackupOptions): BackupManifest {
     const files: FileSource[] = [...listFiles(scriptsDir, "files/scripts", skipped)];
     if (level >= 2) {
       for (const project of projectsForFiles) {
-        files.push(...listFiles(path.join(deployRoot, expectedComposeProjectName(project)), `files/repos/${expectedComposeProjectName(project)}`, skipped));
+        files.push(...listFiles(path.join(deployRoot, projectFolderName(project)), `files/repos/${projectFolderName(project)}`, skipped));
       }
     }
 

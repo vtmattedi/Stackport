@@ -309,6 +309,7 @@ export function SettingsTab({ project, setProject, domains, credentials, branche
         </div>
         <div className={styles.detailGrid + " mt-4"}>
           <DetailRow label="Project ID" value={<span className="mono">{project.id}</span>} />
+          {project.deployFolder && <DetailRow label="Deploy folder" value={<span className="mono wrap-anywhere">{project.deployFolder}</span>} />}
           <DetailRow label="Created" value={<span className="mono">{formatShortDateTime(project.createdAt)}</span>} />
           <DetailRow label="Updated" value={<span className="mono">{formatShortDateTime(project.updatedAt)}</span>} />
         </div>
