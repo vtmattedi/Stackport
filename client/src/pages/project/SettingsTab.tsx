@@ -302,7 +302,7 @@ export function SettingsTab({ project, setProject, domains, credentials, branche
               return updated;
             })}>
             <Field label="Project name" htmlFor="project-name"
-              hint="The deploy folder is named after the project, so it no longer matches until you rename it under Settings > Maintenance > Deploy folders. Containers keep running until then.">
+              hint="Only the display name changes. The deploy folder, containers and volumes keep the names they were created with.">
               <Input id="project-name" value={nameValue} maxLength={100} onChange={(event) => setName(event.target.value)} />
             </Field>
           </ConfigForm>

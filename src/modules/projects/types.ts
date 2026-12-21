@@ -13,6 +13,8 @@ export interface Project {
   branchShareEnv?: boolean;
   branchComment?: boolean;
   groupName: string | null;
+  /** What the Compose project name and deploy folder are built from. Fixed when the project is created, so renaming never moves it. */
+  composeSlug?: string | null;
   classification?: ProjectClassification | null;
   importPending?: boolean;
   id: number;
@@ -100,6 +102,7 @@ export interface ProjectRow {
   branch_share_env?: number;
   branch_comment?: number;
   group_name: string | null;
+  compose_slug?: string | null;
   classification_json?: string | null;
   import_pending?: number;
   id: number;
@@ -158,6 +161,7 @@ export function rowToProject(row: ProjectRow): Project {
   const validStatus = ["up", "down", "unknown"];
   return {
     groupName: row.group_name ?? null,
+    composeSlug: row.compose_slug ?? null,
     classification: decodeClassification(row.classification_json),
     importPending: row.import_pending === 1,
     id: row.id,

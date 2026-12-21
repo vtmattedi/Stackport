@@ -7,7 +7,7 @@ import { listProjectEnvFiles } from "../projects/envFiles";
 import { writeDeploymentEnv } from "./env";
 export { writeEnvFiles } from "./env";
 export { listProjectEnvFiles, createProjectEnvFile, updateProjectEnvFile, deleteProjectEnvFile, normalizeEnvRelativePath, parseEnvVariables, type EnvVariable, type ProjectEnvFile, type ProjectEnvFileRow } from "../projects/envFiles";
-import { deployRoot, projectRepoDir, slugify, expectedComposeProjectName } from "../projects/workspace";
+import { deployRoot, projectRepoDir, expectedComposeProjectName } from "../projects/workspace";
 export { deployRoot, projectRepoDir, slugify, expectedComposeProjectName } from "../projects/workspace";
 import { execFile, spawn } from "child_process";
 import { randomUUID } from "crypto";
@@ -881,7 +881,7 @@ export async function scanProjectRepoFolders(): Promise<ProjectRepoFolderScanRes
   const folders = await Promise.all(folderNames.map(async (folder): Promise<ProjectRepoFolderScanFolder> => {
     const projectId = repoFolderProjectId(folder);
     const project = projectId != null ? projectsById.get(projectId) ?? null : null;
-    const expectedFolder = project ? `${project.id}-${slugify(project.name)}` : null;
+    const expectedFolder = project ? expectedComposeProjectName(project) : null;
     const status: ProjectRepoFolderScanFolder["status"] =
       project && expectedFolder === folder
         ? "matched"
@@ -909,7 +909,7 @@ export async function scanProjectRepoFolders(): Promise<ProjectRepoFolderScanRes
   const missingProjectFolders = projects
     .filter((project) => project.githubRepo)
     .map((project) => {
-      const expectedFolder = `${project.id}-${slugify(project.name)}`;
+      const expectedFolder = expectedComposeProjectName(project);
       return {
         projectId: project.id,
         name: project.name,
