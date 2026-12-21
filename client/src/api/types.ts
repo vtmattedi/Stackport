@@ -54,6 +54,8 @@ export interface Project {
   branchShareEnv?: boolean;
   branchComment?: boolean;
   groupName: string | null;
+  /** The checkout folder under the deploy root. Stored, so it does not change when the project is renamed. */
+  deployFolder?: string | null;
   classification?: ProjectClassification | null;
   importPending?: boolean;
   id: number;

@@ -7,8 +7,8 @@ import { listProjectEnvFiles } from "../projects/envFiles";
 import { writeDeploymentEnv } from "./env";
 export { writeEnvFiles } from "./env";
 export { listProjectEnvFiles, createProjectEnvFile, updateProjectEnvFile, deleteProjectEnvFile, normalizeEnvRelativePath, parseEnvVariables, type EnvVariable, type ProjectEnvFile, type ProjectEnvFileRow } from "../projects/envFiles";
-import { deployRoot, projectRepoDir, expectedComposeProjectName } from "../projects/workspace";
-export { deployRoot, projectRepoDir, slugify, expectedComposeProjectName } from "../projects/workspace";
+import { deployRoot, projectRepoDir, projectFolderName, expectedComposeProjectName } from "../projects/workspace";
+export { deployRoot, projectRepoDir, projectFolderName, slugify, expectedComposeProjectName } from "../projects/workspace";
 import { execFile, spawn } from "child_process";
 import { randomUUID } from "crypto";
 import { statSync } from "fs";
@@ -881,7 +881,7 @@ export async function scanProjectRepoFolders(): Promise<ProjectRepoFolderScanRes
   const folders = await Promise.all(folderNames.map(async (folder): Promise<ProjectRepoFolderScanFolder> => {
     const projectId = repoFolderProjectId(folder);
     const project = projectId != null ? projectsById.get(projectId) ?? null : null;
-    const expectedFolder = project ? expectedComposeProjectName(project) : null;
+    const expectedFolder = project ? projectFolderName(project) : null;
     const status: ProjectRepoFolderScanFolder["status"] =
       project && expectedFolder === folder
         ? "matched"
@@ -909,7 +909,7 @@ export async function scanProjectRepoFolders(): Promise<ProjectRepoFolderScanRes
   const missingProjectFolders = projects
     .filter((project) => project.githubRepo)
     .map((project) => {
-      const expectedFolder = expectedComposeProjectName(project);
+      const expectedFolder = projectFolderName(project);
       return {
         projectId: project.id,
         name: project.name,
@@ -953,7 +953,7 @@ export async function renameProjectRepoFolder(projectId: number, currentFolder: 
     return { ok: false, message: "Invalid folder name." };
   }
 
-  const expectedFolder = expectedComposeProjectName(project);
+  const expectedFolder = projectFolderName(project);
   if (currentFolder === expectedFolder) {
     return { ok: true, message: "Folder already matches the expected name." };
   }

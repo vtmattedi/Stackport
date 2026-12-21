@@ -5,7 +5,7 @@ import { getProjectIngressTargets, serviceExistsInCompose } from "./operations";
 /** Phase 1.7 — confirms `service` is a real service in the project's current compose
  *  file before it's ever written to a domain row, same protection
  *  serviceExistsInCompose already gives every other single-service action. */
-export async function validateDomainRoute(project: { id: number; name: string; composeSlug: string | null; composeFile: string | null }, service: unknown, containerPort: unknown): Promise<{ ok: true; service: string; containerPort: number } | { ok: false; error: string }> {
+export async function validateDomainRoute(project: { id: number; name: string; composeSlug: string | null; deployFolder: string | null; composeFile: string | null }, service: unknown, containerPort: unknown): Promise<{ ok: true; service: string; containerPort: number } | { ok: false; error: string }> {
   const parsedService = parseServiceName(service);
   if (!parsedService) return { ok: false, error: "service must be a valid compose service name" };
   const parsedPort = parseContainerPort(containerPort);

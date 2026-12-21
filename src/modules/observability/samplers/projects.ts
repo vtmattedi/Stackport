@@ -210,7 +210,7 @@ class ProjectResourceSampler {
       const ids = [...snapshot.byStack.values()].flatMap((usage) => usage.ids);
       const [hostBytes, limits] = await Promise.all([getDockerMemoryCapacity(), readConfiguredMemoryLimits(ids)]);
       if (!this.timer) return;
-      const projects = getDatabase().prepare("SELECT id, name, compose_slug FROM projects").all() as { id: number; name: string; compose_slug: string | null }[];
+      const projects = getDatabase().prepare("SELECT id, name, compose_slug, deploy_folder FROM projects").all() as { id: number; name: string; compose_slug: string | null; deploy_folder: string | null }[];
       const sampledAt = new Date().toISOString();
       const db = getDatabase();
       const insert = db.prepare(`
@@ -261,7 +261,7 @@ class ProjectResourceSampler {
   private async sampleFolderSizes(): Promise<void> {
     try {
       const db = getDatabase();
-      const projects = db.prepare("SELECT id, name, compose_slug FROM projects").all() as { id: number; name: string; compose_slug: string | null }[];
+      const projects = db.prepare("SELECT id, name, compose_slug, deploy_folder FROM projects").all() as { id: number; name: string; compose_slug: string | null; deploy_folder: string | null }[];
       const sampledAt = new Date().toISOString();
 
       const results = await Promise.allSettled(projects.map(async (project) => ({
