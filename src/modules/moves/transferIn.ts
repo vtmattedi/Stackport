@@ -491,7 +491,7 @@ async function doAbort(id: string, r: Row, controllerInstance: string | null, db
       setState(id, "failed", db, { error: `Could not remove the project: ${destroyed.error}. Abort again once that is fixed.` });
       throw new TransferError(502, `Could not remove the project: ${destroyed.error}`, "abort-incomplete");
     }
-    await removeImportedProject(db, projectId, projectDirs({ id: projectId, name: project.name, source_type: project.sourceType }, currentVolumeRoots(), path.resolve(configuredDeployRoot())), { engine, volumes });
+    await removeImportedProject(db, projectId, projectDirs({ id: projectId, name: project.name, source_type: project.sourceType, compose_slug: project.composeSlug }, currentVolumeRoots(), path.resolve(configuredDeployRoot())), { engine, volumes });
     void transferDeps.publish(projectId).catch(() => undefined);
   }
   removeFiles(id);

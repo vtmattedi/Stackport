@@ -44,7 +44,7 @@ export async function destroyProject(id: number, db: Database.Database = getData
       return { ok: false, error: `Could not clean up managed certificates: ${String(err)}` };
     }
   }
-  await leaveNetworkGroup({ id, name: row.name }).catch(() => undefined);
+  await leaveNetworkGroup({ id, name: row.name, composeSlug: row.compose_slug ?? null }).catch(() => undefined);
   try {
     await removeProjectTcpRuntime(id);
   } catch (err) {

@@ -90,7 +90,7 @@ async function readContainers(): Promise<{ available: boolean; containers: Conta
 }
 
 /** The containers of one project: the Compose project named after its folder, or (older stacks) containers whose names start with it. */
-function containersOf(project: { id: number; name: string }, containers: ContainerRow[]): ContainerRow[] {
+export function containersOf(project: { id: number; name: string; composeSlug: string | null }, containers: ContainerRow[]): ContainerRow[] {
   const expected = expectedComposeProjectName(project);
   return containers.filter((container) => container.composeProject === expected || container.name.startsWith(`${expected}-`) || container.name.startsWith(`${expected}_`));
 }

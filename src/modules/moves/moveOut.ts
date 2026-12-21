@@ -290,7 +290,7 @@ export async function commitMove(id: string, controllerInstance: string, digest:
       const volumes: VolumeSource[] = [{ kind: "bind", hostPath: managedVolumesRoot(roots, project.id).host }];
       for (const named of await engine.namedVolumes(expectedComposeProjectName(project))) volumes.push({ kind: "named", name: named.name });
       for (const volume of volumes) await engine.remove(volume);
-      const dirs = projectDirs({ id: project.id, name: project.name, source_type: project.sourceType }, roots, path.resolve(configuredDeployRoot()));
+      const dirs = projectDirs({ id: project.id, name: project.name, source_type: project.sourceType, compose_slug: project.composeSlug }, roots, path.resolve(configuredDeployRoot()));
       if (dirs.repo) fs.rmSync(dirs.repo, { recursive: true, force: true });
       fs.rmSync(dirs.volumes, { recursive: true, force: true });
       const destroyed = await destroyProject(project.id, db);

@@ -290,7 +290,7 @@ async function verifyProxyBoundary(exposure: TcpExposure): Promise<void> {
   const pool = await reservedProxyAddresses(exposure.projectId);
   if (!exposure.proxyAddress || !pool.includes(exposure.proxyAddress)) throw new TcpExposureError(409, "Reserved proxy address no longer matches the ingress network.");
   const endpoints = JSON.parse(await docker(["network", "inspect", "--format", "{{json .Containers}}", proxyNetwork(exposure)])) as Record<string, { Name: string }> | null;
-  const project = getDatabase().prepare("SELECT id, name FROM projects WHERE id = ?").get(exposure.projectId) as { id: number; name: string };
+  const project = getDatabase().prepare("SELECT id, name, compose_slug FROM projects WHERE id = ?").get(exposure.projectId) as { id: number; name: string; compose_slug: string | null };
   const composeProject = expectedComposeProjectName(project);
   const proxyNames = new Set(listTcpExposures(exposure.projectId).map(({ id }) => containerName(id)));
   for (const [id, peer] of Object.entries(endpoints ?? {})) {

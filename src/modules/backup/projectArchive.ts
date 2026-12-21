@@ -194,7 +194,7 @@ export function contentDigest(content: ProjectContent): string {
 
 export interface ProjectDirs { volumes: string; repo: string | null }
 
-export function projectDirs(project: { id: number; name: string; source_type: string }, roots: VolumeRoots, deployRoot: string): ProjectDirs {
+export function projectDirs(project: { id: number; name: string; source_type: string; compose_slug: string | null }, roots: VolumeRoots, deployRoot: string): ProjectDirs {
   return {
     volumes: path.resolve(managedVolumesRoot(roots, project.id).container),
     repo: project.source_type === "upload" ? path.join(deployRoot, expectedComposeProjectName(project)) : null,
@@ -289,7 +289,7 @@ export interface ExportProjectOptions {
  *  files copied live are crash-consistent at best, which is why a move stops the project first. */
 export async function exportProject(options: ExportProjectOptions): Promise<ProjectManifest> {
   const db = options.db ?? getDatabase();
-  const project = db.prepare("SELECT * FROM projects WHERE id = ?").get(options.projectId) as (Record<string, unknown> & { id: number; name: string; source_type: string }) | undefined;
+  const project = db.prepare("SELECT * FROM projects WHERE id = ?").get(options.projectId) as (Record<string, unknown> & { id: number; name: string; source_type: string; compose_slug: string | null }) | undefined;
   if (!project) throw new ProjectArchiveError("The project does not exist.", "not-found");
   const roots = options.roots ?? currentVolumeRoots();
   const dirs = projectDirs(project, roots, path.resolve(options.deployRoot ?? configuredDeployRoot()));
@@ -729,7 +729,7 @@ export async function importProject(options: ImportProjectOptions): Promise<Impo
       if (certificateSuggestions.length) db.prepare("UPDATE projects SET certificate_restore_suggestions = ? WHERE id = ?").run(JSON.stringify(certificateSuggestions), id);
       return id;
     })();
-    const project = { id: projectId, name, source_type: String(cfg["source_type"] ?? "github") };
+    const project = { id: projectId, name, source_type: String(cfg["source_type"] ?? "github"), compose_slug: null };
     const dirs = projectDirs(project, roots, deployRoot);
     created = { id: projectId, dirs: null, volumes: [] };
 

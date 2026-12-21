@@ -14,7 +14,7 @@ export interface Project {
   branchComment?: boolean;
   groupName: string | null;
   /** What the Compose project name and deploy folder are built from. Fixed when the project is created, so renaming never moves it. */
-  composeSlug?: string | null;
+  composeSlug: string | null;
   classification?: ProjectClassification | null;
   importPending?: boolean;
   id: number;
@@ -102,7 +102,7 @@ export interface ProjectRow {
   branch_share_env?: number;
   branch_comment?: number;
   group_name: string | null;
-  compose_slug?: string | null;
+  compose_slug: string | null;
   classification_json?: string | null;
   import_pending?: number;
   id: number;

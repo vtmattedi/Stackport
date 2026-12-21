@@ -42,3 +42,22 @@ test("the migration keeps the slug of a project's current name, or the one its f
     assert.equal(slug(renamedBefore.id), "old-name", "the folder the containers were created from wins over the new display name");
   } finally { fs.rmSync(path.join(root, `${renamedBefore.id}-old-name`), { recursive: true, force: true }); }
 });
+
+test("every lookup that finds a project's stack, folder or network keeps working after a rename", async () => {
+  const { containersOf } = await import("../src/modules/status/collect");
+  const { classifyNetwork } = await import("../src/modules/maintenance/networks");
+  const { projectDirs } = await import("../src/modules/backup/projectArchive");
+  const { currentVolumeRoots } = await import("../src/modules/deployments/compose/managedVolumes");
+  const project = createProject({ name: "Shop", sourceType: "upload" });
+  const renamed = updateProject(project.id, { name: "Totally different" }).project;
+  const compose = `${project.id}-shop`;
+
+  const row = (name: string) => ({ composeProject: name, name: `${name}-web-1` }) as Parameters<typeof containersOf>[1][number];
+  assert.equal(containersOf(renamed, [row(compose), row("other")]).length, 1, "the dashboard still sees the running containers");
+
+  const stored = getDatabase().prepare("SELECT id, name, compose_slug, source_type FROM projects WHERE id = ?").get(project.id) as { id: number; name: string; compose_slug: string | null; source_type: string };
+  assert.equal(projectDirs(stored, currentVolumeRoots(), "/deploy").repo, `/deploy/${compose}`, "backups and moves read the folder the files are in");
+
+  const net = classifyNetwork({ Name: `${compose}_default`, Labels: { "com.docker.compose.project": compose } } as never, [stored]);
+  assert.equal(net.projectId, project.id, "the network still belongs to the project");
+});

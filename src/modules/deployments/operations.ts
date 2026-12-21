@@ -132,7 +132,7 @@ export async function applyProjectNetworkGroup(projectId: number): Promise<void>
 }
 
 /** Takes a project that is being deleted off its group network. */
-export async function leaveNetworkGroup(project: Pick<Project, "id" | "name">): Promise<void> {
+export async function leaveNetworkGroup(project: Pick<Project, "id" | "name" | "composeSlug">): Promise<void> {
   await syncGroupNetwork({ projectId: project.id, composeProject: expectedComposeProjectName(project), group: null, services: [] });
 }
 
