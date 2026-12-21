@@ -28,6 +28,9 @@ export interface ProjectSummaryView {
   id: number;
   name: string;
   group: string | null;
+  purpose: string | null;
+  environment: string | null;
+  tags: string[];
   sourceType: "github" | "upload";
   repo: string | null;
   branch: string | null;
@@ -76,6 +79,9 @@ function summarize(project: Project): ProjectSummaryView {
     ...(project.branchParentId ? { branchParentId: project.branchParentId } : {}),
     name: project.name,
     group: project.groupName,
+    purpose: project.classification?.purpose ?? null,
+    environment: project.classification?.environment ?? null,
+    tags: project.classification?.tags ?? [],
     sourceType: project.sourceType,
     repo: safeRepo(project.githubRepo),
     branch: project.autoDeployBranch,
@@ -95,9 +101,44 @@ function loadProject(id: number): Project | null {
   return row ? rowToProject(row) : null;
 }
 
-export function listProjectsView(): ProjectSummaryView[] {
+export interface ProjectFilter { group?: string; tag?: string; environment?: string; purpose?: string }
+
+const same = (a: string | null | undefined, b: string): boolean => (a ?? "").toLowerCase() === b.toLowerCase();
+
+/** Every project, or those matching all the filters given. A `group` of "" means the projects with no group. */
+export function listProjectsView(filter: ProjectFilter = {}): ProjectSummaryView[] {
   const rows = getDatabase().prepare("SELECT * FROM projects ORDER BY name").all() as ProjectRow[];
-  return rows.map((row) => summarize(rowToProject(row)));
+  return rows.map((row) => summarize(rowToProject(row))).filter((project) =>
+    (filter.group === undefined || same(project.group, filter.group))
+    && (filter.tag === undefined || project.tags.some((tag) => same(tag, filter.tag!)))
+    && (filter.environment === undefined || same(project.environment, filter.environment))
+    && (filter.purpose === undefined || same(project.purpose, filter.purpose)));
+}
+
+export interface ProjectOrganizationView {
+  groups: { name: string | null; projects: { id: number; name: string }[] }[];
+  environments: { name: string; count: number }[];
+  purposes: { name: string; count: number }[];
+  tags: { name: string; count: number }[];
+}
+
+/** How projects are grouped: each group with its projects (`name: null` is the ungrouped ones), and how many projects use each environment, purpose and tag. */
+export function listProjectOrganizationView(): ProjectOrganizationView {
+  const projects = listProjectsView();
+  const groups = new Map<string | null, { id: number; name: string }[]>();
+  const counts = { environments: new Map<string, number>(), purposes: new Map<string, number>(), tags: new Map<string, number>() };
+  const bump = (map: Map<string, number>, name: string | null): void => { if (name) map.set(name, (map.get(name) ?? 0) + 1); };
+  for (const project of projects) {
+    groups.set(project.group, [...(groups.get(project.group) ?? []), { id: project.id, name: project.name }]);
+    bump(counts.environments, project.environment);
+    bump(counts.purposes, project.purpose);
+    for (const tag of project.tags) bump(counts.tags, tag);
+  }
+  const sorted = (map: Map<string, number>) => [...map].map(([name, count]) => ({ name, count })).sort((a, b) => a.name.localeCompare(b.name));
+  return {
+    groups: [...groups].map(([name, members]) => ({ name, projects: members })).sort((a, b) => (a.name === null ? 1 : b.name === null ? -1 : a.name.localeCompare(b.name))),
+    environments: sorted(counts.environments), purposes: sorted(counts.purposes), tags: sorted(counts.tags),
+  };
 }
 
 interface PsEntry {

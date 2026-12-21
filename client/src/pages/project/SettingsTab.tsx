@@ -39,7 +39,7 @@ const INTERVALS = [
   { label: "1 hr", value: "3600" },
 ];
 
-type Section = "source" | "health" | "proxy" | "metadata";
+type Section = "source" | "health" | "proxy" | "metadata" | "name";
 type Feedback = { error: boolean; message: string };
 
 function ConfigForm({ section, label, changed, saving, feedback, save, children }: {
@@ -90,6 +90,7 @@ export function SettingsTab({ project, setProject, domains, credentials, branche
   const [source, setSource] = useState<Partial<Pick<Project, "githubRepo" | "githubCredentialId" | "autoDeployBranch" | "composeFile">>>({});
   const [health, setHealth] = useState<Partial<Pick<Project, "healthCheckEndpoint" | "healthCheckDomainId" | "healthCheckIntervalS" | "deployHealthGraceS" | "autoRollbackUnhealthy">>>({});
   const [proxy, setProxy] = useState<Partial<Pick<Project, "nginxExtraConfig" | "nginxExtraBlocks">>>({});
+  const [name, setName] = useState<string | undefined>();
   const [group, setGroup] = useState<string | undefined>();
   const [classification, setClassification] = useState<ReturnType<typeof classificationDraft>>();
   const [composeFileDialogOpen, setComposeFileDialogOpen] = useState(false);
@@ -108,6 +109,8 @@ export function SettingsTab({ project, setProject, domains, credentials, branche
   const sourceValues = { ...project, ...source };
   const healthValues = { ...project, ...health };
   const proxyValues = { ...project, ...proxy };
+  const nameValue = name ?? project.name;
+  const nameChanged = nameValue.trim() !== project.name && nameValue.trim() !== "";
   const groupValue = group ?? project.groupName ?? "";
   const labels = classification ?? classificationDraft(project.classification);
   const composeFile = sourceValues.composeFile ?? "";
@@ -291,6 +294,19 @@ export function SettingsTab({ project, setProject, domains, credentials, branche
           </ConfigForm>}
       </section>
       <ExpandableCard icon={<FolderDot size={14} />} title="Project details" storageKey="project.metadata" summary={<span className="mono">#{project.id}</span>}>
+        <div className="mt-4">
+          <ConfigForm section="name" label="name" changed={nameChanged} saving={saving} feedback={feedback.name}
+            save={() => save("name", async () => {
+              const updated = await api.updateProject(project.id, { name: nameValue.trim() });
+              setName(undefined);
+              return updated;
+            })}>
+            <Field label="Project name" htmlFor="project-name"
+              hint="The deploy folder is named after the project, so it no longer matches until you rename it under Settings > Maintenance > Deploy folders. Containers keep running until then.">
+              <Input id="project-name" value={nameValue} maxLength={100} onChange={(event) => setName(event.target.value)} />
+            </Field>
+          </ConfigForm>
+        </div>
         <div className={styles.detailGrid + " mt-4"}>
           <DetailRow label="Project ID" value={<span className="mono">{project.id}</span>} />
           <DetailRow label="Created" value={<span className="mono">{formatShortDateTime(project.createdAt)}</span>} />
