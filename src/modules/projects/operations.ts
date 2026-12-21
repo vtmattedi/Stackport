@@ -9,6 +9,7 @@ import { resolveBaseHostname } from "../ingress/managedDomains";
 import { resetGithubTrackingIfChanged } from "../automation/githubPolling";
 import { moveWebhookIfRepoChanged } from "../automation/githubWebhooks";
 import { encodeClassification } from "./classification";
+import { slugify } from "./workspace";
 
 const GITHUB_REPO_RE = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/;
 
@@ -123,11 +124,11 @@ export function createProject(input: CreateProjectInput): Project {
     const result = db
       .prepare(
         `INSERT INTO projects
-        (name, group_name, classification_json, internal_port, health_check_endpoint, health_check_interval_s, github_repo,
+        (name, compose_slug, group_name, classification_json, internal_port, health_check_endpoint, health_check_interval_s, github_repo,
          credential_id, github_credential_id, auto_deploy_branch, source_type, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(name, groupName, classification, internalPort, healthCheckEndpoint, healthCheckIntervalS, githubRepo, credentialId, githubCredentialId, autoDeployBranch, sourceType, now, now);
+      .run(name, slugify(name), groupName, classification, internalPort, healthCheckEndpoint, healthCheckIntervalS, githubRepo, credentialId, githubCredentialId, autoDeployBranch, sourceType, now, now);
 
     const projectId = Number(result.lastInsertRowid);
     // The initial domain and its project must either both persist or both roll back.
@@ -230,12 +231,12 @@ export function updateProject(projectId: number, input: UpdateProjectInput, opti
   db.transaction(() => {
     db.prepare(
       `UPDATE projects
-       SET name = ?, group_name = ?, classification_json = ?, internal_port = ?, health_check_endpoint = ?, health_check_domain_id = ?, health_check_interval_s = ?,
+       SET name = ?, compose_slug = COALESCE(compose_slug, ?), group_name = ?, classification_json = ?, internal_port = ?, health_check_endpoint = ?, health_check_domain_id = ?, health_check_interval_s = ?,
            deploy_health_grace_s = ?, auto_rollback_unhealthy = ?,
            github_repo = ?, credential_id = ?, github_credential_id = ?,
            auto_deploy_branch = ?, nginx_extra_config = ?, nginx_extra_blocks = ?, updated_at = ?
        WHERE id = ?`
-    ).run(name, groupName, classification, internalPort, healthCheckEndpoint, healthCheckDomainId, healthCheckIntervalS, deployHealthGraceS, autoRollbackUnhealthy ? 1 : 0, githubRepo, credentialId, githubCredentialId, autoDeployBranch, nginxExtraConfig, nginxExtraBlocks, now, projectId);
+    ).run(name, slugify(existing.name), groupName, classification, internalPort, healthCheckEndpoint, healthCheckDomainId, healthCheckIntervalS, deployHealthGraceS, autoRollbackUnhealthy ? 1 : 0, githubRepo, credentialId, githubCredentialId, autoDeployBranch, nginxExtraConfig, nginxExtraBlocks, now, projectId);
     if (classificationChanged) {
       db.prepare("UPDATE projects SET classification_json = ?, updated_at = ? WHERE branch_parent_id = ?").run(classification, now, projectId);
     }

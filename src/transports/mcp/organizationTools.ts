@@ -106,7 +106,7 @@ function registerRenameTool(server: McpServer, token: ApiToken, deps: Organizati
     tool,
     {
       title: "Rename project (destructive)",
-      description: "DESTRUCTIVE: changes a project's name. Its deploy folder and Docker Compose project name are derived from the name, so the folder no longer matches until an administrator renames it under Settings > Maintenance > Deploy folders; running containers are not touched. Two steps: the first call returns what would change and a confirmationId; call again with the same arguments and that id to apply it.",
+      description: "DESTRUCTIVE: changes a project's display name. Its deploy folder, Docker Compose project name and volumes keep the name they were created under, so running containers and data are not touched. Two steps: the first call returns what would change and a confirmationId; call again with the same arguments and that id to apply it.",
       inputSchema: {
         projectId: z.number().int().positive(),
         name: z.string().min(1).max(100).describe("The new name, up to 100 characters."),
@@ -134,7 +134,7 @@ function registerRenameTool(server: McpServer, token: ApiToken, deps: Organizati
         auditLog(actor, "mcp.write.preview", tool, "ok", { tokenId: token.id, projectId });
         return data({
           requiresConfirmation: true,
-          summary: `Rename "${now.name}" to "${name}". Its deploy folder is named after the project, so it no longer matches until an administrator renames it under Settings > Maintenance > Deploy folders. Running containers are not touched.`,
+          summary: `Rename "${now.name}" to "${name}". Only the display name changes: its deploy folder, Compose project name, containers and volumes keep the names they have.`,
           confirmationId: id,
           expiresAt: new Date(expiresAt).toISOString(),
           next: `Nothing has changed. To proceed, call ${tool} again with the same arguments and this confirmationId.`,
