@@ -62,7 +62,7 @@ const BUILT_IN = new Set(["bridge", "host", "none"]);
 /** Stackport's own stack is Compose project `stackport` (docker-compose.system.yml). */
 const SYSTEM_COMPOSE_PROJECT = "stackport";
 
-export interface ProjectRef { id: number; name: string; compose_slug: string | null | undefined }
+export interface ProjectRef { id: number; name: string; compose_slug?: string | null }
 
 export function classifyNetwork(raw: RawNetwork, projects: ProjectRef[]): NetworkOwner {
   const name = raw.Name ?? "";
@@ -79,7 +79,7 @@ export function classifyNetwork(raw: RawNetwork, projects: ProjectRef[]): Networ
   const compose = labels["com.docker.compose.project"];
   if (compose === SYSTEM_COMPOSE_PROJECT || (compose && compose === config.appServiceName)) return { kind: "stackport", label: "Stackport's own stack", projectId: null };
   if (compose) {
-    const project = projects.find((p) => expectedComposeProjectName(p) === compose);
+    const project = projects.find((p) => expectedComposeProjectName({ id: p.id, name: p.name, compose_slug: p.compose_slug }) === compose);
     if (project) return { kind: "project", label: project.name, projectId: project.id };
     return { kind: "other", label: `Compose project ${compose}`, projectId: null };
   }
