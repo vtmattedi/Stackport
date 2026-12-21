@@ -9,8 +9,8 @@ import { validateDomainRoute } from "../../modules/deployments/domainRoute";
 import { getProjectById, getProjectComposeEnvFiles, getProjectComposeVariables, getProjectIngressTargets, scanComposeFiles, validateComposeFileChoice } from "../../modules/deployments/operations";
 import { inspectRepository, resolveAppRepository } from "../../modules/github/binding";
 import type { ApiToken } from "../../modules/identity/apiTokens";
-import { addProjectDomain, ensureDomainAvailable, getProjectDomain, listProjectDomains, parseDomainName, ProjectDomainError, setProjectDomainRoute, setProjectDomainSsl, type ProjectDomain } from "../../modules/ingress/domains";
-import { startProjectDomainRoute } from "../../modules/ingress/hostnameOps";
+import { addProjectDomain, ensureDomainAvailable, getProjectDomain, listProjectDomains, parseDomainName, ProjectDomainError, removeProjectDomain, setProjectDomainRoute, setProjectDomainSsl, type ProjectDomain } from "../../modules/ingress/domains";
+import { startProjectDomainRemoval, startProjectDomainRoute } from "../../modules/ingress/hostnameOps";
 import { BranchDeploymentError, createBranchDeployment, listBranchDeployments, type BranchDeployment } from "../../modules/projects/branchDeployments";
 import { isValidBranchName } from "../../modules/projects/branchName";
 import { deleteProjectEnvFile, EnvFileUnreadableError, listProjectEnvFiles, normalizeEnvRelativePath, parseEnvVariables, patchProjectEnvFile, projectEnvOwner, SharedProjectEnvError } from "../../modules/projects/envFiles";
@@ -363,6 +363,32 @@ export function registerSetupWriteTools(server: McpServer, token: ApiToken): voi
         }).immediate();
         if (!updated) throw new SetupError("Domain not found for this project.");
         return applyDomain(updated, actor);
+      },
+    };
+  }));
+
+  const removeDomain = "stackport_remove_project_domain";
+  server.registerTool(removeDomain, {
+    title: "Remove project domain (destructive)",
+    description: "DESTRUCTIVE: remove a hostname (URL) from a project. The project stops answering on it as soon as nginx is rewritten, and anything that links to it breaks; its DNS record and certificate are left alone. A project's other hostnames are untouched. Needs explicit confirmation twice over: confirmDomain must repeat the exact hostname being removed (see stackport_get_project_setup for domain IDs), and the first call only previews and returns a confirmationId to send, with the same arguments, in a second call.",
+    inputSchema: { ...writeInput, domainId: z.number().int().positive(), confirmDomain: z.string().min(1).max(253).describe("The hostname being removed, typed out in full, to show the right one was chosen.") },
+    annotations: destructive,
+  }, (input) => change(removeDomain, input, (project) => {
+    const domain = getProjectDomain(project.id, input.domainId);
+    if (!domain) throw new SetupError("Domain not found for this project.");
+    if (input.confirmDomain.trim().toLowerCase() !== domain.domain.toLowerCase()) {
+      throw new SetupError(`confirmDomain must be exactly "${domain.domain}" to remove that hostname. Nothing was changed.`);
+    }
+    if (actionRegistry.get(projectSslKey(project.id, domain.id))?.status === "running") throw new SetupError("A domain action is already running.");
+    const others = listProjectDomains(project.id).filter((candidate) => candidate.id !== domain.id).length;
+    return {
+      summary: `Remove ${domain.domain} from "${project.name}". It stops answering on that URL once nginx is rewritten.${others === 0 ? " This is its only hostname, so the project will have no URL." : ` ${others} other hostname${others === 1 ? "" : "s"} stay.`} Its DNS record and certificate are left in place.`,
+      subject: `${domain.id}|${domain.domain}`,
+      apply: () => {
+        requireIdleCheckout(project.id);
+        if (!removeProjectDomain(project.id, domain.id)) throw new SetupError("Domain not found for this project.");
+        const action = startProjectDomainRemoval(domain);
+        return { removed: domain.domain, projectId: project.id, ...(action ? { actionId: action.id } : { warning: "Removed, but another action holds the project, so nginx was not rewritten yet. It is rewritten on the next deploy or route change." }) };
       },
     };
   }));

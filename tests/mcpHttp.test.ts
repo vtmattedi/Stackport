@@ -97,7 +97,7 @@ test("only the read-only tools exist", async () => {
     "stackport_get_project_network_group", "stackport_get_project_setup", "stackport_inspect_project_repository",
     "stackport_list_docker_networks", "stackport_list_github_repositories", "stackport_list_managed_domains",
     "stackport_list_network_groups", "stackport_list_project_actions", "stackport_list_project_branches",
-    "stackport_list_projects", "stackport_status",
+    "stackport_list_project_groups", "stackport_list_projects", "stackport_status",
   ]);
   assert.ok(tools.every((t) => t.annotations?.readOnlyHint === true));
   await client.close();
@@ -255,7 +255,7 @@ test("list_projects returns exactly the allowlisted fields", async () => {
   const { projects } = payload(await client.callTool({ name: "stackport_list_projects", arguments: {} })) as { projects: Record<string, unknown>[] };
   const project = projects.find((p) => p.id === projectId)!;
   assert.deepEqual(Object.keys(project).sort(), [
-    "branch", "deployTrigger", "domains", "group", "health", "id", "lastCommit", "name", "paused", "pendingDeploySha", "repo", "sourceType",
+    "branch", "deployTrigger", "domains", "environment", "group", "health", "id", "lastCommit", "name", "paused", "pendingDeploySha", "purpose", "repo", "sourceType", "tags",
   ]);
   assert.equal(project.repo, "owner/repo");
   assert.deepEqual(project.domains, [{ hostname: "mcp.example.com", ssl: true }]);
@@ -266,8 +266,8 @@ test("get_project returns exactly the allowlisted fields", async () => {
   const client = await connect(token);
   const project = payload(await client.callTool({ name: "stackport_get_project", arguments: { projectId } }));
   assert.deepEqual(Object.keys(project).sort(), [
-    "branch", "composeFile", "containers", "deployTrigger", "deployments", "domains", "group", "health", "id",
-    "lastCommit", "name", "paused", "pendingDeploySha", "repo", "runningAction", "sourceType",
+    "branch", "composeFile", "containers", "deployTrigger", "deployments", "domains", "environment", "group", "health", "id",
+    "lastCommit", "name", "paused", "pendingDeploySha", "purpose", "repo", "runningAction", "sourceType", "tags",
   ]);
   await client.close();
 });

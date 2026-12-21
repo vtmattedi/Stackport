@@ -27,6 +27,15 @@ async function issueTls(domain: ProjectDomain, actor: string): Promise<{ ok: boo
   return { ...result, output: [result.output, preview].filter(Boolean).join("\n") };
 }
 
+/** Rewrites nginx after a hostname was removed from a project, as the "domain-route" action the dashboard also shows. */
+export function startProjectDomainRemoval(domain: ProjectDomain): ReturnType<typeof actionRegistry.tryStart> {
+  const { projectId, id: domainId } = domain;
+  return actionRegistry.tryStart(projectRepoKey(projectId), "domain-route", { projectId, domainId, domain: domain.domain }, async () => {
+    const applied = await realRenameDeps(projectId).applyNginx();
+    return { ok: applied.ok, output: applied.message };
+  });
+}
+
 export function startProjectDomainRoute(domain: ProjectDomain, actor: string): ReturnType<typeof actionRegistry.tryStart> {
   const { projectId, id: domainId } = domain;
   return actionRegistry.tryStart(projectRepoKey(projectId), "domain-route", { projectId, domainId, domain: domain.domain }, async () => {

@@ -7,9 +7,10 @@ import { z } from "zod";
 import { requireApiToken } from "../../modules/identity/middleware/apiToken";
 import type { ApiToken } from "../../modules/identity/apiTokens";
 import { auditLog } from "../../shared/logger";
-import { getProjectIngressHealthView, getProjectNetworkView, getProjectView, getStatusView, listDockerNetworksView, listGithubRepositoriesView, listManagedDomainsView, listNetworkGroupsView, listProjectsView } from "./readModel";
+import { getProjectIngressHealthView, getProjectNetworkView, getProjectView, getStatusView, listDockerNetworksView, listGithubRepositoriesView, listManagedDomainsView, listNetworkGroupsView, listProjectOrganizationView, listProjectsView } from "./readModel";
 import { registerActionLogTool, registerLogTools } from "./logTools";
 import { registerWriteTools } from "./writeTools";
+import { registerOrganizationTools } from "./organizationTools";
 import { registerSetupReadTools, registerSetupWriteTools } from "./setupTools";
 import { registerActionStatusTools } from "./actionTools";
 import { registerDnsTools } from "./dnsTools";
@@ -61,12 +62,31 @@ export function buildMcpServer(token: ApiToken): McpServer {
     "stackport_list_projects",
     {
       title: "List projects",
-      description: "Every project with its repository, branch, deploy trigger, health, last commit and domains.",
+      description: "Every project with its group, purpose, environment, tags, repository, branch, deploy trigger, health, last commit and domains. Give group, tag, environment or purpose to list only the matching projects (all that are given must match, ignoring case); a group of \"\" lists the projects with no group.",
+      inputSchema: {
+        group: z.string().max(100).optional(),
+        tag: z.string().max(64).optional(),
+        environment: z.string().max(64).optional(),
+        purpose: z.string().max(64).optional(),
+      },
+      annotations: READ_ONLY,
+    },
+    (filter: { group?: string; tag?: string; environment?: string; purpose?: string }) => {
+      audit("stackport_list_projects", { ...filter });
+      return result({ projects: listProjectsView(filter) });
+    }
+  );
+
+  server.registerTool(
+    "stackport_list_project_groups",
+    {
+      title: "List project groups, environments, purposes and tags",
+      description: "How projects are grouped: every project group with its projects (the group-less ones have a null name), and every environment, purpose and tag in use with how many projects have it. Use it to pick a value for stackport_list_projects filters or stackport_set_project_organization.",
       annotations: READ_ONLY,
     },
     () => {
-      audit("stackport_list_projects");
-      return result({ projects: listProjectsView() });
+      audit("stackport_list_project_groups");
+      return result(listProjectOrganizationView());
     }
   );
 
@@ -174,6 +194,7 @@ export function buildMcpServer(token: ApiToken): McpServer {
   if (token.scopes.includes("write")) {
     registerWriteTools(server, token);
     registerSetupWriteTools(server, token);
+    registerOrganizationTools(server, token);
   }
   if (token.scopes.includes("logs")) registerLogTools(server, token);
   if (token.scopes.includes("action_logs")) registerActionLogTool(server, token);

@@ -30,7 +30,7 @@ import { branchCheckoutConflict } from "../../modules/projects/branchDeployments
  * act on a first call. Every call is audited, with the token as the actor.
  */
 
-export type WriteKind = "deploy" | "pull" | "rollback" | "restart" | "stop" | "network_group" | "hostname" | "repository" | "setup";
+export type WriteKind = "deploy" | "pull" | "rollback" | "restart" | "stop" | "network_group" | "hostname" | "repository" | "setup" | "organization" | "rename";
 
 export interface ProjectLike { id: number; name: string; groupName: string | null; lastStatus: string; autoDeployBranch: string | null }
 
@@ -45,7 +45,7 @@ export interface WriteDeps {
   now(): number;
 }
 
-export interface WriteParams { branch?: string; deploymentId?: number; networkGroup?: string | null; networkServices?: string[]; hostname?: string; allowHttp?: boolean; configuration?: string }
+export interface WriteParams { branch?: string; deploymentId?: number; networkGroup?: string | null; networkServices?: string[]; hostname?: string; allowHttp?: boolean; configuration?: string; organization?: string; name?: string }
 
 export const CONFIRMATION_TTL_MS = 5 * 60_000;
 
@@ -83,7 +83,7 @@ function canonical(params: WriteParams): string {
     branch: params.branch ?? null, deploymentId: params.deploymentId ?? null,
     networkGroup: params.networkGroup ?? null, networkServices: params.networkServices ? [...params.networkServices].sort() : null,
     hostname: params.hostname ?? null, allowHttp: params.allowHttp === true,
-    configuration: params.configuration ?? null,
+    configuration: params.configuration ?? null, organization: params.organization ?? null, name: params.name ?? null,
   });
 }
 
