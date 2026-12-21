@@ -32,7 +32,7 @@ test("the catalog lists every tool with the scope it needs, and write tools are 
   assert.deepEqual(write, [
     "stackport_add_project_domain", "stackport_create_branch_deployment", "stackport_create_project_from_repository",
     "stackport_delete_project_env_file", "stackport_deploy_project", "stackport_generate_project_env_value",
-    "stackport_pull_project", "stackport_rename_project", "stackport_restart_project", "stackport_rollback_project", "stackport_set_network_group",
+    "stackport_pull_project", "stackport_remove_project_domain", "stackport_rename_project", "stackport_restart_project", "stackport_rollback_project", "stackport_set_network_group",
     "stackport_set_project_branch", "stackport_set_project_compose_file", "stackport_set_project_domain_route",
     "stackport_set_project_env_file", "stackport_set_project_hostname", "stackport_set_project_organization", "stackport_stop_project",
   ]);
