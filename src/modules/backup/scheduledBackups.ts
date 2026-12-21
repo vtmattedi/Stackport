@@ -6,15 +6,16 @@ import { getDatabase } from "../../config/database";
 import { FULL_BACKUP_MAX_UPLOAD_BYTES } from "../../shared/backupLimits";
 import { auditLog, logger } from "../../shared/logger";
 import { enqueueNotificationTx } from "../notifications/operations";
-import { backupFailedEvent } from "../notifications/events";
+import { backupFailedEvent, backupPartialEvent } from "../notifications/events";
 import { readArchiveAsync } from "./archive";
 import { exportInWorker, verifyInWorker } from "./backupWorkers";
-import { BACKUP_ID, ensureBackupSpace, restorePlanExists, scheduledBackupFile, scheduledBackupName, scheduledBackupsDir, sha256Backup } from "./backupFiles";
+import { BACKUP_ID, ensureBackupSpace, projectBackupFile, projectBackupName, restorePlanExists, scheduledBackupFile, scheduledBackupName, scheduledBackupsDir, sha256Backup } from "./backupFiles";
 import { uploadBackupToB2 } from "./backblaze";
 import { automaticBackupDestination, externalBackupStorage } from "./externalStorage";
 import { StorageProviderError } from "./storageProvider";
 import { getFullBackup, reconcileFullBackups, startFullBackup } from "./fullBackup";
 import { activeArchive, backupRun, claimUpload, queueDueBackup, type BackupRun } from "./scheduledRuns";
+import { activeProjectArchive, claimProjectUpload, projectBackupRun, projectBackupSchedule, queueDueProjectBackup, type ProjectBackupRun } from "./projectBackupRuns";
 import { backupPassphrase, getBackupSchedules, onB2SettingsChange, ScheduledBackupError } from "./scheduledSettings";
 
 const TICK_MS = 15_000;
@@ -61,9 +62,13 @@ async function publishArchive(db: Database.Database, run: BackupRun, source: str
     await fs.promises.chmod(source, 0o600);
     await fs.promises.rename(source, file);
   }
-  db.prepare("UPDATE scheduled_backup_runs SET archive_state = 'done', finished_at = ?, size = ?, sha256 = ? WHERE id = ?")
-    .run(now(), size, sha256, run.id);
-  auditLog("system", "scheduled-backup.archive.finished", run.id, "ok", { scope: run.scope, size });
+  const warning = run.scope === "full" ? getFullBackup(run.id, db)?.warning ?? null : null;
+  db.transaction(() => {
+    db.prepare("UPDATE scheduled_backup_runs SET archive_state = 'done', finished_at = ?, size = ?, sha256 = ?, archive_warning = ? WHERE id = ?")
+      .run(now(), size, sha256, warning, run.id);
+    if (warning) enqueueNotificationTx(db, backupPartialEvent(run.id));
+  }).immediate();
+  auditLog("system", "scheduled-backup.archive.finished", run.id, warning ? "fail" : "ok", { scope: run.scope, size, ...(warning ? { warning } : {}) });
 }
 
 function previousSize(db: Database.Database, run: BackupRun): number {
@@ -120,14 +125,85 @@ async function createArchive(db: Database.Database, run: BackupRun, now: () => n
   await cleanupWork(run);
 }
 
-async function transfer(db: Database.Database, run: BackupRun, signal: AbortSignal, now: () => number, upload: typeof uploadBackupToB2): Promise<void> {
+/** What a transfer needs from a run, whichever table holds it. */
+interface UploadJob {
+  table: "scheduled_backup_runs" | "project_backup_runs";
+  run: Pick<BackupRun, "id" | "remote_provider" | "remote_destination" | "remote_key" | "size" | "sha256" | "upload_attempts">;
+  file: string;
+  audit: string;
+  notify: () => void;
+}
+
+function scheduledUpload(db: Database.Database, run: BackupRun): UploadJob {
+  return { table: "scheduled_backup_runs", run, file: scheduledBackupFile(run.scope, run.id), audit: "scheduled-backup", notify: () => notifyFailure(db, run, "upload") };
+}
+
+function projectUpload(db: Database.Database, run: ProjectBackupRun): UploadJob {
+  return { table: "project_backup_runs", run, file: projectBackupFile(run.project_id, run.id), audit: "project-backup", notify: () => notifyProjectFailure(db, run, "upload") };
+}
+
+function notifyProjectFailure(db: Database.Database, run: ProjectBackupRun, stage: "archive" | "upload"): void {
+  enqueueNotificationTx(db, backupFailedEvent(run.id, stage));
+  auditLog("system", `project-backup.${stage}.failed`, run.id, "fail", { projectId: run.project_id });
+}
+
+function failedProjectArchive(db: Database.Database, run: ProjectBackupRun, message: string, now: number): void {
+  db.transaction(() => {
+    const updated = db.prepare(`
+      UPDATE project_backup_runs SET archive_state = 'failed', archive_error = ?, finished_at = ?, upload_state = 'disabled'
+      WHERE id = ? AND archive_state IN ('queued', 'running')
+    `).run(message.slice(0, 1500), now, run.id);
+    if (updated.changes) notifyProjectFailure(db, run, "archive");
+  }).immediate();
+}
+
+function fullBackupBusy(db: Database.Database): boolean {
+  return Boolean(db.prepare("SELECT 1 FROM full_backups WHERE state = 'running' OR quiesced_json <> '{}' LIMIT 1").get());
+}
+
+/**
+ * One project's archive, made by the full backup machinery for that project alone (fullBackup.ts), so it uses the project's copy mode, holds its
+ * action slot, and is recovered after a restart like any other backup. A queued run waits while an instance backup is queued or running.
+ */
+async function createProjectArchive(db: Database.Database, run: ProjectBackupRun, now: () => number): Promise<void> {
+  const final = projectBackupFile(run.project_id, run.id);
+  try {
+    if (run.archive_state === "queued") {
+      if (restorePlanExists() || activeArchive(db) || fullBackupBusy(db)) return;
+      const passphrase = backupPassphrase(db);
+      const previous = (db.prepare("SELECT size FROM project_backup_runs WHERE project_id = ? AND archive_state = 'done' ORDER BY finished_at DESC LIMIT 1")
+        .get(run.project_id) as { size: number } | undefined)?.size ?? 0;
+      await ensureBackupSpace(scheduledBackupsDir(), previous * 2);
+      if (!db.prepare("UPDATE project_backup_runs SET archive_state = 'running' WHERE id = ? AND archive_state = 'queued'").run(run.id).changes) return;
+      auditLog("system", "project-backup.archive.started", run.id, "ok", { projectId: run.project_id });
+      await startFullBackup(passphrase, db, { id: run.id, windowEndsAt: null, project: { id: run.project_id, file: final } });
+      return;
+    }
+    const job = getFullBackup(run.id, db);
+    if (job?.state === "running") return;
+    if (job?.state !== "done") throw new Error(job?.error ?? "The project backup was interrupted before it could start.");
+    await readArchiveAsync(final, backupPassphrase(db), async () => undefined);
+    const { size } = await fs.promises.stat(final);
+    const sha256 = await sha256Backup(final);
+    db.prepare("UPDATE project_backup_runs SET archive_state = 'done', finished_at = ?, size = ?, sha256 = ? WHERE id = ? AND archive_state = 'running'")
+      .run(now(), size, sha256, run.id);
+    auditLog("system", "project-backup.archive.finished", run.id, "ok", { projectId: run.project_id, size });
+  } catch (error) {
+    failedProjectArchive(db, run, error instanceof Error ? error.message : "Could not create the project's archive.", now());
+    await fs.promises.rm(final, { force: true });
+  }
+  await fs.promises.rm(`${final}.partial`, { force: true });
+}
+
+async function transfer(db: Database.Database, job: UploadJob, signal: AbortSignal, now: () => number, upload: typeof uploadBackupToB2): Promise<void> {
+  const { run, table } = job;
   const configChange = new StorageProviderError("The backup provider settings changed during this transfer. Retry the upload with the updated settings.");
   const controller = new AbortController();
   const stopWatching = onB2SettingsChange(db, () => controller.abort(configChange));
   const transferSignal = AbortSignal.any([signal, controller.signal]);
   try {
     if (!run.remote_provider || !run.remote_key || run.size === null || !run.sha256) throw new StorageProviderError("This archive is missing its upload metadata.");
-    const file = scheduledBackupFile(run.scope, run.id);
+    const file = job.file;
     const stat = await fs.promises.stat(file).catch(() => null);
     if (!stat?.isFile() || stat.size !== run.size || await sha256Backup(file, transferSignal) !== run.sha256) {
       throw new StorageProviderError("The local archive is missing or has changed. Create another backup.");
@@ -141,21 +217,21 @@ async function transfer(db: Database.Database, run: BackupRun, signal: AbortSign
     await externalBackupStorage(db, run.remote_provider, { automatic: true, upload })
       .upload({ file, key: run.remote_key, size: run.size, sha256: run.sha256 }, transferSignal);
     transferSignal.throwIfAborted();
-    db.prepare("UPDATE scheduled_backup_runs SET upload_state = 'done', uploaded_at = ?, upload_error = NULL WHERE id = ?")
+    db.prepare(`UPDATE ${table} SET upload_state = 'done', uploaded_at = ?, upload_error = NULL WHERE id = ?`)
       .run(now(), run.id);
-    auditLog("system", "scheduled-backup.upload.finished", run.id, "ok", { scope: run.scope });
+    auditLog("system", `${job.audit}.upload.finished`, run.id, "ok");
   } catch (error) {
     if (signal.aborted && !controller.signal.aborted) {
-      db.prepare("UPDATE scheduled_backup_runs SET upload_state = 'retrying', upload_retry_at = ?, upload_attempts = MAX(0, upload_attempts - 1) WHERE id = ?").run(now(), run.id);
+      db.prepare(`UPDATE ${table} SET upload_state = 'retrying', upload_retry_at = ?, upload_attempts = MAX(0, upload_attempts - 1) WHERE id = ?`).run(now(), run.id);
       return;
     }
     const failure = controller.signal.aborted ? configChange : error;
     const detail = failure instanceof StorageProviderError || failure instanceof ScheduledBackupError ? failure.message : "Could not upload the local archive.";
     const delay = failure instanceof StorageProviderError && failure.retryable ? BACKOFF_MS[run.upload_attempts - 1] : undefined;
     db.transaction(() => {
-      db.prepare("UPDATE scheduled_backup_runs SET upload_state = ?, upload_error = ?, upload_retry_at = ? WHERE id = ?")
+      db.prepare(`UPDATE ${table} SET upload_state = ?, upload_error = ?, upload_retry_at = ? WHERE id = ?`)
         .run(delay === undefined ? "failed" : "retrying", detail, delay === undefined ? null : now() + delay, run.id);
-      if (delay === undefined) notifyFailure(db, run, "upload");
+      if (delay === undefined) job.notify();
     }).immediate();
   } finally { stopWatching(); }
 }
@@ -189,6 +265,36 @@ export function pruneScheduledBackups(db: Database.Database, now: number): void 
   `).run();
 }
 
+/** Keep each project's newest archives, as many as its schedule says (7 when it has none, as for a deleted project), and any awaiting upload. */
+export function pruneProjectBackups(db: Database.Database, now: number): void {
+  const runs = db.prepare(`
+    SELECT * FROM project_backup_runs WHERE archive_state = 'done' AND pruned_at IS NULL
+    ORDER BY project_id, finished_at DESC, rowid DESC
+  `).all() as ProjectBackupRun[];
+  const available = new Map<number, number>();
+  for (const run of runs) {
+    const file = projectBackupFile(run.project_id, run.id);
+    const activeUpload = run.upload_state === "uploading" || run.upload_state === "pending" || run.upload_state === "retrying";
+    const usable = availableArchive(file, run.size);
+    const count = usable ? (available.get(run.project_id) ?? 0) + 1 : available.get(run.project_id) ?? 0;
+    available.set(run.project_id, count);
+    if (usable && (count <= projectBackupSchedule(db, run.project_id).keepCount || activeUpload)) continue;
+    if (!usable && activeUpload) continue;
+    try { fs.rmSync(file, { force: true }); }
+    catch (error) {
+      logger.warn({ id: run.id, code: (error as NodeJS.ErrnoException).code }, "project-backup.prune-failed");
+      continue;
+    }
+    db.prepare("UPDATE project_backup_runs SET pruned_at = ?, archive_error = ? WHERE id = ?")
+      .run(now, usable ? null : "The local archive is missing or its size has changed.", run.id);
+  }
+  // A project run's own record keeps everything a restore needs once it is published.
+  db.prepare(`
+    DELETE FROM full_backups WHERE scheduled = 1 AND state != 'running' AND quiesced_json = '{}' AND cleanup_pending = 0
+      AND id IN (SELECT id FROM project_backup_runs WHERE archive_state IN ('done', 'failed'))
+  `).run();
+}
+
 export class ScheduledBackupWorker {
   private timer: ReturnType<typeof setInterval> | undefined;
   private tickWork: Promise<void> | undefined;
@@ -201,8 +307,12 @@ export class ScheduledBackupWorker {
   start(): void {
     if (this.timer) return;
     // The old worker could have completed at B2 without recording its answer.
-    getDatabase().prepare(`UPDATE scheduled_backup_runs SET upload_state = 'retrying', upload_retry_at = ?,
-      upload_attempts = MAX(0, upload_attempts - 1) WHERE upload_state = 'uploading'`).run(this.now());
+    const db = getDatabase();
+    for (const table of ["scheduled_backup_runs", "project_backup_runs"]) {
+      db.prepare(`UPDATE ${table} SET upload_state = 'retrying', upload_retry_at = ?,
+        upload_attempts = MAX(0, upload_attempts - 1) WHERE upload_state = 'uploading'`).run(this.now());
+    }
+    db.prepare("UPDATE project_backup_runs SET restore_state = 'failed', restore_error = 'Interrupted by a restart. Check the project list for a partly restored project before trying again.' WHERE restore_state = 'running'").run();
     this.controller = new AbortController();
     this.timer = setInterval(() => this.wake(), TICK_MS);
     this.timer.unref();
@@ -227,17 +337,30 @@ export class ScheduledBackupWorker {
     await reconcileFullBackups(db);
     if (signal.aborted || restorePlanExists()) return;
     pruneScheduledBackups(db, this.now());
+    pruneProjectBackups(db, this.now());
     if (!this.archiveWork) {
-      const run = activeArchive(db) ?? queueDueBackup(db, this.now());
+      // One archive at a time: an instance backup first, then the projects' own schedules. A queued project run holds back the next instance run.
+      let work: { id: string; done: Promise<void> } | undefined;
+      const run = activeArchive(db) ?? (activeProjectArchive(db) ? null : queueDueBackup(db, this.now()));
       if (run?.archive_state === "missed") notifyFailure(db, run, "archive");
-      else if (run) this.archiveWork = createArchive(db, run, this.now)
-        .catch(() => logger.error({ id: run.id }, "scheduled-backup.archive-worker-failed"))
-        .finally(() => { this.archiveWork = undefined; });
+      else if (run) work = { id: run.id, done: createArchive(db, run, this.now) };
+      else {
+        const project = activeProjectArchive(db) ?? queueDueProjectBackup(db, this.now());
+        if (project) work = { id: project.id, done: createProjectArchive(db, project, this.now) };
+      }
+      if (work) {
+        const { id } = work;
+        this.archiveWork = work.done
+          .catch(() => logger.error({ id }, "scheduled-backup.archive-worker-failed"))
+          .finally(() => { this.archiveWork = undefined; });
+      }
     }
     if (!this.uploadWork) {
       const run = claimUpload(db, this.now());
-      if (run) this.uploadWork = transfer(db, run, signal, this.now, this.upload)
-        .catch(() => logger.error({ id: run.id }, "scheduled-backup.upload-worker-failed"))
+      const project = run ? null : claimProjectUpload(db, this.now());
+      const job = run ? scheduledUpload(db, run) : project ? projectUpload(db, project) : null;
+      if (job) this.uploadWork = transfer(db, job, signal, this.now, this.upload)
+        .catch(() => logger.error({ id: job.run.id }, "scheduled-backup.upload-worker-failed"))
         .finally(() => { this.uploadWork = undefined; });
     }
   }
@@ -251,4 +374,12 @@ export function scheduledDownload(db: Database.Database, id: string): { path: st
   const file = scheduledBackupFile(run.scope, id);
   if (run.size === null || !availableArchive(file, run.size)) return null;
   return { path: file, name: scheduledBackupName(run.scope, id), size: run.size };
+}
+
+export function projectDownload(db: Database.Database, id: string): { path: string; name: string; size: number } | null {
+  const run = projectBackupRun(db, id);
+  if (!run || run.archive_state !== "done" || run.pruned_at !== null) return null;
+  const file = projectBackupFile(run.project_id, id);
+  if (run.size === null || !availableArchive(file, run.size)) return null;
+  return { path: file, name: projectBackupName(run.project_id, id), size: run.size };
 }

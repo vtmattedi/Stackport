@@ -97,6 +97,12 @@ import type {
   ScheduledBackupScope,
   ScheduledBackupRun,
   ScheduledBackupStatus,
+  ProjectBackupSettings,
+  ProjectBackupSettingsView,
+  ProjectBackupSchedule,
+  ProjectBackupScheduleInput,
+  ProjectBackupRun,
+  ProjectBackupStatus,
   RestorePreview,
   RestoreStatus,
   LocalBackupSource,
@@ -772,12 +778,23 @@ export const api = {
   getScheduledBackups: () => request<ScheduledBackupStatus>("/backup/scheduled"),
   updateBackupSchedule: (settings: BackupScheduleUpdate) =>
     request<BackupScheduleSettings>("/backup/scheduled/settings", { method: "PATCH", body: JSON.stringify(settings) }),
+  getProjectBackupSettings: () => request<{ projects: ProjectBackupSettingsView[]; postgresDumpCommand: string }>("/backup/scheduled/projects"),
+  saveProjectBackupSettings: (projectId: number, settings: ProjectBackupSettings) =>
+    request<ProjectBackupSettingsView>(`/backup/scheduled/projects/${projectId}`, { method: "PUT", body: JSON.stringify(settings) }),
   runScheduledBackup: (scope: ScheduledBackupScope) =>
     request<ScheduledBackupRun>("/backup/scheduled/run", { method: "POST", body: JSON.stringify({ scope }) }),
   testBackupDestination: (provider: string, destination: BackupDestination) =>
     request<{ ok: true; verified: "list" | "list-and-write" }>(`/backup/external/${encodeURIComponent(provider)}/test`, {
       method: "POST", body: JSON.stringify({ destination }),
     }),
+  getProjectBackups: () => request<ProjectBackupStatus>("/backup/scheduled/project-backups"),
+  saveProjectBackupSchedule: (projectId: number, schedule: ProjectBackupScheduleInput) =>
+    request<ProjectBackupSchedule>(`/backup/scheduled/projects/${projectId}/schedule`, { method: "PUT", body: JSON.stringify(schedule) }),
+  runProjectBackup: (projectId: number) => request<ProjectBackupRun>(`/backup/scheduled/projects/${projectId}/run`, { method: "POST" }),
+  retryProjectBackupUpload: (id: string) => request<{ ok: true }>(`/backup/scheduled/project-runs/${encodeURIComponent(id)}/retry-upload`, { method: "POST" }),
+  restoreProjectBackup: (id: string, name: string) =>
+    request<{ ok: true }>(`/backup/scheduled/project-runs/${encodeURIComponent(id)}/restore`, { method: "POST", body: JSON.stringify({ name }) }),
+  projectBackupDownloadUrl: (id: string) => `/api/backup/scheduled/project-runs/${encodeURIComponent(id)}/download`,
   retryBackupUpload: (id: string) => request<{ ok: true }>(`/backup/scheduled/${encodeURIComponent(id)}/retry-upload`, { method: "POST" }),
   scheduledBackupDownloadUrl: (id: string) => `/api/backup/scheduled/${encodeURIComponent(id)}/download`,
   getRestoreStatus: () => request<RestoreStatus>("/backup/restore"),

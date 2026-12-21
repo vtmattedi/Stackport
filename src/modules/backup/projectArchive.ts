@@ -15,7 +15,7 @@ import { sealEnvVariables, tryReadEnvVariables, type EnvVariable, type ProjectEn
 import { deployRoot as configuredDeployRoot, expectedComposeProjectName } from "../projects/workspace";
 import { ArchiveError, ArchiveWriter, isSafeEntryName, readArchiveAsync, readEntryBufferAsync, writeEntryToAsync } from "./archive";
 import { ensureInstanceIdentity } from "./instance";
-import type { VolumeEngine, VolumeSource } from "./volumeEngine";
+import { SnapshotTimeout, type MountedVolume, type SnapshotHooks, type VolumeEngine, type VolumeSource } from "./volumeEngine";
 import { LATEST_SCHEMA_VERSION } from "./manifest";
 import { rebasePath } from "../../shared/hostPath";
 import { backupWriteGuard } from "./backupFiles";
@@ -54,9 +54,34 @@ const CARRIED_COLUMNS = [
   "volumes_managed", "hardened_defaults", "network_group", "ingress_isolated", "github_deploy_on", "classification_json",
 ] as const;
 
-/** One volume of the project carried as a tar made by the privileged helper: the managed directory, or a Docker named volume. `tree` is the digest of what is in it. */
-export interface VolumeRecord { id: string; kind: "managed" | "named"; /** The volume's key in the Compose file (named volumes). */ key: string; nameSuffix?: string; tree: string; /** The archive entry, under `files/`. */ blob: string }
+/**
+ * One volume of the project carried as a tar made by the privileged helper: the managed directory, a Docker named volume, or an `attached` volume (one mounted
+ * into the project's containers that Compose does not own: an anonymous volume from an image's VOLUME, or one with a custom name). `tree` is the digest of what is in it.
+ */
+export interface VolumeRecord {
+  id: string; kind: "managed" | "named" | "attached";
+  /** The volume's key in the Compose file (named volumes), or the key it is restored under (attached volumes). */ key: string;
+  nameSuffix?: string; tree: string; /** The archive entry, under `files/`. */ blob: string;
+  /** Attached volumes: where it was mounted (empty when no container mounted it), and its name on the source unless Docker made that name up. */
+  attached?: { service: string; path: string; sourceName?: string };
+}
 const VOLUME_KEY = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+/** The name Docker gives an anonymous volume. */
+const ANONYMOUS_VOLUME = /^[0-9a-f]{64}$/;
+/** How long a snapshot may keep a project paused for its last catch-up copy. */
+export const SNAPSHOT_MAX_FREEZE_MS = 60_000;
+
+/** A readable key for an attached volume, unique within the project: `anon-<service>-<last path part>` or `vol-<name>`. */
+function attachedKey(volume: MountedVolume, taken: Set<string>): string {
+  const clean = (value: string) => value.replace(/[^A-Za-z0-9_.-]+/g, "-").replace(/^[^A-Za-z0-9]+|-+$/g, "");
+  const base = (ANONYMOUS_VOLUME.test(volume.name)
+    ? ["anon", clean(volume.service), clean(volume.destination.split("/").filter(Boolean).pop() ?? "")].filter(Boolean).join("-")
+    : `vol-${clean(volume.name)}`).slice(0, 100) || "anon";
+  let key = base;
+  for (let n = 2; taken.has(key) || !VOLUME_KEY.test(key); n += 1) key = `${base}-${n}`;
+  taken.add(key);
+  return key;
+}
 
 export interface ProjectContent {
   /** Volumes carried by the helper; absent when the archive was made without it (volume files are then plain `files`). */
@@ -97,6 +122,12 @@ export interface ProjectManifest {
   live?: boolean;
   /** Online capture whose staged tar was verified. Recovery still requires application review. */
   onlineCopy?: true;
+  /** With `onlineCopy`: changes made during the copy were accepted. The volume trees describe what was archived, not one moment of the source. */
+  onlineChangesAccepted?: true;
+  /** Copied from a snapshot of a running project: every volume as it was at one moment, while the containers were briefly paused. The trees verify. */
+  snapshotCopy?: true;
+  /** How long the project was paused for the snapshot. */
+  snapshotPausedMs?: number;
   hostnames: SourceHostname[];
   certificateSuggestions?: CertificateRestoreSuggestion[];
   /** The branch the running revision was deployed from (a one-off deploy of another branch than the configured one): the target deploys that one first. */
@@ -156,7 +187,8 @@ export function contentDigest(content: ProjectContent): string {
     files: [...content.files].sort((a, b) => byCode(a.name, b.name)).map((f) => [f.name, f.size, f.sha256]),
   };
   // Only when there are volumes: an archive without them keeps the digest it was written with.
-  const volumes = [...(content.volumes ?? [])].sort((a, b) => byCode(a.id, b.id)).map((v) => [v.id, v.kind, v.key, v.tree, ...(v.nameSuffix === undefined ? [] : [v.nameSuffix])]);
+  const volumes = [...(content.volumes ?? [])].sort((a, b) => byCode(a.id, b.id)).map((v) => [v.id, v.kind, v.key, v.tree, ...(v.nameSuffix === undefined ? [] : [v.nameSuffix]),
+    ...(v.attached ? [v.attached.service, v.attached.path, v.attached.sourceName ?? null] : [])]);
   return crypto.createHash("sha256").update(JSON.stringify(volumes.length ? { ...canonical, volumes } : canonical)).digest("hex");
 }
 
@@ -240,10 +272,16 @@ export interface ExportProjectOptions {
   engine?: VolumeEngine | null;
   /** Copy even though the project's containers are running. The copy may be inconsistent, so its volumes cannot be verified, and the archive says so. */
   allowRunning?: boolean;
-  /** Reject changes to the live filesystem observed during capture. */
+  /** Copy online through a staged extract, and reject changes to the live filesystem observed during capture. */
   verifyOnlineCopy?: boolean;
-  /** Full backups require every attached Docker volume to have a portable name. */
-  mountedVolumeNames?: string[];
+  /** With `verifyOnlineCopy`: accept changes made during the copy instead of failing. Each volume records the tree of what was copied, so the archive still
+   *  verifies on import, but the data may be only crash-consistent. */
+  acceptOnlineChanges?: boolean;
+  /** The Docker volumes mounted into the project's containers. Given (by full and project backups), every one that is not a Compose volume of the project is
+   *  carried as an `attached` volume, so nothing the project uses is left out. */
+  mountedVolumes?: MountedVolume[];
+  /** Copy a running project from a point-in-time snapshot: its containers are paused only for a last, short catch-up copy (see `snapshotTars`). */
+  snapshot?: Omit<SnapshotHooks, "maxFreezeMs"> & { maxFreezeMs?: number };
   checkWrite?: (bytes: number) => void;
 }
 
@@ -258,7 +296,7 @@ export async function exportProject(options: ExportProjectOptions): Promise<Proj
   const dbContent = readDbContent(db, project.id);
   const engine = options.engine ?? null;
   const composeProject = expectedComposeProjectName(project);
-  if (engine && !options.allowRunning) {
+  if (engine && !options.allowRunning && !options.snapshot) {
     const running = await engine.runningContainers(composeProject);
     if (running.length) throw new ProjectArchiveError(`The project is running (${running.length} container(s)). Stop it first: the files of a running database are not a consistent copy.`, "running");
   }
@@ -299,13 +337,15 @@ export async function exportProject(options: ExportProjectOptions): Promise<Proj
 
     // Volumes through the helper: tar (owners and modes intact) and a digest of the tree, both read as root.
     const volumes: VolumeRecord[] = [];
-    const notCarriedVolumes: string[] = [];
+    let notCarriedVolumes: string[] = [];
     const blobs: NonNullable<ProjectManifest["blobs"]> = [];
+    let snapshotPausedMs: number | undefined;
+    if (options.snapshot && !engine?.snapshotTars) throw new ProjectArchiveError("A snapshot copy needs the Docker volume helper.", "needs-helper");
     if (engine) {
       sweepStale(path.dirname(outPath), ".project-export-");
       const work = fs.mkdtempSync(path.join(path.dirname(outPath), ".project-export-"));
       try {
-        const sources: (Pick<VolumeRecord, "id" | "kind" | "key" | "nameSuffix"> & { source: VolumeSource })[] = [];
+        const sources: (Pick<VolumeRecord, "id" | "kind" | "key" | "nameSuffix" | "attached"> & { source: VolumeSource })[] = [];
         if (fs.existsSync(dirs.volumes)) sources.push({ id: "managed", kind: "managed", key: "", source: { kind: "bind", hostPath: managedVolumesRoot(roots, project.id).host } });
         const prefix = `${composeProject}_`;
         for (const named of await engine.namedVolumes(composeProject)) {
@@ -314,15 +354,48 @@ export async function exportProject(options: ExportProjectOptions): Promise<Proj
             sources.push({ id: `named:${suffix}`, kind: "named", key: named.key, ...(suffix === named.key ? {} : { nameSuffix: suffix }), source: { kind: "named", name: named.name } });
           } else notCarriedVolumes.push(named.name);
         }
-        if (options.mountedVolumeNames) {
+        if (options.mountedVolumes) {
+          // Anonymous volumes (an image's VOLUME, such as Mosquitto's /mosquitto/data) and custom-named ones hold the project's data too: carry them.
           const carried = new Set(sources.flatMap(({ source }) => source.kind === "named" ? [source.name] : []));
-          const omitted = [...new Set([...notCarriedVolumes, ...options.mountedVolumeNames.filter((name) => !carried.has(name))])];
-          if (omitted.length) throw new ProjectArchiveError(`Full backup cannot carry these Docker volumes for ${project.name}: ${omitted.join(", ")}. Use project-owned, Compose-labeled volumes.`, "invalid");
+          const attached = new Map<string, MountedVolume>();
+          for (const volume of options.mountedVolumes) if (!carried.has(volume.name) && !attached.has(volume.name)) attached.set(volume.name, volume);
+          for (const name of notCarriedVolumes) if (!attached.has(name)) attached.set(name, { name, service: "", destination: "" });
+          const taken = new Set(sources.map((source) => source.nameSuffix ?? source.key));
+          const ordered = [...attached.values()].sort((a, b) => byCode(a.service, b.service) || byCode(a.destination, b.destination) || byCode(a.name, b.name));
+          for (const volume of ordered) {
+            if (!VOLUME_KEY.test(volume.name)) throw new ProjectArchiveError(`The Docker volume ${JSON.stringify(volume.name)} has a name this backup cannot handle.`, "invalid");
+            const key = attachedKey(volume, taken);
+            sources.push({ id: `attached:${key}`, kind: "attached", key, source: { kind: "named", name: volume.name },
+              attached: { service: volume.service.slice(0, 200), path: volume.destination.slice(0, 4096), ...(ANONYMOUS_VOLUME.test(volume.name) ? {} : { sourceName: volume.name }) } });
+          }
+          notCarriedVolumes = [];
         }
-        for (const [index, { source, ...volume }] of sources.entries()) {
+        if (options.snapshot && engine.snapshotTars) {
+          const scratch = fs.mkdtempSync(path.join(work, "verify-snapshot-"));
+          const items = sources.map(({ source }, index) => ({ source, file: path.join(work, `${index}.tar`) }));
+          try {
+            const { trees, pausedMs } = await engine.snapshotTars(items, { container: scratch, host: rebasePath(scratch, roots.containerDataRoot, roots.hostDataRoot) },
+              { freeze: options.snapshot.freeze, thaw: options.snapshot.thaw, maxFreezeMs: options.snapshot.maxFreezeMs ?? SNAPSHOT_MAX_FREEZE_MS }, options.checkWrite);
+            snapshotPausedMs = pausedMs;
+            for (const [index, { id, kind, key, nameSuffix, attached }] of sources.entries()) {
+              const blob = `data/${index}.tar`;
+              blobs.push({ name: blob, ...(await writer.addFileAsync(`files/${blob}`, items[index].file)) });
+              fs.rmSync(items[index].file, { force: true });
+              volumes.push({ id, kind, key, ...(nameSuffix === undefined ? {} : { nameSuffix }), ...(attached ? { attached } : {}), tree: trees[index], blob });
+            }
+          } catch (error) {
+            if (error instanceof SnapshotTimeout) throw new ProjectArchiveError(`${project.name}'s data kept changing, so the last snapshot step did not finish within ${Math.round((options.snapshot.maxFreezeMs ?? SNAPSHOT_MAX_FREEZE_MS) / 1000)} seconds. The project was resumed and was not backed up. For a busy database, choose "Dump, then snapshot".`, "running");
+            throw error;
+          } finally {
+            await engine.remove({ kind: "bind", hostPath: rebasePath(scratch, roots.containerDataRoot, roots.hostDataRoot) });
+          }
+        }
+        for (const [index, { source, ...volume }] of (options.snapshot ? [] : sources).entries()) {
           const tar = path.join(work, `${index}.tar`);
-          const tree = await engine.treeDigest(source);
-          await engine.exportTar(source, tar, options.checkWrite, { strict: options.verifyOnlineCopy });
+          const acceptChanges = !!options.verifyOnlineCopy && !!options.acceptOnlineChanges;
+          // Accepting changes compares nothing with the source, so its digest is not read.
+          let tree = acceptChanges ? "" : await engine.treeDigest(source);
+          await engine.exportTar(source, tar, options.checkWrite, { strict: options.verifyOnlineCopy && !acceptChanges });
           if (options.verifyOnlineCopy) {
             if (!engine.stagedTreeDigest) throw new ProjectArchiveError("The volume helper cannot verify online copies.", "needs-helper");
             const scratch = fs.mkdtempSync(path.join(work, "verify-"));
@@ -332,8 +405,9 @@ export async function exportProject(options: ExportProjectOptions): Promise<Proj
             const expansion = 2 + Math.ceil(fs.statfsSync(work).bsize / 512);
             try {
               const stagedTree = await engine.stagedTreeDigest(target, tar, (bytes) => space(bytes * expansion));
-              if (stagedTree !== tree || await engine.treeDigest(source) !== stagedTree) {
-                throw new ProjectArchiveError(`Volume ${volume.key || "(managed directories)"} changed during the online copy. Retry the backup when the volume is quiet.`, "running");
+              if (acceptChanges) tree = stagedTree; // what the tar holds, which an import can verify
+              else if (stagedTree !== tree || await engine.treeDigest(source) !== stagedTree) {
+                throw new ProjectArchiveError(`Volume ${volume.key || "(managed directories)"} changed during the online copy. Retry the backup when the volume is quiet, or choose another copy mode for this project.`, "running");
               }
             } finally { await engine.remove(target); }
           }
@@ -377,8 +451,10 @@ export async function exportProject(options: ExportProjectOptions): Promise<Proj
       kind: "project", format: PROJECT_ARCHIVE_FORMAT, createdAt: (options.now ?? (() => new Date()))().toISOString(), stackportVersion: packageVersion(),
       schemaVersion: LATEST_SCHEMA_VERSION,
       source: { instance: ensureInstanceIdentity(db), projectId: project.id, name: project.name },
-      content, digest: contentDigest(content), meta, blobs, live: engine && options.allowRunning && !options.verifyOnlineCopy ? true : undefined,
-      onlineCopy: options.verifyOnlineCopy ? true : undefined, hostnames, deployedBranch, deployedCommit,
+      content, digest: contentDigest(content), meta, blobs, live: engine && options.allowRunning && !options.verifyOnlineCopy && !options.snapshot ? true : undefined,
+      snapshotCopy: options.snapshot ? true : undefined, snapshotPausedMs,
+      onlineCopy: options.verifyOnlineCopy ? true : undefined,
+      onlineChangesAccepted: options.verifyOnlineCopy && options.acceptOnlineChanges ? true : undefined, hostnames, deployedBranch, deployedCommit,
       certificateSuggestions: certificateSuggestions.length ? certificateSuggestions : undefined,
       rawNginx: nginx.extraConfig || nginx.extraBlocks ? nginx : null,
       notCarried, skippedSpecialFiles: found.skipped,
@@ -400,6 +476,13 @@ function statMeta(file: string): FileMeta {
   return { mode: stat.mode & 0o7777, uid: stat.uid, gid: stat.gid };
 }
 
+/** What to do with an attached volume after a restore: Compose would give the project a new, empty anonymous volume, so the restored one must be mounted by name. */
+function attachedRestoreNote(record: VolumeRecord, name: string): string {
+  const where = record.attached?.path ? ` mounted at ${record.attached.path}${record.attached.service ? ` in service ${record.attached.service}` : ""}` : "";
+  const was = record.attached?.sourceName ? `named "${record.attached.sourceName}"` : "anonymous";
+  return `The Docker volume${where} (${was} on the source) was restored as "${name}". The project does not use it yet: declare "${record.key}" under the Compose file's top-level volumes${record.attached?.path ? ` and mount it at ${record.attached.path}` : ""} before starting the project.`;
+}
+
 export interface StagedProjectArchive { manifest: ProjectManifest; dir: string }
 
 export async function legacyProjectStorageNotes(archivePath: string, passphrase: string): Promise<string[]> {
@@ -412,6 +495,12 @@ export async function legacyProjectStorageNotes(archivePath: string, passphrase:
   });
   if (!notes) throw new ProjectArchiveError("The archive has no manifest.", "corrupt");
   return notes;
+}
+
+function isAttached(value: unknown): boolean {
+  const v = value as VolumeRecord["attached"];
+  return !!v && typeof v === "object" && typeof v.service === "string" && v.service.length <= 200 && typeof v.path === "string" && v.path.length <= 4096
+    && (v.sourceName === undefined || (typeof v.sourceName === "string" && VOLUME_KEY.test(v.sourceName)));
 }
 
 /** Decrypts into `dir` and checks every file against the manifest, then the manifest against its own digest. Refuses anything inconsistent. */
@@ -450,9 +539,10 @@ export async function stageProjectArchive(archivePath: string, passphrase: strin
     && c.env.every((file) => typeof file?.path === "string" && Array.isArray(file.variables) && file.variables.every((v) => typeof v?.key === "string" && typeof v.value === "string"))
     && isStrings(c.groupServices) && isStrings(c.dirs)
     && (c.files ?? []).every((f) => typeof f?.name === "string" && Number.isSafeInteger(f.size) && /^[0-9a-f]{64}$/.test(String(f.sha256)))
-    && (c.volumes ?? []).every((v) => (v?.kind === "managed" || (v?.kind === "named" && VOLUME_KEY.test(String(v.key)) && (v.nameSuffix === undefined || (typeof v.nameSuffix === "string" && VOLUME_KEY.test(v.nameSuffix))))) && typeof v.id === "string" && /^[0-9a-f]{64}$/.test(String(v.tree)) && /^data\/\d+\.tar$/.test(String(v.blob)))
+    && (c.volumes ?? []).every((v) => (v?.kind === "managed" || (v?.kind === "named" && VOLUME_KEY.test(String(v.key)) && (v.nameSuffix === undefined || (typeof v.nameSuffix === "string" && VOLUME_KEY.test(v.nameSuffix))))
+      || (v?.kind === "attached" && VOLUME_KEY.test(String(v.key)) && v.nameSuffix === undefined && isAttached(v.attached))) && typeof v.id === "string" && /^[0-9a-f]{64}$/.test(String(v.tree)) && /^data\/\d+\.tar$/.test(String(v.blob)))
     && new Set((c.volumes ?? []).map((v) => v.id)).size === (c.volumes ?? []).length && (c.volumes ?? []).filter((v) => v.kind === "managed").length <= 1
-    && new Set((c.volumes ?? []).filter((v) => v.kind === "named").map((v) => v.nameSuffix ?? v.key)).size === (c.volumes ?? []).filter((v) => v.kind === "named").length
+    && new Set((c.volumes ?? []).filter((v) => v.kind !== "managed").map((v) => v.nameSuffix ?? v.key)).size === (c.volumes ?? []).filter((v) => v.kind !== "managed").length
     && (manifest.blobs ?? []).every((b) => /^data\/\d+\.tar$/.test(String(b?.name)) && Number.isSafeInteger(b.size) && /^[0-9a-f]{64}$/.test(String(b.sha256)))
     && (c.volumes ?? []).every((v) => (manifest.blobs ?? []).some((b) => b.name === v.blob))
     && !!manifest.meta && typeof manifest.meta === "object" && typeof manifest.source?.name === "string" && Array.isArray(manifest.hostnames) && Array.isArray(manifest.notCarried);
@@ -598,7 +688,10 @@ export async function importProject(options: ImportProjectOptions): Promise<Impo
     const deployedBranch = typeof manifest.deployedBranch === "string" && SAFE_BRANCH.test(manifest.deployedBranch) ? manifest.deployedBranch : null;
     const deployedCommit = deployedBranch && typeof manifest.deployedCommit === "string" && SAFE_COMMIT.test(manifest.deployedCommit) ? manifest.deployedCommit : null;
 
-    const warnings: string[] = manifest.onlineCopy ? ["Volumes were copied online. Check application data consistency before starting the project."] : [];
+    const warnings: string[] = manifest.onlineChangesAccepted
+      ? ["Volumes were copied while the project was running, and changes made during the copy were accepted. A database may need its own recovery: if the archive has a dump, restore from it."]
+      : manifest.onlineCopy ? ["Volumes were copied online. Check application data consistency before starting the project."]
+      : manifest.snapshotCopy ? ["Volumes come from a snapshot taken while the project was running. A database starts from it as it would after a power cut; if the archive has a dump in .stackport-dumps, that is the cleaner copy."] : [];
     const notCarried = [...manifest.notCarried];
     if (manifest.hostnames.length > resolved.length) notCarried.push(`${manifest.hostnames.length - resolved.length} other hostname(s) of the source: ${manifest.hostnames.filter((_, i) => i >= resolved.length).map((h) => h.domain).join(", ")} (add them on this instance)`);
     const archivedGroup = manifest.content.config["group_name"] ?? null;
@@ -642,7 +735,7 @@ export async function importProject(options: ImportProjectOptions): Promise<Impo
 
     const composeProject = expectedComposeProjectName(project);
     const hasManaged = volumeRecords.some((v) => v.kind === "managed");
-    for (const record of volumeRecords.filter((v) => v.kind === "named")) {
+    for (const record of volumeRecords.filter((v) => v.kind !== "managed")) {
       const name = `${composeProject}_${record.nameSuffix ?? record.key}`;
       if (await (engine as VolumeEngine).volumeExists(name)) throw new ProjectArchiveError(`A Docker volume named ${name} already exists here.`, "invalid");
     }
@@ -654,10 +747,11 @@ export async function importProject(options: ImportProjectOptions): Promise<Impo
     for (const record of volumeRecords) {
       const target: VolumeSource = record.kind === "managed" ? { kind: "bind", hostPath: managedVolumesRoot(roots, projectId).host } : { kind: "named", name: `${composeProject}_${record.nameSuffix ?? record.key}` };
       created.volumes.push(target); // before the write: a half-written volume is also removed on failure
-      await (engine as VolumeEngine).importTar(target, path.join(staging, "files", ...record.blob.split("/")), record.kind === "named" ? { "com.docker.compose.project": composeProject, "com.docker.compose.volume": record.key } : {});
+      await (engine as VolumeEngine).importTar(target, path.join(staging, "files", ...record.blob.split("/")), record.kind !== "managed" ? { "com.docker.compose.project": composeProject, "com.docker.compose.volume": record.key } : {});
       const tree = await (engine as VolumeEngine).treeDigest(target);
       if (manifest.live && tree !== record.tree) warnings.push(`Volume ${record.kind === "managed" ? "(managed directories)" : record.key} was copied while the project was running and is NOT verified; check it before deploying.`);
       if (target.kind === "named" && record.nameSuffix !== undefined) warnings.push(`Compose volume "${record.key}" was restored as "${target.name}".`);
+      if (target.kind === "named" && record.attached) warnings.push(attachedRestoreNote(record, target.name));
       imported.push({ ...record, tree: manifest.live ? record.tree : tree });
     }
 

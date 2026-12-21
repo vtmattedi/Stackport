@@ -73,15 +73,23 @@ export async function listB2Backups(settings: B2Credentials, cursor?: string): P
   finally { client.destroy(); }
 }
 
+const ARCHIVE_ID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+
 function isBackupKey(prefix: string, key: string): boolean {
   const start = scopePrefix(prefix);
   if (!key.startsWith(start)) return false;
-  const id = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-  return new RegExp(`^${id}/(configuration|full)/stackport-\\1-${id}\\.spbackup$`).test(key.slice(start.length));
+  return new RegExp(`^${ARCHIVE_ID}/(configuration|full)/stackport-\\1-${ARCHIVE_ID}\\.spbackup$`).test(key.slice(start.length));
+}
+
+/** A project's own archive (projectBackupRuns.ts). It is restored from its run, so the instance archive listing leaves it out. */
+export function isProjectBackupKey(prefix: string, key: string): boolean {
+  const start = scopePrefix(prefix);
+  if (!key.startsWith(start)) return false;
+  return new RegExp(`^${ARCHIVE_ID}/projects/([1-9]\\d{0,15})/stackport-project-\\1-${ARCHIVE_ID}\\.spbackup$`).test(key.slice(start.length));
 }
 
 export async function downloadB2Backup(settings: B2Credentials, key: string, signal: AbortSignal): Promise<ExternalBackupDownload> {
-  if (!isBackupKey(settings.prefix, key)) throw new B2Error("Select a Stackport archive in the configured bucket and prefix.");
+  if (!isBackupKey(settings.prefix, key) && !isProjectBackupKey(settings.prefix, key)) throw new B2Error("Select a Stackport archive in the configured bucket and prefix.");
   const client = backblazeDeps.client(settings);
   try {
     const result = await client.send(new GetObjectCommand({ Bucket: settings.bucket, Key: key }), { abortSignal: signal });

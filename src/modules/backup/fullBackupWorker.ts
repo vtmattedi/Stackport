@@ -29,11 +29,16 @@ async function run(work: FullBackupWork): Promise<ProjectBackupPart | null> {
       return null;
     } else {
       const engine = new DockerVolumeEngine(work.image, work.operation);
+      const freezeIds = work.freezeIds ?? [];
+      const online = work.copy === "verified" || work.copy === "live";
       const part = await exportProject({
         projectId: work.projectId, outPath: work.file, passphrase: work.passphrase, db, engine, roots: work.roots, deployRoot: work.deployRoot,
-        mountedVolumeNames: work.mountedVolumeNames, allowRunning: work.online, verifyOnlineCopy: work.online, checkWrite,
+        mountedVolumes: work.mountedVolumes, allowRunning: online, verifyOnlineCopy: online, acceptOnlineChanges: work.copy === "live", checkWrite,
+        // The control plane recorded these containers before this worker started, so a crash here still resumes them.
+        snapshot: work.copy === "snapshot" ? { freeze: () => engine.pauseContainers(freezeIds), thaw: () => engine.unpauseContainers(freezeIds) } : undefined,
       });
-      return { digest: part.digest, hostnames: part.hostnames, onlineCopy: part.onlineCopy, content: { volumes: part.content.volumes } };
+      return { digest: part.digest, hostnames: part.hostnames, onlineCopy: part.onlineCopy, onlineChangesAccepted: part.onlineChangesAccepted,
+        snapshotCopy: part.snapshotCopy, snapshotPausedMs: part.snapshotPausedMs, content: { volumes: part.content.volumes } };
     }
   } finally { db.close(); }
 }
