@@ -19,6 +19,8 @@ const migration: Migration = {
     // running stacks out of sight and the next deploy created empty volumes. From here the slug is stored. For a project renamed before this
     // migration, the folder still on disk carries the slug its containers and volumes were created under, so that is the one to keep.
     let folders: string[] = [];
+    // The directory is the configured deploy root, not user input.
+    // eslint-disable-next-line security/detect-non-literal-fs-filename
     try { folders = fs.readdirSync(path.resolve(config.deployRoot), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name); }
     catch { /* No deploy root yet: every project keeps the slug of its current name. */ }
     const rows = db.prepare("SELECT id, name FROM projects WHERE compose_slug IS NULL").all() as { id: number; name: string }[];
