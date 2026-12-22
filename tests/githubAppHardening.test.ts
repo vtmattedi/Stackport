@@ -1,3 +1,5 @@
+import { legacyProjectInsert, legacyRow } from "./helpers/instances";
+import { createLegacyDatabase } from "./helpers/legacyDatabase";
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
@@ -214,9 +216,7 @@ test("a webhook body over the limit is refused before it is read in full, and no
  *  App's tables and columns taken away again. */
 function legacyDb(): Database.Database {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stackport-ghapp-migration-"));
-  const file = path.join(dir, "legacy.sqlite");
-  fs.writeFileSync(file, getDatabase().serialize());
-  const db = new Database(file);
+  const db = createLegacyDatabase(path.join(dir, "legacy.sqlite"));
   db.exec(`DROP TABLE github_app; DROP TABLE github_app_installations; DROP TABLE github_app_repositories; DROP TABLE github_app_deliveries; DROP TABLE github_app_states;
            ALTER TABLE projects DROP COLUMN github_auth_mode; ALTER TABLE projects DROP COLUMN github_repository_id; ALTER TABLE projects DROP COLUMN github_installation_id;`);
   db.pragma("user_version = 15");
@@ -246,9 +246,9 @@ test("rollback: the previous release's code runs on the migrated database, as it
     runMigrations(db, MIGRATIONS.filter((m) => m.id <= 15)); // the older release starts: it leaves a newer database alone
     assert.equal(schemaVersion(db), latest);
     // What the older release does with projects, using only the columns it knows.
-    db.prepare("INSERT INTO projects (name, source_type, github_repo) VALUES ('made-by-old-code', 'github', 'acme/old')").run();
-    db.prepare("UPDATE projects SET auto_deploy_branch = 'main' WHERE name = 'made-by-old-code'").run();
-    const row = db.prepare("SELECT name, auto_deploy_branch, github_auth_mode FROM projects WHERE name = 'made-by-old-code'").get() as Record<string, unknown>;
-    assert.deepEqual(row, { name: "made-by-old-code", auto_deploy_branch: "main", github_auth_mode: null });
+    legacyProjectInsert(db, "INSERT INTO projects (name, source_type, github_repo) VALUES ('made-by-old-code', 'github', 'acme/old')").run();
+    db.prepare("UPDATE project_instances SET desired_branch = 'main' WHERE project_id IN (SELECT id FROM projects WHERE name = 'made-by-old-code')").run();
+    const row = legacyRow(db, ["name", "desired_branch", "github_auth_mode"], "p.name = 'made-by-old-code'");
+    assert.deepEqual(row, { name: "made-by-old-code", desired_branch: "main", github_auth_mode: null });
   } finally { db.close(); }
 });

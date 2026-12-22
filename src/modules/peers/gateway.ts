@@ -30,7 +30,9 @@ interface Rule {
 }
 
 const ID = "\\d+";
+/** A project is the logical unit; an instance is what runs. Runtime routes are under /instances, project-level ones under /projects. */
 const PROJECT = `^/projects/${ID}`;
+const INSTANCE = `^/instances/${ID}`;
 const read = (path: RegExp): Rule => ({ method: "GET", path, grant: "projects:read" });
 const write = (method: string, path: RegExp, denyFields?: readonly string[]): Rule => ({ method, path, grant: "projects:write", ...(denyFields ? { denyFields } : {}) });
 
@@ -39,36 +41,40 @@ const NGINX_FIELDS = ["nginxExtraConfig", "nginxExtraBlocks"] as const;
 
 export const GATEWAY_RULES: readonly Rule[] = [
   // read
-  read(/^\/projects\/(resources-summary|resources-timeseries)$/),
-  read(new RegExp(`${PROJECT}/(resources|deployments|deploy-preview|rollback-preview|ingress-targets|compose-env-files|compose-variables|compose-policy|ingress-health|network-group|domains|tcp-exposures|compose-file/content|actions|branches)$`)),
+  read(/^\/instances\/(resources-summary|resources-timeseries)$/),
+  read(new RegExp(`${INSTANCE}/(resources|deployments|deploy-preview|rollback-preview|ingress-targets|compose-env-files|compose-variables|compose-policy|ingress-health|network-group|domains|tcp-exposures|compose-file/content|actions|branches)$`)),
   read(/^\/actions\/running$/),
   read(/^\/actions\/[A-Za-z0-9-]+(\/log)?$/),
   read(/^\/domains(\/hostnames)?$/),
   // write: create, configure, deploy and operate
   write("POST", /^\/projects$/, NGINX_FIELDS),
+  write("PATCH", new RegExp(`${INSTANCE}$`), NGINX_FIELDS),
   write("PATCH", new RegExp(`${PROJECT}$`), NGINX_FIELDS),
-  write("POST", new RegExp(`${PROJECT}/(build|pull|compose|recreate|force-rebuild|deploy|rollback|stop|pause|resume|check|favorite|unfavorite|actions/cancel)$`)),
-  write("POST", new RegExp(`${PROJECT}/containers/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/redeploy$`)),
+  write("POST", new RegExp(`${INSTANCE}/(build|pull|compose|recreate|force-rebuild|deploy|rollback|stop|pause|resume|check|actions/cancel)$`)),
+  write("POST", new RegExp(`${PROJECT}/(favorite|unfavorite)$`)),
+  write("POST", new RegExp(`${INSTANCE}/containers/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/redeploy$`)),
   // Not here, on purpose: compose-policy-enforcement, hardening and ingress-isolation. They are the controls that keep a Compose file from reaching the host,
   // and switching them off is an escalation of its own, not project configuration.
-  write("PUT", new RegExp(`${PROJECT}/(github-deploy-on|github-auth|network-group|deploy-trigger)$`)),
-  write("PATCH", new RegExp(`${PROJECT}/compose-file$`)),
+  write("PUT", new RegExp(`${INSTANCE}/(github-deploy-on|network-group|deploy-trigger)$`)),
+  write("PUT", new RegExp(`${PROJECT}/github-auth$`)),
+  write("PATCH", new RegExp(`${INSTANCE}/compose-file$`)),
   // write: domains, routing, certificates, TCP exposure
-  write("POST", new RegExp(`${PROJECT}/domains$`)),
-  write("POST", new RegExp(`${PROJECT}/domains/${ID}/(rename|ssl/issue)$`)),
-  write("PATCH", new RegExp(`${PROJECT}/domains/${ID}(/route)?$`)),
-  write("DELETE", new RegExp(`${PROJECT}/domains/${ID}$`)),
-  write("POST", new RegExp(`${PROJECT}/tcp-exposures$`)),
-  write("DELETE", new RegExp(`${PROJECT}/tcp-exposures/${ID}$`)),
+  write("POST", new RegExp(`${INSTANCE}/domains$`)),
+  write("POST", new RegExp(`${INSTANCE}/domains/${ID}/(rename|ssl/issue)$`)),
+  write("PATCH", new RegExp(`${INSTANCE}/domains/${ID}(/route)?$`)),
+  write("DELETE", new RegExp(`${INSTANCE}/domains/${ID}$`)),
+  write("POST", new RegExp(`${INSTANCE}/tcp-exposures$`)),
+  write("DELETE", new RegExp(`${INSTANCE}/tcp-exposures/${ID}$`)),
   // env files: `projects:env` reads and writes them with values masked; `projects:secrets` sees the values (see maskEnv)
-  { method: "GET", path: new RegExp(`${PROJECT}/env-files$`), grant: "projects:env" },
-  { method: "POST", path: new RegExp(`${PROJECT}/env-files$`), grant: "projects:env" },
-  { method: "PUT", path: new RegExp(`${PROJECT}/env-files/${ID}$`), grant: "projects:env" },
-  { method: "DELETE", path: new RegExp(`${PROJECT}/env-files/${ID}$`), grant: "projects:env" },
+  { method: "GET", path: new RegExp(`${INSTANCE}/env-files$`), grant: "projects:env" },
+  { method: "POST", path: new RegExp(`${INSTANCE}/env-files$`), grant: "projects:env" },
+  { method: "PUT", path: new RegExp(`${INSTANCE}/env-files/${ID}$`), grant: "projects:env" },
+  { method: "DELETE", path: new RegExp(`${INSTANCE}/env-files/${ID}$`), grant: "projects:env" },
   // destroy: the project and its data. Each needs `projects:destroy`, which is never implied by another grant.
+  { method: "DELETE", path: new RegExp(`${INSTANCE}$`), grant: "projects:destroy" },
   { method: "DELETE", path: new RegExp(`${PROJECT}$`), grant: "projects:destroy" },
-  { method: "POST", path: new RegExp(`${PROJECT}/stop-purge$`), grant: "projects:destroy" },
-  { method: "POST", path: new RegExp(`${PROJECT}/containers/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/drop-volumes$`), grant: "projects:destroy" },
+  { method: "POST", path: new RegExp(`${INSTANCE}/stop-purge$`), grant: "projects:destroy" },
+  { method: "POST", path: new RegExp(`${INSTANCE}/containers/[A-Za-z0-9][A-Za-z0-9_.-]{0,127}/drop-volumes$`), grant: "projects:destroy" },
   // write: the repository credentials a new project may name (aliases and types only; a secret is never part of the answer)
   { method: "GET", path: /^\/credentials$/, grant: "projects:write" },
 ];
@@ -78,7 +84,7 @@ export function matchRule(method: string, target: string): Rule | null {
   return GATEWAY_RULES.find((rule) => rule.method === method && rule.path.test(target)) ?? null;
 }
 
-const ENV_FILES = new RegExp(`${PROJECT}/env-files(/${ID})?$`);
+const ENV_FILES = new RegExp(`${INSTANCE}/env-files(/${ID})?$`);
 
 interface EnvVariableLike { key?: unknown; value?: unknown; masked?: unknown }
 
@@ -106,14 +112,14 @@ function revealsValues(body: unknown): boolean {
   return files.some((file) => Array.isArray((file as { variables?: unknown })?.variables) && ((file as { variables: EnvVariableLike[] }).variables).some((variable) => typeof variable.value === "string" && variable.value !== ""));
 }
 
-const ENV_FILE_ONE = /^\/projects\/(\d+)\/env-files\/(\d+)$/;
+const ENV_FILE_ONE = /^\/instances\/(\d+)\/env-files\/(\d+)$/;
 
 /** A masked caller edits a file without knowing its values: an entry `{ key, keep: true }` stands for the value the file already has. Resolved here, on the peer, so the value never travels. */
 function resolveKeptValues(req: Request, target: string, db: Database.Database): string | null {
   const match = ENV_FILE_ONE.exec(target);
   const variables = (req.body as { variables?: unknown } | undefined)?.variables;
   if (!match || !Array.isArray(variables) || !variables.some((entry) => (entry as { keep?: unknown })?.keep === true)) return null;
-  const row = db.prepare("SELECT * FROM project_env_files WHERE id = ? AND project_id = ?").get(Number(match[2]), Number(match[1])) as ProjectEnvFileRow | undefined;
+  const row = db.prepare("SELECT * FROM project_env_files WHERE id = ? AND instance_id = ?").get(Number(match[2]), Number(match[1])) as ProjectEnvFileRow | undefined;
   const existing = row ? tryReadEnvVariables(row) : null;
   if (!existing) return "The values to keep cannot be read.";
   const byKey = new Map(existing.map((variable) => [variable.key, variable.value]));
@@ -132,8 +138,8 @@ function resolveKeptValues(req: Request, target: string, db: Database.Database):
 function isProjectAction(id: string): boolean {
   const live = actionRegistry.getById(id);
   if (live) return live.projectId !== undefined;
-  const row = getDatabase().prepare("SELECT project_id FROM actions WHERE id = ?").get(id) as { project_id: number | null } | undefined;
-  return row?.project_id !== null && row?.project_id !== undefined;
+  const row = getDatabase().prepare("SELECT instance_id FROM actions WHERE id = ?").get(id) as { instance_id: number | null } | undefined;
+  return row?.instance_id !== null && row?.instance_id !== undefined;
 }
 
 /** A status that says "try again", or that a server error cut the work short, is not an outcome to remember: a retry with the same operation id must be able to run once the cause has passed.

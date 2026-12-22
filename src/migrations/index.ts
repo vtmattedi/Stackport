@@ -1,3 +1,5 @@
+import fs from "fs";
+import path from "path";
 import type Database from "better-sqlite3";
 import { logger } from "../shared/logger";
 import m001 from "./001_deployment_rolled_back_at";
@@ -45,6 +47,7 @@ import m042 from "./042_project_backup_schedules";
 import m043 from "./043_project_backup_snapshot_mode";
 import m044 from "./044_project_compose_slug";
 import m045 from "./045_project_deploy_folder";
+import m046 from "./046_project_instances";
 
 /** A schema change that runs once, in order, recorded in `PRAGMA user_version`.
  *  `stackport rollback` runs the previous release's code on the migrated database,
@@ -54,10 +57,28 @@ export interface Migration {
   id: number;
   name: string;
   up: (db: Database.Database) => void;
+  /** Set to false for a migration that rebuilds tables other tables point at. SQLite only lets foreign keys be switched off outside a
+   *  transaction, so the runner does it around the migration and checks `foreign_key_check` is clean before it commits. */
+  foreignKeys?: false;
+  /** Copy the database file beside itself before this migration runs, when it returns true. For a migration older code cannot read, so
+   *  there is a way back. */
+  snapshot?: (db: Database.Database) => boolean;
+}
+
+/** Copies a file-backed database to `<file>.before-migration-<id>.bak` (once) with VACUUM INTO, which is consistent without stopping writers. */
+function snapshotDatabase(db: Database.Database, migration: Migration): void {
+  if (!db.name || db.name === ":memory:") return;
+  const target = `${db.name}.before-migration-${migration.id}.bak`;
+  // eslint-disable-next-line security/detect-non-literal-fs-filename -- the path is the configured database file plus a fixed suffix.
+  if (fs.existsSync(target)) return;
+  db.prepare("VACUUM INTO ?").run(target);
+  // eslint-disable-next-line security/detect-non-literal-fs-filename -- the same snapshot path as above.
+  fs.chmodSync(target, 0o600);
+  logger.info({ id: migration.id, snapshot: path.basename(target) }, "database.migration.snapshot");
 }
 
 /** Ordered by id. Append only: never edit or reorder a migration that has shipped. */
-export const MIGRATIONS: Migration[] = [m001, m002, m003, m004, m005, m006, m007, m008, m009, m010, m011, m012, m013, m014, m015, m016, m017, m018, m019, m020, m021, m022, m023, m024, m025, m026, m027, m028, m029, m030, m031, m032, m033, m034, m035, m036, m037, m038, m039, m040, m041, m042, m043, m044, m045];
+export const MIGRATIONS: Migration[] = [m001, m002, m003, m004, m005, m006, m007, m008, m009, m010, m011, m012, m013, m014, m015, m016, m017, m018, m019, m020, m021, m022, m023, m024, m025, m026, m027, m028, m029, m030, m031, m032, m033, m034, m035, m036, m037, m038, m039, m040, m041, m042, m043, m044, m045, m046];
 
 export function schemaVersion(db: Database.Database): number {
   return db.pragma("user_version", { simple: true }) as number;
@@ -77,11 +98,19 @@ export function runMigrations(db: Database.Database, migrations: Migration[] = M
   }
 
   for (const migration of migrations) {
-    db.transaction(() => {
-      if (schemaVersion(db) >= migration.id) return;
-      migration.up(db);
-      db.pragma(`user_version = ${migration.id}`);
-      logger.info({ id: migration.id, name: migration.name }, "database.migration.applied");
-    }).immediate();
+    if (schemaVersion(db) >= migration.id) continue;
+    if (migration.snapshot?.(db)) snapshotDatabase(db, migration);
+    const foreignKeys = db.pragma("foreign_keys", { simple: true }) as number;
+    if (migration.foreignKeys === false) db.pragma("foreign_keys = OFF");
+    try {
+      db.transaction(() => {
+        if (schemaVersion(db) >= migration.id) return;
+        migration.up(db);
+        db.pragma(`user_version = ${migration.id}`);
+        logger.info({ id: migration.id, name: migration.name }, "database.migration.applied");
+      }).immediate();
+    } finally {
+      if (migration.foreignKeys === false) db.pragma(`foreign_keys = ${foreignKeys ? "ON" : "OFF"}`);
+    }
   }
 }

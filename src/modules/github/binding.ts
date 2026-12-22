@@ -25,13 +25,15 @@ export function resolveAppRepository(installationId: unknown, repositoryId: unkn
 }
 
 export function bindProjectToApp(projectId: number, repository: AppRepository): void {
-  getDatabase().prepare("UPDATE projects SET github_auth_mode = 'app', github_repository_id = ?, github_installation_id = ?, github_repo = ?, updated_at = CURRENT_TIMESTAMP WHERE (id = ? AND branch_parent_id IS NULL) OR branch_parent_id = ?")
-    .run(repository.repositoryId, repository.installationId, repository.fullName, projectId, projectId);
+  getDatabase().prepare("UPDATE projects SET github_auth_mode = 'app', github_repository_id = ?, github_installation_id = ?, github_repo = ?, updated_at = CURRENT_TIMESTAMP WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)")
+    .run(repository.repositoryId, repository.installationId, repository.fullName, projectId);
 }
 
 /** Back to the token the project had. The credential columns were never touched, so nothing is lost. */
 export function unbindProjectFromApp(projectId: number): void {
-  getDatabase().prepare("UPDATE projects SET github_auth_mode = NULL, github_repository_id = NULL, github_installation_id = NULL, github_pending_ci_sha = NULL, github_pending_ci_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE (id = ? AND branch_parent_id IS NULL) OR branch_parent_id = ?").run(projectId, projectId);
+  const db = getDatabase();
+  db.prepare("UPDATE projects SET github_auth_mode = NULL, github_repository_id = NULL, github_installation_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)").run(projectId);
+  db.prepare("UPDATE project_instances SET github_pending_ci_sha = NULL, github_pending_ci_at = NULL WHERE project_id = (SELECT project_id FROM project_instances WHERE id = ?)").run(projectId);
 }
 
 /** Granted repositories whose name matches (case-insensitive), across every linked installation. More than one
@@ -45,7 +47,7 @@ export function candidatesForRepo(fullName: string): RepositoryRecord[] {
 export interface ProjectAppBinding { mode: "app" | null; installationId: number | null; repositoryId: number | null; repo: string | null }
 
 export function getProjectBinding(projectId: number): ProjectAppBinding | null {
-  const row = getDatabase().prepare("SELECT github_auth_mode AS mode, github_installation_id AS installationId, github_repository_id AS repositoryId, github_repo AS repo FROM projects WHERE id = ?")
+  const row = getDatabase().prepare("SELECT p.github_auth_mode AS mode, p.github_installation_id AS installationId, p.github_repository_id AS repositoryId, p.github_repo AS repo FROM project_instances i JOIN projects p ON p.id = i.project_id WHERE i.id = ?")
     .get(projectId) as { mode: string | null; installationId: number | null; repositoryId: number | null; repo: string | null } | undefined;
   return row ? { mode: row.mode === "app" ? "app" : null, installationId: row.installationId, repositoryId: row.repositoryId, repo: row.repo } : null;
 }

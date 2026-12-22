@@ -28,9 +28,9 @@ const countLabel = (count: number, one: string, many = `${one}s`) => `${count} $
 
 function alertHref(alert: HomeIssue): string {
   if (alert.projectId !== null) {
-    if (alert.code === "project_deploy_failed") return `/projects/${alert.projectId}/deploys`;
+    if (alert.code === "project_deploy_failed") return `/instances/${alert.projectId}/deploys`;
     // Insights may have a persisted scope unrelated to the affected project.
-    return `/projects/${alert.projectId}`;
+    return `/instances/${alert.projectId}`;
   }
   if (alert.code === "host_nginx_down") return "/host/nginx";
   if (alert.code === "host_disk_low") return "/host/docker?view=storage";
@@ -85,7 +85,7 @@ function Group({ group, stale, groupBy, filters }: {
     </div>
     <div id={detailsId} className={styles.groupMembers} hidden={shown.length === 0}>
       {shown.map(p => <div key={p.id}>
-        <Link to={`/projects/${p.id}`} className={styles.project}>
+        <Link to={`/instances/${p.id}`} className={styles.project}>
           <span className={cn(styles.dot, tones[p.displayState])} />
           <span className={styles.projectName}>{p.name}</span>
           <span className={styles.projectMeta}>{labels[p.displayState]}{p.displayState !== "unknown" && p.containers.total > 0 ? ` · ${p.containers.running}/${p.containers.total} containers` : ""}</span>

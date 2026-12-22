@@ -165,7 +165,7 @@ function ManagedDomainsView({ providerEnabled, missingToken }: { providerEnabled
                           {host.alsoAnswers && <div className="muted-text">{host.alsoAnswers} redirects here</div>}
                           {!host.baseDomain && <div className="muted-text">not on a managed domain</div>}
                         </td>
-                        <td data-label="Project"><Link className="ext-link" to={`/projects/${host.projectId}/domains`}
+                        <td data-label="Project"><Link className="ext-link" to={`/instances/${host.instanceId}/domains`}
                           aria-label={`Manage ${host.domain} for ${host.projectName}`}>{host.projectName}</Link></td>
                         <td data-label="Route" className="mono">{host.service ? `${host.service}:${host.containerPort}` : <span className="muted-text">pick a service</span>}</td>
                         <td data-label="SSL">{host.useSsl ? "on" : "off"}</td>

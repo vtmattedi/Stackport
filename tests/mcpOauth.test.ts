@@ -7,7 +7,7 @@ import { getDatabase, initializeDatabase } from "../src/config/database";
 import { hashApiTokenValue } from "../src/modules/identity/apiTokens";
 import { issueAuthToken } from "../src/modules/identity/sessions";
 import { listProjectEnvFiles } from "../src/modules/projects/envFiles";
-import { createProject } from "../src/modules/projects/operations";
+import { createProject } from "./helpers/instances";
 import app from "../src/app";
 
 let server: Server;
@@ -123,8 +123,8 @@ test("approve, exchange the code with PKCE, call /mcp, refresh, and revoke", asy
 
   const tools = await toolNames(tokens.access_token);
   assert.ok(tools.includes("stackport_list_projects"));
-  assert.ok(tools.includes("stackport_get_project_logs"));
-  assert.ok(!tools.includes("stackport_get_project_action_log"), "container log consent grants no deployment log access");
+  assert.ok(tools.includes("stackport_get_instance_logs"));
+  assert.ok(!tools.includes("stackport_get_instance_action_log"), "container log consent grants no deployment log access");
   assert.ok(!tools.some((name) => /deploy|restart|stop|rollback/.test(name)), "a read grant gets no write tools");
 
   const listed = (await (await admin("/connections")).json()) as { id: number; clientName: string }[];
@@ -154,9 +154,9 @@ test("OAuth refresh keeps a pending env write bound to the same grant", async ()
   };
   assert.equal(first.expires_in, 3600);
   const tools = await toolNames(first.access_token);
-  assert.ok(tools.includes("stackport_deploy_project"));
-  assert.ok(tools.includes("stackport_get_project_action_log"));
-  assert.ok(!tools.includes("stackport_get_project_logs"));
+  assert.ok(tools.includes("stackport_deploy_instance"));
+  assert.ok(tools.includes("stackport_get_instance_action_log"));
+  assert.ok(!tools.includes("stackport_get_instance_logs"));
   const list = await (await fetch(`${base}/api/api-tokens`, { headers: { authorization: `Bearer ${session}` } })).json() as { name: string }[];
   assert.ok(!list.some((token) => token.name.startsWith("OAuth:")));
 
@@ -164,13 +164,13 @@ test("OAuth refresh keeps a pending env write bound to the same grant", async ()
     const res = await fetch(`${base}/mcp`, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: `Bearer ${bearer}` },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "stackport_generate_project_env_value", arguments: args } }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "stackport_generate_instance_env_value", arguments: args } }),
     });
     assert.equal(res.status, 200);
     return (await res.json() as { result: { structuredContent?: Record<string, unknown>; isError?: boolean } }).result;
   }
 
-  const args = { projectId, relativePath: ".env", key: "BLIND_SECRET", size: 24, format: "b64url" };
+  const args = { instanceId: projectId, relativePath: ".env", key: "BLIND_SECRET", size: 24, format: "b64url" };
   const preview = await generate(first.access_token, args);
   assert.deepEqual(listProjectEnvFiles(projectId), []);
   assert.equal(typeof preview.structuredContent?.["confirmationId"], "string");

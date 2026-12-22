@@ -13,7 +13,7 @@ import { listRoutedServiceNames } from "../ingress/domains";
 import { isIngressIsolated } from "../ingress/isolationState";
 import { isValidBranchName } from "../projects/branchName";
 import { listProjectEnvFiles } from "../projects/envFiles";
-import type { Project } from "../projects/types";
+import type { InstanceContext } from "../projects/types";
 import { expectedComposeProjectName, projectRepoDir } from "../projects/workspace";
 import { validateComposePolicy, validateResolvedComposePolicy } from "./compose/policy";
 import { applyStackportProxyNetwork } from "./compose/networking";
@@ -21,7 +21,8 @@ import { resolveComposePreview } from "./compose/preview";
 import { scanComposeFileReferences } from "./compose/references";
 import { suggestComposePortRepair, type PortRepair } from "./compose/repair";
 import { loadYamlDoc } from "./compose/yaml";
-import { getProjectById, resolveComposeConfigDetailed, scanComposeFiles } from "./operations";
+import { resolveComposeConfigDetailed, scanComposeFiles } from "./operations";
+import { getInstance } from "../projects/instances";
 
 const git = promisify(execFile);
 const MAX_COMPOSE_BYTES = 256 * 1024;
@@ -59,16 +60,16 @@ function repairIngress(projectId: number): { services: string[]; isolated: boole
   return { services: listRoutedServiceNames(projectId), isolated: isIngressIsolated(projectId) };
 }
 
-function repairFingerprint(project: Project, ingress = repairIngress(project.id)): string {
+function repairFingerprint(project: InstanceContext, ingress = repairIngress(project.id)): string {
   return JSON.stringify([
-    project.sourceType, project.githubRepo, project.autoDeployBranch, project.composeFile,
+    project.sourceType, project.githubRepo, project.desiredBranch, project.composeFile,
     project.githubAuthMode, project.githubInstallationId, project.githubRepositoryId, project.githubCredentialId, project.credentialId,
-    project.name, project.branchParentId, ingress, listProjectEnvFiles(project.id).map(({ id, relativePath, updatedAt }) => [id, relativePath, updatedAt]),
+    project.name, project.isPrimary, project.envMode, ingress, listProjectEnvFiles(project.id).map(({ id, relativePath, updatedAt }) => [id, relativePath, updatedAt]),
   ]);
 }
 
-async function clonePinnedBranch(project: Project, repoPath: string): Promise<{ branch: string; head: string; bearer: string | null }> {
-  const branch = project.autoDeployBranch!;
+async function clonePinnedBranch(project: InstanceContext, repoPath: string): Promise<{ branch: string; head: string; bearer: string | null }> {
+  const branch = project.desiredBranch!;
   const repo = project.githubRepo;
   if (!repo || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) || repo.split("/").some((part) => part === "." || part === "..") ||
       !isValidBranchName(branch)) {
@@ -94,7 +95,7 @@ async function clonePinnedBranch(project: Project, repoPath: string): Promise<{ 
   }
 }
 
-async function readComposeSource(project: Project, repoPath: string, fileName: string): Promise<string> {
+async function readComposeSource(project: InstanceContext, repoPath: string, fileName: string): Promise<string> {
   if (/[\r\n]/.test(fileName) || !(await scanComposeFiles(repoPath)).includes(fileName)) {
     throw new ComposeCommitError(409, "The selected Compose file is missing from the project source.");
   }
@@ -136,7 +137,7 @@ async function makePatch(workspace: string, fileName: string, before: string, af
 }
 
 async function validateRepair(
-  project: Project, repoPath: string, fileName: string, content: string, ingress: ReturnType<typeof repairIngress>,
+  project: InstanceContext, repoPath: string, fileName: string, content: string, ingress: ReturnType<typeof repairIngress>,
 ): Promise<NonNullable<ComposeRepairPreview["validation"]>> {
   const inputs = await scanComposeFileReferences(repoPath, fileName);
   const issues = [...validateComposePolicy(loadYamlDoc(content)).violations, ...inputs.violations]
@@ -155,7 +156,7 @@ async function validateRepair(
   }
 
   const resolved = validateResolvedComposePolicy(resolution.doc, {
-    projectDir: repoPath, previewDir, projectId: project.id, branchNamespace: project.branchParentId ? namespace : undefined,
+    projectDir: repoPath, previewDir, projectId: project.id, branchNamespace: !project.isPrimary ? namespace : undefined,
   });
   // Resolved config may contain interpolated secrets. Only return the locations of violations.
   return { ok: resolved.ok, issues: resolved.violations.map((v) => `${v.section ?? "services"}.${v.service}.${v.key} — Check this setting against the Compose policy.`) };
@@ -173,7 +174,7 @@ function rememberReview(review: Review): string {
   return id;
 }
 
-export async function previewComposeRepair(project: Project, actor: string): Promise<ComposeRepairPreview> {
+export async function previewComposeRepair(project: InstanceContext, actor: string): Promise<ComposeRepairPreview> {
   if (!project.composeFile) throw new ComposeCommitError(409, "Select a Compose file in project settings first.");
   if (reviewing.has(project.id)) throw new ComposeCommitError(409, "A Compose repair preview is already loading for this project.");
   reviewing.add(project.id);
@@ -183,7 +184,7 @@ export async function previewComposeRepair(project: Project, actor: string): Pro
     const ingress = repairIngress(project.id);
     const fingerprint = repairFingerprint(project, ingress);
     workspace = await fs.mkdtemp(path.join(tmpdir(), "stackport-compose-repair-"));
-    const remote = project.sourceType === "github" && !!project.autoDeployBranch;
+    const remote = project.sourceType === "github" && !!project.desiredBranch;
     const repoPath = remote ? path.join(workspace, "source") : projectRepoDir(project);
     const source = remote ? await clonePinnedBranch(project, repoPath) : null;
     const before = await readComposeSource(project, repoPath, fileName);
@@ -209,7 +210,7 @@ export async function previewComposeRepair(project: Project, actor: string): Pro
       return preview;
     }
     if (branch.head !== source.head) throw new ComposeCommitError(409, "The pinned branch changed while the preview loaded. Review it again.");
-    const current = getProjectById(project.id);
+    const current = getInstance(project.id);
     if (!current || repairFingerprint(current) !== fingerprint) {
       throw new ComposeCommitError(409, "The project settings changed while the preview loaded. Review it again.");
     }
@@ -230,8 +231,8 @@ export async function publishComposeRepair(projectId: number, actor: string, con
     throw new ComposeCommitError(409, "This review expired or was already used. Review the Compose fix again.");
   }
   pendingReviews.delete(confirmationId);
-  const assertCurrentSource = (): Project => {
-    const project = getProjectById(projectId);
+  const assertCurrentSource = (): InstanceContext => {
+    const project = getInstance(projectId);
     if (!project || repairFingerprint(project) !== review.fingerprint) {
       throw new ComposeCommitError(409, "The project's source, environment, or ingress settings changed. Review the Compose fix again.");
     }

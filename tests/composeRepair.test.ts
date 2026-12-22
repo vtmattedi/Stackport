@@ -1,3 +1,4 @@
+import { legacyProjectInsert } from "./helpers/instances";
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -12,7 +13,7 @@ import { initializeDatabase, getDatabase, closeDatabase } from "../src/config/da
 import { encryptSecret } from "../src/shared/crypto";
 import { suggestComposePortRepair } from "../src/modules/deployments/compose/repair";
 import type { ComposeRepairPreview } from "../src/modules/deployments/composeRepair";
-import { getProjectById } from "../src/modules/deployments/operations";
+import { getInstance } from "../src/modules/projects/instances";
 import { issueAuthToken } from "../src/modules/identity/sessions";
 import { GithubClient, setDefaultGithubClientForTests } from "../src/modules/github/client";
 import { replaceRepositories, saveApp, upsertInstallation } from "../src/modules/github/store";
@@ -92,7 +93,7 @@ before(async () => {
   setDefaultGithubClientForTests(githubClient);
   server = app.listen(0);
   await new Promise<void>((resolve) => server.once("listening", resolve));
-  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/projects`;
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/instances`;
   session = issueAuthToken("admin");
 });
 
@@ -104,7 +105,7 @@ after(async () => {
 
 function project(sourceType: "github" | "upload", assigned: number | null): number {
   const db = getDatabase();
-  return Number(db.prepare("INSERT INTO projects (name, source_type, github_repo, auto_deploy_branch, compose_file, github_credential_id) VALUES (?, ?, ?, ?, 'compose.yml', ?)")
+  return Number(legacyProjectInsert(db, "INSERT INTO projects (name, source_type, github_repo, desired_branch, compose_file, github_credential_id) VALUES (?, ?, ?, ?, 'compose.yml', ?)")
     .run(`compose-${sourceType}`, sourceType, sourceType === "github" ? repo : null, sourceType === "github" ? branch : null, assigned).lastInsertRowid);
 }
 
@@ -147,7 +148,7 @@ test("multiline port scalars are left for manual review", () => {
 
 test("uploaded projects receive an applicable patch without touching the saved Compose file", { skip: !hasCompose }, async () => {
   const id = project("upload", null);
-  const dir = projectRepoDir(getProjectById(id)!);
+  const dir = projectRepoDir(getInstance(id)!);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, "compose.yml"), source);
   const result = await review(id);
@@ -167,7 +168,7 @@ test("the repair clone uses the default deployment credential despite a legacy w
   const token = "fixture-default-read";
   db.prepare("INSERT INTO credentials (type, alias, username, secret_enc, is_default) VALUES ('github', 'default', 'fixture', ?, 1)")
     .run(encryptSecret(token));
-  db.prepare("UPDATE projects SET credential_id = ? WHERE id = ?").run(legacy, id);
+  db.prepare("UPDATE projects SET credential_id = ? WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)").run(legacy, id);
 
   const authHeaders: (string | undefined)[] = [];
   const gitRemote = createServer((req, res) => {
@@ -227,10 +228,10 @@ test("a project PAT publishes only the reviewed file to the pinned ref and rejec
 test("ingress changes invalidate a review and routed Compose must pass validation", { skip: !hasCompose }, async () => {
   const id = project("github", credentialId);
   const db = getDatabase();
-  db.prepare("UPDATE projects SET compose_file = 'compose-routed.yml' WHERE id = ?").run(id);
+  db.prepare("UPDATE project_instances SET compose_file = 'compose-routed.yml' WHERE id = ?").run(id);
   const previous = await review(id);
   assert.ok(previous.confirmationId);
-  db.prepare("INSERT INTO project_domains (project_id, domain, service, container_port) VALUES (?, 'routed.example.test', 'web', 80)").run(id);
+  db.prepare("INSERT INTO project_domains (instance_id, domain, service, container_port) VALUES (?, 'routed.example.test', 'web', 80)").run(id);
   const stale = await call(id, "publish", { confirmationId: previous.confirmationId });
   assert.equal(stale.status, 409);
   assert.match(await stale.text(), /ingress settings changed/);
@@ -244,7 +245,7 @@ test("ingress changes invalidate a review and routed Compose must pass validatio
   assert.match(result.patch ?? "", /expose/);
   assert.doesNotMatch(result.patch ?? "", /stackport-proxy/);
 
-  db.prepare("UPDATE project_domains SET service = 'sidecar' WHERE project_id = ?").run(id);
+  db.prepare("UPDATE project_domains SET service = 'sidecar' WHERE instance_id = ?").run(id);
   const validRoute = await review(id);
   assert.ok(validRoute.confirmationId);
   assert.doesNotMatch(validRoute.patch ?? "", /stackport-proxy/);
@@ -260,7 +261,7 @@ test("ordinary App tokens stay read-only and the approved repair mints a token f
   }, { privateKey, webhookSecret: "fixture", clientSecret: "fixture" });
   upsertInstallation({ ...installation, permissions: { contents: "read", deployments: "write" } }, true);
   replaceRepositories(42, [{ installationId: 42, repositoryId: 101, fullName: repo, defaultBranch: "main", isPrivate: true, archived: false }]);
-  getDatabase().prepare("UPDATE projects SET github_auth_mode = 'app', github_installation_id = 42, github_repository_id = 101 WHERE id = ?").run(id);
+  getDatabase().prepare("UPDATE projects SET github_auth_mode = 'app', github_installation_id = 42, github_repository_id = 101 WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)").run(id);
   const unavailable = await review(id);
   assert.equal(unavailable.confirmationId, null, "read-only App cannot fall back to the PAT");
   assert.match(unavailable.publishUnavailable ?? "", /Contents/);

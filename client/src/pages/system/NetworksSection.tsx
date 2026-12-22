@@ -44,7 +44,7 @@ function OwnerCell({ network }: { network: DockerNetworkInfo }) {
     <div className={styles.owner}>
       <span className={`${styles.kind} ${styles[`kind${owner.kind[0].toUpperCase()}${owner.kind.slice(1)}` as keyof typeof styles] ?? ""}`}>{KIND_LABEL[owner.kind]}</span>
       {owner.projectId !== null
-        ? <Link to={`/projects/${owner.projectId}`}>{owner.label}</Link>
+        ? <Link to={`/instances/${owner.projectId}`}>{owner.label}</Link>
         : <span className={styles.muted}>{owner.label}</span>}
     </div>
   );

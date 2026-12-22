@@ -1,3 +1,4 @@
+import { legacyProjectInsert } from "./helpers/instances";
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -31,7 +32,7 @@ test("the scan and cleanup protect custom Compose files and deployed snapshots",
 });
 
 test("cleanup is limited to unregistered directories listed by the scan", async () => {
-  const project = getDatabase().prepare("INSERT INTO projects (name, source_type) VALUES ('Active', 'github')").run();
+  const project = legacyProjectInsert(getDatabase(), "INSERT INTO projects (name, source_type) VALUES ('Active', 'github')").run();
   const active = await createFolder(`${project.lastInsertRowid}-old-name`);
   assert.equal((await cleanOrphanFolder(active)).ok, false);
 

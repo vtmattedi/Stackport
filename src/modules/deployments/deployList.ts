@@ -3,7 +3,7 @@ import { DEPLOY_KINDS_SQL } from "../actions/registry";
 
 interface DeployActionRow {
   id: string;
-  project_id: number;
+  instance_id: number;
   kind: string;
   commit_sha: string | null;
   commit_message: string | null;
@@ -34,13 +34,13 @@ export interface DeployHistoryEntry {
 /** Recent deploy-type actions (manual, auto, webhook, rollback, ...) from the actions log, newest first; null when the project does not exist. */
 export function listProjectDeploys(projectId: number): DeployHistoryEntry[] | null {
   const db = getDatabase();
-  if (!db.prepare("SELECT id FROM projects WHERE id = ?").get(projectId)) return null;
+  if (!db.prepare("SELECT id FROM project_instances WHERE id = ?").get(projectId)) return null;
   const rows = db.prepare(
-    `SELECT * FROM actions WHERE project_id = ? AND kind IN (${DEPLOY_KINDS_SQL}) ORDER BY started_at DESC LIMIT 50`
+    `SELECT * FROM actions WHERE instance_id = ? AND kind IN (${DEPLOY_KINDS_SQL}) ORDER BY started_at DESC LIMIT 50`
   ).all(projectId) as DeployActionRow[];
   return rows.map((r) => ({
     id: r.id,
-    projectId: r.project_id,
+    projectId: r.instance_id,
     kind: r.kind,
     commitSha: r.commit_sha,
     commitMessage: r.commit_message,

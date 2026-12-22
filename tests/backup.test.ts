@@ -1,3 +1,4 @@
+import { legacyProjectInsert, legacyRow } from "./helpers/instances";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "fs";
@@ -30,10 +31,10 @@ function seed(): { scripts: string; repos: string; dir: string } {
   db.prepare("INSERT OR REPLACE INTO app_meta (key,value) VALUES ('admin_password_hash','$2a$bcrypt-hash')").run();
   db.prepare("INSERT OR REPLACE INTO app_meta (key,value) VALUES ('push_worker_poll_at','runtime-heartbeat')").run();
   db.prepare("INSERT INTO credentials (type,alias,secret_enc) VALUES ('github','gh',?)").run(ring.encrypt("ghp_secret"));
-  db.prepare("INSERT INTO projects (name,source_type,hook_secret_enc,auto_deploy_branch,health_check_interval_s) VALUES ('Shop','upload',?, 'main', 60)").run(ring.encrypt("hook"));
-  db.prepare("INSERT INTO project_env_files (project_id,relative_path,variables_json,variables_enc) VALUES (1,'.env','{}',?)").run(ring.encrypt('{"DB_PASSWORD":"s3cret"}'));
-  db.prepare("INSERT INTO project_env_removals (project_id,relative_path,fingerprint) VALUES (1,'old.env','fixture-fingerprint')").run();
-  db.prepare("INSERT INTO project_domains (project_id,domain) VALUES (1,'shop.example.com')").run();
+  legacyProjectInsert(db, "INSERT INTO projects (name,source_type,hook_secret_enc,desired_branch,health_check_interval_s) VALUES ('Shop','upload',?, 'main', 60)").run(ring.encrypt("hook"));
+  db.prepare("INSERT INTO project_env_files (instance_id,relative_path,variables_json,variables_enc) VALUES (1,'.env','{}',?)").run(ring.encrypt('{"DB_PASSWORD":"s3cret"}'));
+  db.prepare("INSERT INTO project_env_removals (instance_id,relative_path,fingerprint) VALUES (1,'old.env','fixture-fingerprint')").run();
+  db.prepare("INSERT INTO project_domains (instance_id,domain) VALUES (1,'shop.example.com')").run();
   db.prepare("INSERT INTO auth_tokens (id,username,expires_at) VALUES ('sess','admin','2999-01-01')").run();
   db.prepare("INSERT INTO api_tokens (name,token_hash,prefix) VALUES ('ci','hash','sp_')").run();
   db.prepare("INSERT INTO api_tokens (name,token_hash,prefix,oauth_client_id) VALUES ('OAuth: Tool','oauth-hash','spk_oa','spc_one')").run();
@@ -197,7 +198,7 @@ test("recover: restores into an empty target keeping the instance id, password h
   try {
     assert.equal((db.prepare("SELECT value FROM app_meta WHERE key='admin_password_hash'").get() as { value: string }).value, "$2a$bcrypt-hash");
     assert.equal(ring.decrypt((db.prepare("SELECT secret_enc FROM credentials").get() as { secret_enc: string }).secret_enc), "ghp_secret");
-    assert.equal((db.prepare("SELECT paused FROM projects").get() as { paused: number }).paused, 0, "recover leaves projects as they were");
+    assert.equal((db.prepare("SELECT paused FROM project_instances").get() as { paused: number }).paused, 0, "recover leaves projects as they were");
   } finally { db.close(); }
   assert.equal(fs.readFileSync(path.join(t.repos, "1-shop", "sub", "app.conf"), "utf8"), "x");
   assert.equal(fs.readFileSync(path.join(t.scripts, "deploy.sh"), "utf8").includes("echo hi"), true);
@@ -227,8 +228,8 @@ test("clone: new instance id, no sessions/tokens/GitHub App, projects paused and
     assert.equal((clone.prepare("SELECT COUNT(*) AS n FROM api_tokens").get() as { n: number }).n, 0);
     assert.equal((clone.prepare("SELECT COUNT(*) AS n FROM oauth_clients").get() as { n: number }).n, 0, "a clone keeps no OAuth registrations");
     assert.equal((clone.prepare("SELECT enabled FROM github_poller_config").get() as { enabled: number }).enabled, 0);
-    const project = clone.prepare("SELECT paused, health_check_interval_s, auto_deploy_branch, github_hook_id, hook_public_id FROM projects").get() as Record<string, unknown>;
-    assert.deepEqual(project, { paused: 1, health_check_interval_s: 0, auto_deploy_branch: null, github_hook_id: null, hook_public_id: null });
+    const project = legacyRow(clone, ["paused", "health_check_interval_s", "desired_branch", "github_hook_id", "hook_public_id"], "1 = 1");
+    assert.deepEqual(project, { paused: 1, health_check_interval_s: 0, desired_branch: null, github_hook_id: null, hook_public_id: null });
     assert.equal(ring.decrypt((clone.prepare("SELECT secret_enc FROM credentials").get() as { secret_enc: string }).secret_enc), "ghp_secret", "credentials stay decryptable");
   } finally { clone.close(); }
 });

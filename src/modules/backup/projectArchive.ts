@@ -20,6 +20,8 @@ import { LATEST_SCHEMA_VERSION } from "./manifest";
 import { rebasePath } from "../../shared/hostPath";
 import { backupWriteGuard } from "./backupFiles";
 import { decodeClassification } from "../projects/classification";
+import { INSTANCE_SELECT } from "../projects/types";
+import { insertInstance } from "../projects/instanceRows";
 
 /**
  * Level 3: one project as a sealed archive (the `SPBACKUP` container), usable by hand and as the payload of a move.
@@ -49,9 +51,9 @@ export class ProjectArchiveError extends Error {
 /** The project columns an archive carries, in a fixed order (the digest depends on it). Everything else is runtime state, or tied to this instance
  *  (credentials, GitHub App installation, the webhook), and is reported as not carried. */
 const CARRIED_COLUMNS = [
-  "internal_port", "health_check_endpoint", "health_check_interval_s", "group_name", "source_type", "github_repo", "auto_deploy_branch", "deploy_trigger",
+  "internal_port", "health_check_endpoint", "health_check_interval_s", "group_name", "source_type", "github_repo", "desired_branch", "deploy_trigger",
   "favorite", "compose_file", "available_compose_files", "deploy_health_grace_s", "auto_rollback_unhealthy", "compose_policy_enforced",
-  "volumes_managed", "hardened_defaults", "network_group", "ingress_isolated", "github_deploy_on", "classification_json",
+  "volumes_managed", "hardened_defaults", "network_group", "ingress_isolated", "github_deploy_on", "classification_json", "environment",
 ] as const;
 
 /**
@@ -111,7 +113,7 @@ export interface ProjectManifest {
   createdAt: string;
   stackportVersion: string;
   schemaVersion: number;
-  source: { instance: { id: string; name: string }; projectId: number; name: string };
+  source: { instance: { id: string; name: string }; projectId: number; instanceId?: number; name: string; projectName?: string; instanceName?: string; isPrimary?: boolean };
   content: ProjectContent;
   /** SHA-256 over `content`; what an importer must reproduce from what it wrote. */
   digest: string;
@@ -151,7 +153,7 @@ const CONFIG_RULES: Record<string, (value: unknown) => boolean> = {
   group_name: (v) => v === null || (typeof v === "string" && v.length <= 200),
   source_type: (v) => v === "github" || v === "upload",
   github_repo: (v) => v === null || (typeof v === "string" && v.length <= 300),
-  auto_deploy_branch: (v) => v === null || (typeof v === "string" && v.length <= 250),
+  desired_branch: (v) => v === null || (typeof v === "string" && v.length <= 250),
   deploy_trigger: (v) => v === "poller" || v === "manual",
   favorite: (v) => v === 0 || v === 1,
   compose_file: (v) => v === null || (typeof v === "string" && v.length <= 300 && !v.startsWith("/") && !v.includes("\\") && !v.split("/").includes("..")),
@@ -165,6 +167,7 @@ const CONFIG_RULES: Record<string, (value: unknown) => boolean> = {
   ingress_isolated: (v) => v === 0 || v === 1,
   github_deploy_on: (v) => v === null || v === "push" || v === "ci" || v === "release",
   classification_json: (v) => v === null || decodeClassification(v) !== null,
+  environment: (v) => v === null || (typeof v === "string" && v.length > 0 && v.length <= 64),
 };
 
 /** The first carried value that is not what a project column may hold, or null. */
@@ -194,7 +197,7 @@ export function contentDigest(content: ProjectContent): string {
 
 export interface ProjectDirs { volumes: string; repo: string | null }
 
-export function projectDirs(project: { id: number; name: string; source_type: string; compose_slug: string | null; deploy_folder: string | null }, roots: VolumeRoots, deployRoot: string): ProjectDirs {
+export function projectDirs(project: { id: number; source_type: string; deploy_folder: string }, roots: VolumeRoots, deployRoot: string): ProjectDirs {
   return {
     volumes: path.resolve(managedVolumesRoot(roots, project.id).container),
     repo: project.source_type === "upload" ? path.join(deployRoot, projectFolderName(project)) : null,
@@ -246,17 +249,17 @@ function sha256Of(file: string): { size: number; sha256: string } {
 
 /** The database part of a project's content: carried columns, env values, network-group services. Used on the source at export and on the target to verify. */
 function readDbContent(db: Database.Database, projectId: number): Pick<ProjectContent, "config" | "env" | "groupServices"> {
-  const row = db.prepare("SELECT * FROM projects WHERE id = ?").get(projectId) as Record<string, unknown> | undefined;
-  if (!row) throw new ProjectArchiveError("The project does not exist.", "not-found");
+  const row = db.prepare(`${INSTANCE_SELECT} WHERE i.id = ?`).get(projectId) as Record<string, unknown> | undefined;
+  if (!row) throw new ProjectArchiveError("The instance does not exist.", "not-found");
   const config: Record<string, unknown> = {};
   for (const column of CARRIED_COLUMNS) config[column] = column === "deploy_trigger" && row[column] === "webhook" ? "poller" : (row[column] ?? null);
-  const envOwner = row["branch_share_env"] === 1 && typeof row["branch_parent_id"] === "number" ? row["branch_parent_id"] : projectId;
-  const env = (db.prepare("SELECT * FROM project_env_files WHERE project_id = ? ORDER BY relative_path").all(envOwner) as ProjectEnvFileRow[]).map((file) => {
+  const envOwner = row["env_mode"] === "shared_primary" && typeof row["primary_instance_id"] === "number" ? row["primary_instance_id"] : projectId;
+  const env = (db.prepare("SELECT * FROM project_env_files WHERE instance_id = ? ORDER BY relative_path").all(envOwner) as ProjectEnvFileRow[]).map((file) => {
     const variables = tryReadEnvVariables(file);
     if (!variables) throw new ProjectArchiveError(`The values of ${file.relative_path} cannot be decrypted with this instance's keys, so they cannot be carried. Fix the key or delete the file first.`, "env-unreadable");
     return { path: file.relative_path, variables };
   });
-  const groupServices = (db.prepare("SELECT service FROM network_group_services WHERE project_id = ? ORDER BY service").all(projectId) as { service: string }[]).map((r) => r.service);
+  const groupServices = (db.prepare("SELECT service FROM network_group_services WHERE instance_id = ? ORDER BY service").all(projectId) as { service: string }[]).map((r) => r.service);
   return { config, env, groupServices };
 }
 
@@ -289,8 +292,8 @@ export interface ExportProjectOptions {
  *  files copied live are crash-consistent at best, which is why a move stops the project first. */
 export async function exportProject(options: ExportProjectOptions): Promise<ProjectManifest> {
   const db = options.db ?? getDatabase();
-  const project = db.prepare("SELECT * FROM projects WHERE id = ?").get(options.projectId) as (Record<string, unknown> & { id: number; name: string; source_type: string; compose_slug: string | null; deploy_folder: string | null }) | undefined;
-  if (!project) throw new ProjectArchiveError("The project does not exist.", "not-found");
+  const project = db.prepare(`${INSTANCE_SELECT} WHERE i.id = ?`).get(options.projectId) as (Record<string, unknown> & { id: number; project_id: number; name: string; project_name: string; primary_instance_id: number | null; source_type: string; compose_name: string; deploy_folder: string }) | undefined;
+  if (!project) throw new ProjectArchiveError("The instance does not exist.", "not-found");
   const roots = options.roots ?? currentVolumeRoots();
   const dirs = projectDirs(project, roots, path.resolve(options.deployRoot ?? configuredDeployRoot()));
   const dbContent = readDbContent(db, project.id);
@@ -425,11 +428,11 @@ export async function exportProject(options: ExportProjectOptions): Promise<Proj
       try { metaFor(dir, real); return true; } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return false; throw error; }
     });
     const content: ProjectContent = { ...dbContent, volumes, dirs: found.dirs.map((d) => d.slice("files/".length)), files: files.map((f) => ({ ...f, name: f.name.slice("files/".length) })) };
-    const hostnames: SourceHostname[] = (db.prepare("SELECT id, domain, service, container_port, use_ssl, redirect_apex FROM project_domains WHERE project_id = ? ORDER BY id").all(project.id) as { id: number; domain: string; service: string | null; container_port: number | null; use_ssl: number | null; redirect_apex: number | null }[])
+    const hostnames: SourceHostname[] = (db.prepare("SELECT id, domain, service, container_port, use_ssl, redirect_apex FROM project_domains WHERE instance_id = ? ORDER BY id").all(project.id) as { id: number; domain: string; service: string | null; container_port: number | null; use_ssl: number | null; redirect_apex: number | null }[])
       .map((d) => ({ domain: d.domain, service: d.service ?? "", containerPort: d.container_port, useSsl: !!d.use_ssl, redirectApex: !!d.redirect_apex, healthCheck: d.id === project["health_check_domain_id"] }));
     const certificateSuggestions = projectCertificateSuggestionsForArchive(db, project.id);
     // The revision that ran: its branch, which a one-off deploy may have chosen instead of the configured one.
-    const ran = project.source_type === "github" ? (db.prepare("SELECT branch, commit_sha FROM project_deployments WHERE project_id = ? AND status IN ('active', 'superseded') AND branch IS NOT NULL ORDER BY (status = 'active') DESC, id DESC LIMIT 1").get(project.id) as { branch: string; commit_sha: string | null } | undefined) : undefined;
+    const ran = project.source_type === "github" ? (db.prepare("SELECT branch, commit_sha FROM instance_deployments WHERE instance_id = ? AND status IN ('active', 'superseded') AND branch IS NOT NULL ORDER BY (status = 'active') DESC, id DESC LIMIT 1").get(project.id) as { branch: string; commit_sha: string | null } | undefined) : undefined;
     const deployedBranch = ran && SAFE_BRANCH.test(ran.branch) ? ran.branch : null;
     const deployedCommit = ran?.commit_sha && deployedBranch && SAFE_COMMIT.test(ran.commit_sha) ? ran.commit_sha : null;
     const nginx = { extraConfig: (project["nginx_extra_config"] as string | null) ?? null, extraBlocks: (project["nginx_extra_blocks"] as string | null) ?? null };
@@ -450,7 +453,7 @@ export async function exportProject(options: ExportProjectOptions): Promise<Proj
     const manifest: ProjectManifest = {
       kind: "project", format: PROJECT_ARCHIVE_FORMAT, createdAt: (options.now ?? (() => new Date()))().toISOString(), stackportVersion: packageVersion(),
       schemaVersion: LATEST_SCHEMA_VERSION,
-      source: { instance: ensureInstanceIdentity(db), projectId: project.id, name: project.name },
+      source: { instance: ensureInstanceIdentity(db), projectId: project.project_id, instanceId: project.id, name: project.primary_instance_id === project.id ? project.project_name : `${project.project_name} · ${project.name}`, projectName: project.project_name, instanceName: project.name, isPrimary: project.primary_instance_id === project.id },
       content, digest: contentDigest(content), meta, blobs, live: engine && options.allowRunning && !options.verifyOnlineCopy && !options.snapshot ? true : undefined,
       snapshotCopy: options.snapshot ? true : undefined, snapshotPausedMs,
       onlineCopy: options.verifyOnlineCopy ? true : undefined,
@@ -578,6 +581,8 @@ export interface ImportProjectOptions {
   deployRoot?: string;
   /** The name to give the project; the archive's own name otherwise. A name already in use is refused, never merged. */
   name?: string;
+  /** Add the archive to this existing project as a secondary instance instead of creating a project. `name` is then the instance's name. */
+  intoProjectId?: number;
   /** Hostnames to attach (no route or certificate is created here). */
   domains?: { domain: string; /** The hostname on the source this one replaces (the first one when not given): its service, port, TLS and redirect come along unless set here. */ from?: string; service?: string; containerPort?: number | null; useSsl?: boolean }[];
   /** Applied as the project's credential for a GitHub source. */
@@ -597,7 +602,10 @@ export interface ImportProjectOptions {
 }
 
 export interface ImportProjectResult {
+  /** The project the instance belongs to (new, unless `intoProjectId` was given). */
   projectId: number;
+  /** The instance that was created: the runtime ID for every deploy, route and log. */
+  instanceId: number;
   name: string;
   /** The verified content digest. Target access-group assignment is checked separately. */
   digest: string;
@@ -616,9 +624,12 @@ export interface ImportProjectResult {
 export async function removeImportedProject(db: Database.Database, projectId: number, dirs: ProjectDirs | null, helper: { engine?: VolumeEngine | null; volumes?: VolumeSource[] } = {}): Promise<void> {
   db.transaction(() => {
     for (const table of ["project_env_files", "project_domains", "tcp_exposures", "network_group_services", "legacy_mount_sources"]) {
-      db.prepare(`DELETE FROM ${table} WHERE project_id = ?`).run(projectId);
+      db.prepare(`DELETE FROM ${table} WHERE instance_id = ?`).run(projectId);
     }
-    db.prepare("DELETE FROM projects WHERE id = ?").run(projectId);
+    const owner = db.prepare("SELECT p.id, p.primary_instance_id FROM project_instances i JOIN projects p ON p.id = i.project_id WHERE i.id = ?").get(projectId) as { id: number; primary_instance_id: number | null } | undefined;
+    // An import that made its project removes it with the primary; one that added an instance to a project removes only that instance.
+    if (owner?.primary_instance_id === projectId) db.prepare("DELETE FROM projects WHERE id = ?").run(owner.id);
+    else db.prepare("DELETE FROM project_instances WHERE id = ?").run(projectId);
   })();
   if (!dirs) return; // directories are removed only once this import has claimed them, never a pre-existing one
   // Data the helper wrote belongs to other users: only the helper can remove it.
@@ -670,9 +681,14 @@ export async function importProject(options: ImportProjectOptions): Promise<Impo
     if (options.requireVerified && manifest.live) throw new ProjectArchiveError("This archive was copied while the project was running, so its data cannot be verified. Stop the project and archive it again.", "running");
     const volumeRecords = manifest.content.volumes ?? [];
     if (volumeRecords.length && !engine) throw new ProjectArchiveError("This archive carries volume data, which only the privileged helper can write (it needs Docker). Docker is not reachable from here.", "needs-helper");
-    const name = (options.name ?? manifest.source.name).trim();
-    if (!name || name.length > 200) throw new ProjectArchiveError("The project needs a name of 1 to 200 characters.", "invalid");
-    if (db.prepare("SELECT 1 FROM projects WHERE lower(name) = lower(?)").get(name)) throw new ProjectArchiveError(`A project named "${name}" already exists here. Choose another name.`, "name-exists");
+    const intoProject = options.intoProjectId === undefined ? null : db.prepare("SELECT id, name, source_type FROM projects WHERE id = ?").get(options.intoProjectId) as { id: number; name: string; source_type: string } | undefined ?? null;
+    if (options.intoProjectId !== undefined && !intoProject) throw new ProjectArchiveError("The project to add the instance to does not exist.", "not-found");
+    const name = (options.name ?? (intoProject ? manifest.source.instanceName ?? manifest.source.name : manifest.source.projectName ?? manifest.source.name)).trim();
+    if (!name || name.length > 200) throw new ProjectArchiveError(`The ${intoProject ? "instance" : "project"} needs a name of 1 to 200 characters.`, "invalid");
+    if (intoProject) {
+      if (db.prepare("SELECT 1 FROM project_instances WHERE project_id = ? AND name = ? COLLATE NOCASE").get(intoProject.id, name)) throw new ProjectArchiveError(`An instance named "${name}" already exists in this project. Choose another name.`, "name-exists");
+      if (String(manifest.content.config["source_type"] ?? "github") !== intoProject.source_type) throw new ProjectArchiveError("The archive's source type differs from the project's.", "invalid");
+    } else if (db.prepare("SELECT 1 FROM projects WHERE lower(name) = lower(?)").get(name)) throw new ProjectArchiveError(`A project named "${name}" already exists here. Choose another name.`, "name-exists");
     for (const domain of options.domains ?? []) {
       if (domain.domain.length > 253 || !DOMAIN_RE.test(domain.domain)) throw new ProjectArchiveError(`"${domain.domain}" is not a valid hostname.`, "invalid");
       if (db.prepare("SELECT 1 FROM project_domains WHERE lower(domain) = lower(?)").get(domain.domain)) throw new ProjectArchiveError(`${domain.domain} is already used by another project here.`, "invalid");
@@ -703,15 +719,36 @@ export async function importProject(options: ImportProjectOptions): Promise<Impo
     const nginx = options.allowRawNginx ? manifest.rawNginx : null;
     if (manifest.rawNginx && !nginx) notCarried.push("raw nginx directives (not applied on this import)");
 
-    const projectId = db.transaction((): number => {
-      const columns = ["name", "paused", ...CARRIED_COLUMNS, "credential_id", "github_credential_id", "nginx_extra_config", "nginx_extra_blocks", "created_at", "updated_at"];
-      const values = [name, 1, ...CARRIED_COLUMNS.map((c) => cfg[c] ?? null), options.credentialId ?? null, options.credentialId ?? null, nginx?.extraConfig ?? null, nginx?.extraBlocks ?? null, now, now];
-      const id = Number(db.prepare(`INSERT INTO projects (${columns.join(",")}) VALUES (${columns.map(() => "?").join(",")})`).run(...(values as (string | number | null)[])).lastInsertRowid);
+    const { projectId: newProjectId, instanceId: projectId } = db.transaction((): { projectId: number; instanceId: number } => {
+      const carried = (column: string): string | number | null => (cfg[column] ?? null) as string | number | null;
+      // The environment belongs to the instance: the project keeps only purpose and tags.
+      const projectClassification = ((): string | null => {
+        const raw = carried("classification_json");
+        const parsed = typeof raw === "string" ? decodeClassification(raw) : null;
+        return parsed ? JSON.stringify({ ...parsed, environment: null }) : null;
+      })();
+      // A project is created from what the archive says about its project; an instance added to one keeps the project's own settings.
+      const owner = intoProject ? intoProject.id : Number(db.prepare(
+        `INSERT INTO projects (name, group_name, classification_json, source_type, github_repo, favorite, compose_policy_enforced, hardened_defaults, credential_id, github_credential_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(name, groupName, projectClassification, carried("source_type"), carried("github_repo"), carried("favorite") ?? 0, carried("compose_policy_enforced") ?? 1, carried("hardened_defaults") ?? 1, options.credentialId ?? null, options.credentialId ?? null, now, now).lastInsertRowid);
+      const id = insertInstance(owner, intoProject ? intoProject.name : name, {
+        name: intoProject ? name : String(manifest.source.instanceName ?? (carried("desired_branch") || "primary")),
+        environment: carried("environment") as string | null, desiredBranch: carried("desired_branch") as string | null,
+        internalPort: carried("internal_port") as number | null, healthCheckEndpoint: carried("health_check_endpoint") as string | null,
+        healthCheckIntervalS: Number(carried("health_check_interval_s") ?? 0), deployTrigger: String(carried("deploy_trigger") ?? "poller"),
+        copied: {
+          paused: 1, compose_file: carried("compose_file"), available_compose_files: carried("available_compose_files"), deploy_health_grace_s: carried("deploy_health_grace_s") ?? 60,
+          auto_rollback_unhealthy: carried("auto_rollback_unhealthy") ?? 0, volumes_managed: carried("volumes_managed") ?? 1, network_group: carried("network_group"),
+          ingress_isolated: carried("ingress_isolated") ?? 0, github_deploy_on: carried("github_deploy_on"), nginx_extra_config: nginx?.extraConfig ?? null, nginx_extra_blocks: nginx?.extraBlocks ?? null,
+        },
+      });
+      if (!intoProject) db.prepare("UPDATE projects SET primary_instance_id = ? WHERE id = ?").run(id, owner);
       for (const file of manifest.content.env) {
         const sealed = sealEnvVariables(file.variables);
-        db.prepare("INSERT INTO project_env_files (project_id, relative_path, variables_json, variables_enc, created_at, updated_at) VALUES (?,?,?,?,?,?)").run(id, file.path, sealed.json, sealed.enc, now, now);
+        db.prepare("INSERT INTO project_env_files (instance_id, relative_path, variables_json, variables_enc, created_at, updated_at) VALUES (?,?,?,?,?,?)").run(id, file.path, sealed.json, sealed.enc, now, now);
       }
-      for (const service of manifest.content.groupServices) db.prepare("INSERT INTO network_group_services (project_id, service) VALUES (?,?)").run(id, service);
+      for (const service of manifest.content.groupServices) db.prepare("INSERT INTO network_group_services (instance_id, service) VALUES (?,?)").run(id, service);
       let firstDomain: number | null = null;
       let healthDomain: number | null = null;
       for (const domain of resolved) {
@@ -720,17 +757,17 @@ export async function importProject(options: ImportProjectOptions): Promise<Impo
         const managed = split && (split.label === APEX_LABEL || LABEL_RE.test(split.label)) ? split : null;
         const redirectApex = domain.redirectApex && managed?.label === "www" ? 1 : 0;
         assertRouteDoesNotClaimCertificate(db, domain.domain, id, certificateRouteAliases(domain.domain, managed?.label ?? null, !!redirectApex));
-        const added = Number(db.prepare("INSERT INTO project_domains (project_id, domain, use_ssl, service, container_port, managed_domain_id, label, redirect_apex, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+        const added = Number(db.prepare("INSERT INTO project_domains (instance_id, domain, use_ssl, service, container_port, managed_domain_id, label, redirect_apex, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)")
           .run(id, domain.domain, domain.useSsl ? 1 : 0, domain.service, domain.containerPort, managed?.base.id ?? null, managed?.label ?? null, redirectApex, now, now).lastInsertRowid);
         firstDomain ??= added;
         if (domain.healthCheck) healthDomain = added;
       }
-      if ((healthDomain ?? firstDomain) !== null) db.prepare("UPDATE projects SET health_check_domain_id = ? WHERE id = ?").run(healthDomain ?? firstDomain, id);
-      if (certificateSuggestions.length) db.prepare("UPDATE projects SET certificate_restore_suggestions = ? WHERE id = ?").run(JSON.stringify(certificateSuggestions), id);
-      return id;
+      if ((healthDomain ?? firstDomain) !== null) db.prepare("UPDATE project_instances SET health_check_domain_id = ? WHERE id = ?").run(healthDomain ?? firstDomain, id);
+      if (certificateSuggestions.length) db.prepare("UPDATE project_instances SET certificate_restore_suggestions = ? WHERE id = ?").run(JSON.stringify(certificateSuggestions), id);
+      return { projectId: owner, instanceId: id };
     })();
-    const project = { id: projectId, name, source_type: String(cfg["source_type"] ?? "github"), compose_slug: null, deploy_folder: null };
-    const dirs = projectDirs(project, roots, deployRoot);
+    const project = db.prepare("SELECT id, compose_name, deploy_folder FROM project_instances WHERE id = ?").get(projectId) as { id: number; compose_name: string; deploy_folder: string };
+    const dirs = projectDirs({ id: project.id, source_type: String(cfg["source_type"] ?? "github"), deploy_folder: project.deploy_folder }, roots, deployRoot);
     created = { id: projectId, dirs: null, volumes: [] };
 
     const composeProject = expectedComposeProjectName(project);
@@ -757,12 +794,14 @@ export async function importProject(options: ImportProjectOptions): Promise<Impo
 
     // Verify what was written, not what was received: re-read the rows and the files from the target.
     const reread: ProjectContent = { ...readDbContent(db, projectId), volumes: imported, dirs: [], files: [] };
+    // An instance added to a project keeps that project's own metadata and policy, which the archive does not decide.
+    if (intoProject) for (const column of ["group_name", "source_type", "github_repo", "favorite", "compose_policy_enforced", "hardened_defaults", "classification_json"]) reread.config[column] = manifest.content.config[column] ?? null;
     const found: Found = { files: [], dirs: [], skipped: 0, unreadable: [] };
     if (!hasManaged) walk(dirs.volumes, "files/volumes", found);
     if (dirs.repo) walk(dirs.repo, "files/repo", found);
     reread.dirs = found.dirs.map((d) => d.slice("files/".length));
     reread.files = found.files.map((f) => ({ name: f.name.slice("files/".length), ...sha256Of(f.source) }));
-    if (reread.config["group_name"] !== groupName) throw new ProjectArchiveError("The target access group differs from the import plan. The import was undone.", "digest-mismatch");
+    if (!intoProject && reread.config["group_name"] !== groupName) throw new ProjectArchiveError("The target access group differs from the import plan. The import was undone.", "digest-mismatch");
     const digest = contentDigest({ ...reread, config: { ...reread.config, group_name: archivedGroup } });
     if (digest !== manifest.digest) throw new ProjectArchiveError("What was written does not match the archive (digest differs). The import was undone.", "digest-mismatch");
     // Modes and owners are applied after the digest check (the digest does not cover them) and before the import is called a success.
@@ -771,7 +810,7 @@ export async function importProject(options: ImportProjectOptions): Promise<Impo
       if (!options.allowOwnershipLoss) throw new ProjectArchiveError(`File ownership could not be restored for ${lost} path(s): this process is not allowed to chown. A database refuses to start on a data directory with the wrong owner. Archives made with Docker access carry ownership and restore it through the helper; this one was made without. Pass --ignore-ownership only for data that does not depend on its owner. The import was undone.`, "ownership");
       warnings.push(`File ownership could not be restored for ${lost} path(s) (accepted).`);
     }
-    return { projectId, name, digest, hostnames: manifest.hostnames, sslHostnames: resolved.filter((d) => d.wantedSsl).map((d) => d.domain), deployedBranch, deployedCommit, notCarried, warnings };
+    return { projectId: newProjectId, instanceId: projectId, name, digest, hostnames: manifest.hostnames, sslHostnames: resolved.filter((d) => d.wantedSsl).map((d) => d.domain), deployedBranch, deployedCommit, notCarried, warnings };
   } catch (error) {
     if (created) {
       try {

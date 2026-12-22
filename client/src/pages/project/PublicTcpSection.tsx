@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { AlertTriangle, Loader, Network, Plus } from "lucide-react";
 import { api } from "../../api/client";
-import type { Project, ProxyProtocol, TcpExposure } from "../../api/types";
+import type { Instance, ProxyProtocol, TcpExposure } from "../../api/types";
 import { AppSelect } from "../../components/AppSelect";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { NumberInput } from "../../components/NumberInput";
@@ -20,7 +20,7 @@ const PROTOCOLS = [
   { value: "v2", label: "PROXY protocol v2" },
 ];
 
-export function PublicTcpSection({ project }: { project: Project }) {
+export function PublicTcpSection({ project }: { project: Instance }) {
   const confirm = useConfirm();
   const [exposures, setExposures, loading, queryError] = useProjectTcpExposures(project.id, true);
   const [publicPort, setPublicPort] = useState<number | null>(null);

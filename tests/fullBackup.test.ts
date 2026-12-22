@@ -9,11 +9,14 @@ import { backupsDir, cancelFullBackup, deleteFullBackup, fullBackupFile, fullDep
 import { cancelRestore, confirmFull, finishProjects, inspectFull, readPlan, receiveUpload, restoreDeps, restoreStatus } from "../src/modules/backup/fullRestore";
 import type { FullBackupVolumeEngine, MountedVolume, SnapshotHooks, SnapshotResult, VolumeSource } from "../src/modules/backup/volumeEngine";
 import { listProjectEnvFiles, sealEnvVariables } from "../src/modules/projects/envFiles";
-import { createBranchDeployment, listBranchDeployments } from "../src/modules/projects/branchDeployments";
-import { updateProject } from "../src/modules/projects/operations";
+import { createInstance, listInstanceViews } from "../src/modules/projects/instanceLifecycle";
+import { requireInstance } from "../src/modules/projects/operations";
+import { legacyRow } from "./helpers/instances";
+import { slugify } from "../src/modules/projects/workspace";
+import { legacyProjectInsert, updateProject } from "./helpers/instances";
 import { addManagedDomain } from "../src/modules/ingress/managedDomains";
 import { expectedComposeProjectName } from "../src/modules/projects/workspace";
-import { getProjectById } from "../src/modules/deployments/operations";
+import { getInstance } from "../src/modules/projects/instances";
 import { closeDatabase } from "../src/config/database";
 import { config } from "../src/config/env";
 import { restoreBackup } from "../src/modules/backup/restore";
@@ -81,7 +84,7 @@ beforeEach(async () => {
   docker = new FakeDocker();
   fullDeps.engine = async () => docker;
   fullDeps.recoverLegacy = async (id) => {
-    const project = getProjectById(id);
+    const project = getInstance(id);
     assert.ok(project);
     // Exercise the real start guard: the previous stub accepted paused projects.
     if (project.paused) return originalFull.recoverLegacy(id);
@@ -125,13 +128,13 @@ async function until<T>(read: () => T | null | Promise<T | null>, what: string):
 test("a scheduled full backup rejects a staged volume mismatch even when the live volume returns to its original contents", async () => {
   const { getDatabase } = await import("../src/config/database");
   const db = getDatabase();
-  const id = Number(db.prepare("INSERT INTO projects (name, source_type) VALUES ('Online copy', 'github')").run().lastInsertRowid);
+  const id = Number(legacyProjectInsert(db, "INSERT INTO projects (name, source_type) VALUES ('Online copy', 'github')").run().lastInsertRowid);
   saveProjectBackupSettings(db, id, { copyMode: "verified" });
   const roots = currentVolumeRoots();
   fs.mkdirSync(`${roots.containerDataRoot}/volumes/${id}`, { recursive: true });
   const bind = `bind:${managedVolumesRoot(roots, id).host}`;
   docker.volumes.set(bind, { "database": "before" });
-  const composeName = expectedComposeProjectName({ id, name: "Online copy", compose_slug: null });
+  const composeName = expectedComposeProjectName({ composeName: `${id}-${slugify("Online copy")}` });
   docker.running.add(composeName);
   docker.stopContainers = async () => assert.fail("Scheduled backups must keep production online");
   docker.importTar = async () => assert.fail("Verification must not create a second volume");
@@ -186,12 +189,12 @@ async function runningProject(name: string) {
   const { getDatabase } = await import("../src/config/database");
   {
     const db = getDatabase();
-    const id = Number(db.prepare("INSERT INTO projects (name, source_type) VALUES (?, 'github')").run(name).lastInsertRowid);
+    const id = Number(legacyProjectInsert(db, "INSERT INTO projects (name, source_type) VALUES (?, 'github')").run(name).lastInsertRowid);
     const roots = currentVolumeRoots();
     fs.mkdirSync(`${roots.containerDataRoot}/volumes/${id}`, { recursive: true });
     const bind = `bind:${managedVolumesRoot(roots, id).host}`;
     docker.volumes.set(bind, { database: "before" });
-    const composeName = expectedComposeProjectName({ id, name, compose_slug: null });
+    const composeName = expectedComposeProjectName({ composeName: `${id}-${slugify(name)}` });
     docker.running.add(composeName);
     return { db, id, bind, composeName };
   }
@@ -237,7 +240,7 @@ test("a scheduled backup in stop mode stops the project for the copy and starts 
   assert.equal(stopped, 1);
   assert.ok(done.steps.some((entry) => /stopped while it is copied/.test(entry.text)));
   assert.deepEqual([...docker.running], [composeName]);
-  assert.equal(getProjectById(id)?.paused, false);
+  assert.equal(getInstance(id)?.paused, false);
 });
 
 test("a scheduled backup in dump mode runs the dump in the service first and keeps it with the project's data", async () => {
@@ -337,7 +340,7 @@ test("a manual full backup copies a running project from a snapshot: paused only
   assert.equal(done.state, "done", done.error ?? "");
   assert.deepEqual(docker.pauses, [`pause ${composeName}`, `resume ${composeName}`]);
   assert.deepEqual([...docker.running], [composeName]);
-  assert.equal(getProjectById(id)?.paused, false);
+  assert.equal(getInstance(id)?.paused, false);
   assert.ok(done.steps.some((entry) => /Live site \(snapshot; it keeps running\)/.test(entry.text)));
   assert.ok(done.steps.some((entry) => /Live site was paused for \d+\.\d s/.test(entry.text)));
   assert.equal(String(db.prepare("SELECT quiesced_json FROM full_backups WHERE id = ?").pluck().get(job.id)), "{}");
@@ -419,7 +422,7 @@ test("a project's own backup archives only that project, goes offsite under its 
   const restored = projectBackupRun(db, run.id);
   assert.equal(restored?.restore_state, "done", restored?.restore_error ?? "");
   assert.ok(restored?.restored_project_id);
-  const copy = getProjectById(restored.restored_project_id);
+  const copy = getInstance(restored.restored_project_id);
   assert.equal(copy?.name, "Orders copy");
   const roots = currentVolumeRoots();
   assert.deepEqual(docker.volumes.get(`bind:${managedVolumesRoot(roots, restored.restored_project_id).host}`), { database: "before" });
@@ -449,8 +452,8 @@ test("cancelling a full backup stops its subprocess, clears staging, and permits
 test("cancelling during volume discovery leaves the running project alone", async () => {
   const { getDatabase } = await import("../src/config/database");
   const db = getDatabase();
-  const id = Number(db.prepare("INSERT INTO projects (name, source_type) VALUES ('Discovery', 'github')").run().lastInsertRowid);
-  const composeName = expectedComposeProjectName({ id, name: "Discovery", compose_slug: null });
+  const id = Number(legacyProjectInsert(db, "INSERT INTO projects (name, source_type) VALUES ('Discovery', 'github')").run().lastInsertRowid);
+  const composeName = expectedComposeProjectName({ composeName: `${id}-${slugify("Discovery")}` });
   docker.running.add(composeName);
   let finishDiscovery!: (mounts: MountedVolume[]) => void;
   const discovery = new Promise<MountedVolume[]>((resolve) => { finishDiscovery = resolve; });
@@ -467,7 +470,7 @@ test("cancelling during volume discovery leaves the running project alone", asyn
     await stopFullBackups();
   }
   assert.equal(stopped, false);
-  assert.equal(getProjectById(id)?.paused, false);
+  assert.equal(getInstance(id)?.paused, false);
   assert.equal(getFullBackup(job.id, db)?.state, "failed");
 });
 
@@ -540,20 +543,20 @@ test("recovery removes unpublished final archives and preserves completed downlo
 test("a full backup in stop mode stops each project only while it is copied, and restores on another instance with its data, route, branch and commit", async () => {
   const { getDatabase } = await import("../src/config/database");
   const db = getDatabase();
-  const id = Number(db.prepare("INSERT INTO projects (name, source_type, internal_port, paused, auto_deploy_branch, github_repo) VALUES ('Shop','github', 3000, 0, 'main', 'owner/shop')").run().lastInsertRowid);
+  const id = Number(legacyProjectInsert(db, "INSERT INTO projects (name, source_type, internal_port, paused, desired_branch, github_repo) VALUES ('Shop','github', 3000, 0, 'main', 'owner/shop')").run().lastInsertRowid);
   saveProjectBackupSettings(db, id, { copyMode: "stop" });
   const sealed = sealEnvVariables([{ key: "DB_PASSWORD", value: "s3cret-value" }]);
-  db.prepare("INSERT INTO project_env_files (project_id, relative_path, variables_json, variables_enc) VALUES (?, '.env', ?, ?)").run(id, sealed.json, sealed.enc);
-  db.prepare("INSERT INTO project_domains (project_id, domain, use_ssl, service, container_port) VALUES (?, 'shop.example.com', 1, 'web', 3000)").run(id);
-  db.prepare("INSERT INTO project_deployments (project_id, commit_sha, branch, status) VALUES (?, 'abc1234def', 'v2', 'active')").run(id);
+  db.prepare("INSERT INTO project_env_files (instance_id, relative_path, variables_json, variables_enc) VALUES (?, '.env', ?, ?)").run(id, sealed.json, sealed.enc);
+  db.prepare("INSERT INTO project_domains (instance_id, domain, use_ssl, service, container_port) VALUES (?, 'shop.example.com', 1, 'web', 3000)").run(id);
+  db.prepare("INSERT INTO instance_deployments (instance_id, commit_sha, branch, status) VALUES (?, 'abc1234def', 'v2', 'active')").run(id);
   addManagedDomain("example.com");
-  const previewBranch = createBranchDeployment(id, { branch: "feature/preview", env: "shared" });
+  const previewBranch = createInstance(requireInstance(id).projectId, { branch: "feature/preview", envMode: "shared_primary", generateHostname: true });
   const organization = { purpose: "Client", environment: "production", tags: ["ops"] };
   updateProject(id, { groupName: "Customer", classification: organization });
   const roots = currentVolumeRoots();
   fs.mkdirSync(`${roots.containerDataRoot}/volumes/${id}`, { recursive: true });
   docker.volumes.set(`bind:${managedVolumesRoot(roots, id).host}`, { "db/PG_VERSION": "16", "uploads/a.png": "A" });
-  const composeName = expectedComposeProjectName({ id, name: "Shop", compose_slug: null });
+  const composeName = expectedComposeProjectName({ composeName: `${id}-${slugify("Shop")}` });
   docker.running.add(composeName);
   let stops = 0;
   docker.stopContainers = async (ids) => {
@@ -570,7 +573,7 @@ test("a full backup in stop mode stops each project only while it is copied, and
   assert.equal(done.state, "done", done.error ?? "");
   assert.equal(stops, 1, "the running project was stopped once, for its own copy");
   assert.deepEqual([...docker.running], [composeName], "and it runs again");
-  assert.equal((db.prepare("SELECT paused FROM projects WHERE id = ?").get(id) as { paused: number }).paused, 0, "automation is back");
+  assert.equal((db.prepare("SELECT paused FROM project_instances WHERE id = ?").get(id) as { paused: number }).paused, 0, "automation is back");
   assert.equal((db.prepare("SELECT quiesced_json FROM full_backups WHERE id = ?").get(started.id) as { quiesced_json: string }).quiesced_json, "{}");
   const file = fullBackupFile(started.id, db);
   assert.ok(file && file.size > 0);
@@ -586,7 +589,7 @@ test("a full backup in stop mode stops each project only while it is copied, and
   });
   const { initializeDatabase } = await import("../src/config/database");
   const target = initializeDatabase();
-  target.prepare("INSERT INTO projects (name, source_type) VALUES ('Old target project', 'upload')").run();
+  legacyProjectInsert(target, "INSERT INTO projects (name, source_type) VALUES ('Old target project', 'upload')").run();
   const uploaded = await receiveUpload(fs.createReadStream(file.path), file.size);
   assert.equal(uploaded.size, file.size);
   await assert.rejects(() => inspectFull("not the passphrase"), /./);
@@ -623,24 +626,24 @@ test("a full backup in stop mode stops each project only while it is copied, and
   await assert.rejects(() => finishProjects("", restoredDb), /passphrase/);
   await finishProjects(PASS, restoredDb);
   await until(() => (readPlan() === null ? true : null), "the restore to finish");
-  const copy = restoredDb.prepare("SELECT id, name, paused FROM projects WHERE branch_parent_id IS NULL").get() as { id: number; name: string; paused: number };
+  const copy = legacyRow<{ id: number; name: string; paused: number }>(restoredDb, ["id", "name", "paused"], "i.id = (SELECT primary_instance_id FROM projects ORDER BY id LIMIT 1)")!;
   assert.equal(copy.name, "Shop");
   assert.equal(copy.paused, 0, "it was running, so it runs");
   assert.deepEqual(deploys, [{ branch: "v2", commit: "abc1234def" }], "the branch and commit that ran");
-  const domain = restoredDb.prepare("SELECT domain, service, container_port, use_ssl FROM project_domains WHERE project_id = ?").get(copy.id) as { domain: string; service: string; container_port: number; use_ssl: number };
+  const domain = restoredDb.prepare("SELECT domain, service, container_port, use_ssl FROM project_domains WHERE instance_id = ?").get(copy.id) as { domain: string; service: string; container_port: number; use_ssl: number };
   assert.deepEqual({ ...domain }, { domain: "shop.example.com", service: "web", container_port: 3000, use_ssl: 0 });
   assert.ok(issued.includes("shop.example.com"), "the certificate is asked for the hostname that served TLS");
   assert.deepEqual(docker.volumes.get(`bind:${managedVolumesRoot(currentVolumeRoots(), copy.id).host}`), { "db/PG_VERSION": "16", "uploads/a.png": "A" }, "the data is back on B, verified");
   const { tryReadEnvVariables } = await import("../src/modules/projects/envFiles");
-  const env = restoredDb.prepare("SELECT * FROM project_env_files WHERE project_id = ?").get(copy.id) as Parameters<typeof tryReadEnvVariables>[0];
+  const env = restoredDb.prepare("SELECT * FROM project_env_files WHERE instance_id = ?").get(copy.id) as Parameters<typeof tryReadEnvVariables>[0];
   assert.equal(tryReadEnvVariables(env)?.[0]?.value, "s3cret-value", "the restored environment secret decrypts");
-  const [restoredBranch] = listBranchDeployments(copy.id);
-  assert.equal(getProjectById(copy.id)?.groupName, "Customer");
-  assert.deepEqual(getProjectById(copy.id)?.classification, organization);
+  const [restoredBranch] = listInstanceViews(requireInstance(copy.id).projectId).filter((item) => !item.isPrimary);
+  assert.equal(getInstance(copy.id)?.groupName, "Customer");
+  assert.deepEqual(getInstance(copy.id)?.classification, organization);
   assert.equal(restoredBranch.groupName, "Customer");
-  assert.deepEqual(restoredBranch.classification, organization);
-  assert.equal(restoredBranch.autoDeployBranch, "feature/preview");
-  assert.equal(restoredBranch.branchShareEnv, true);
+  assert.deepEqual(restoredBranch.classification, { ...organization, environment: null });
+  assert.equal(restoredBranch.desiredBranch, "feature/preview");
+  assert.equal(restoredBranch.envMode, "shared_primary");
   assert.equal(listProjectEnvFiles(restoredBranch.id)[0].projectId, copy.id);
 });
 
@@ -653,7 +656,7 @@ test("a file that is not a full backup is refused, and so is an empty or oversiz
 test("the dashboard previews and launches a configuration-only archive through the host restore", async () => {
   const { getDatabase } = await import("../src/config/database");
   const db = getDatabase();
-  db.prepare("INSERT INTO projects (name, source_type) VALUES ('Configuration fixture', 'github')").run();
+  legacyProjectInsert(db, "INSERT INTO projects (name, source_type) VALUES ('Configuration fixture', 'github')").run();
   const file = path.join(path.dirname(config.sqlitePath), "configuration-fixture.spbackup");
   createBackup({ level: 2, outPath: file, passphrase: PASS, db });
   await receiveUpload(fs.createReadStream(file), fs.statSync(file).size);
@@ -691,10 +694,10 @@ test("the dashboard previews and launches a configuration-only archive through t
 test("a copy that fails gives every project back, and a restart in the middle does too", async () => {
   const { getDatabase } = await import("../src/config/database");
   const db = getDatabase();
-  const id = Number(db.prepare("INSERT INTO projects (name, source_type, paused) VALUES ('Shop','github', 0)").run().lastInsertRowid);
+  const id = Number(legacyProjectInsert(db, "INSERT INTO projects (name, source_type, paused) VALUES ('Shop','github', 0)").run().lastInsertRowid);
   saveProjectBackupSettings(db, id, { copyMode: "stop" });
   fs.mkdirSync(`${currentVolumeRoots().containerDataRoot}/volumes/${id}`, { recursive: true });
-  const composeName = expectedComposeProjectName({ id, name: "Shop", compose_slug: null });
+  const composeName = expectedComposeProjectName({ composeName: `${id}-${slugify("Shop")}` });
   docker.running.add(composeName);
   docker.exportTar = async () => { throw new Error("the disk is full"); };
 
@@ -703,25 +706,25 @@ test("a copy that fails gives every project back, and a restart in the middle do
   assert.equal(failed.state, "done", "the project is skipped, and the instance is still backed up");
   assert.match(failed.warning ?? "", /disk is full/);
   assert.deepEqual([...docker.running], [composeName], "the project is running again");
-  assert.equal((db.prepare("SELECT paused FROM projects WHERE id = ?").get(id) as { paused: number }).paused, 0);
+  assert.equal((db.prepare("SELECT paused FROM project_instances WHERE id = ?").get(id) as { paused: number }).paused, 0);
 
   // A restart while a project was stopped: the record says what to give back.
   docker.running.clear();
-  db.prepare("UPDATE projects SET paused = 1 WHERE id = ?").run(id);
+  db.prepare("UPDATE project_instances SET paused = 1 WHERE id = ?").run(id);
   db.prepare("INSERT INTO full_backups (id, state, quiesced_json, created_at, updated_at) VALUES ('11111111-1111-1111-1111-111111111111', 'running', ?, ?, ?)").run(JSON.stringify({ [String(id)]: { wasRunning: true, paused: false } }), new Date().toISOString(), new Date().toISOString());
   await reconcileFullBackups(db);
   assert.deepEqual([...docker.running], [composeName], "started again after the restart");
-  assert.equal((db.prepare("SELECT paused FROM projects WHERE id = ?").get(id) as { paused: number }).paused, 0);
+  assert.equal((db.prepare("SELECT paused FROM project_instances WHERE id = ?").get(id) as { paused: number }).paused, 0);
   assert.equal(getFullBackup("11111111-1111-1111-1111-111111111111", db)?.state, "failed");
 });
 
 test("a running project originally paused regains its pause, and a stopped project is not started", async () => {
   const { getDatabase } = await import("../src/config/database");
   const db = getDatabase();
-  const runningId = Number(db.prepare("INSERT INTO projects (name, source_type, paused) VALUES ('Paused running','github', 1)").run().lastInsertRowid);
-  const stoppedId = Number(db.prepare("INSERT INTO projects (name, source_type, paused) VALUES ('Stopped','github', 0)").run().lastInsertRowid);
+  const runningId = Number(legacyProjectInsert(db, "INSERT INTO projects (name, source_type, paused) VALUES ('Paused running','github', 1)").run().lastInsertRowid);
+  const stoppedId = Number(legacyProjectInsert(db, "INSERT INTO projects (name, source_type, paused) VALUES ('Stopped','github', 0)").run().lastInsertRowid);
   saveProjectBackupSettings(db, runningId, { copyMode: "stop" });
-  const runningName = expectedComposeProjectName({ id: runningId, name: "Paused running", compose_slug: null });
+  const runningName = expectedComposeProjectName({ composeName: `${runningId}-${slugify("Paused running")}` });
   docker.running.add(runningName);
   const start = docker.startContainers.bind(docker);
   const starts: string[] = [];
@@ -732,16 +735,16 @@ test("a running project originally paused regains its pause, and a stopped proje
   assert.equal(done.state, "done", done.error ?? "");
   assert.deepEqual(starts, [runningName]);
   assert.ok(docker.running.has(runningName));
-  assert.equal(getProjectById(runningId)?.paused, true);
-  assert.equal(getProjectById(stoppedId)?.paused, false);
+  assert.equal(getInstance(runningId)?.paused, true);
+  assert.equal(getInstance(stoppedId)?.paused, false);
 });
 
 test("a backup remains running until the last project's recovery finishes", async () => {
   const { getDatabase } = await import("../src/config/database");
   const db = getDatabase();
-  const id = Number(db.prepare("INSERT INTO projects (name, source_type) VALUES ('Shop','github')").run().lastInsertRowid);
+  const id = Number(legacyProjectInsert(db, "INSERT INTO projects (name, source_type) VALUES ('Shop','github')").run().lastInsertRowid);
   saveProjectBackupSettings(db, id, { copyMode: "stop" });
-  docker.running.add(expectedComposeProjectName({ id, name: "Shop", compose_slug: null }));
+  docker.running.add(expectedComposeProjectName({ composeName: `${id}-${slugify("Shop")}` }));
   const start = docker.startContainers.bind(docker);
   let release!: () => void;
   const blocked = new Promise<void>((resolve) => { release = resolve; });
@@ -762,8 +765,8 @@ test("a backup remains running until the last project's recovery finishes", asyn
 test("anonymous and custom-named volumes a project mounts are backed up and restored under readable names", async () => {
   const { getDatabase } = await import("../src/config/database");
   const db = getDatabase();
-  const id = Number(db.prepare("INSERT INTO projects (name, source_type) VALUES ('Broker','github')").run().lastInsertRowid);
-  const name = expectedComposeProjectName({ id, name: "Broker", compose_slug: null });
+  const id = Number(legacyProjectInsert(db, "INSERT INTO projects (name, source_type) VALUES ('Broker','github')").run().lastInsertRowid);
+  const name = expectedComposeProjectName({ composeName: `${id}-${slugify("Broker")}` });
   docker.running.add(name);
   const data = "a".repeat(64);
   const log = "b".repeat(64);
@@ -796,7 +799,7 @@ test("anonymous and custom-named volumes a project mounts are backed up and rest
   const part = path.join(currentVolumeRoots().containerDataRoot, "restore", "parts", "parts", `project-${id}.spbackup`);
   assert.ok(fs.existsSync(part));
   const restored = await importProject({ archivePath: part, passphrase: PASS, db, engine: docker, name: "Broker copy" });
-  const copyName = expectedComposeProjectName({ id: restored.projectId, name: "Broker copy", compose_slug: null });
+  const copyName = expectedComposeProjectName({ composeName: `${restored.instanceId}-broker-copy` });
   assert.deepEqual(docker.volumes.get(`named:${copyName}_anon-mosquitto-data`), { "mosquitto.db": "retained messages" });
   assert.deepEqual(docker.volumes.get(`named:${copyName}_anon-mosquitto-log`), { "mosquitto.log": "started" });
   assert.deepEqual(docker.volumes.get(`named:${copyName}_vol-shared-certs`), { "ca.pem": "certificate" });
@@ -807,12 +810,12 @@ test("anonymous and custom-named volumes a project mounts are backed up and rest
 test("failed recovery stops the backup, survives cleanup, and is retried without losing the original state", async () => {
   const { getDatabase } = await import("../src/config/database");
   const db = getDatabase();
-  const id = Number(db.prepare("INSERT INTO projects (name, source_type) VALUES ('Shop','github')").run().lastInsertRowid);
-  const next = Number(db.prepare("INSERT INTO projects (name, source_type) VALUES ('Next','github')").run().lastInsertRowid);
+  const id = Number(legacyProjectInsert(db, "INSERT INTO projects (name, source_type) VALUES ('Shop','github')").run().lastInsertRowid);
+  const next = Number(legacyProjectInsert(db, "INSERT INTO projects (name, source_type) VALUES ('Next','github')").run().lastInsertRowid);
   saveProjectBackupSettings(db, id, { copyMode: "stop" });
   saveProjectBackupSettings(db, next, { copyMode: "stop" });
-  const name = expectedComposeProjectName({ id, name: "Shop", compose_slug: null });
-  const nextName = expectedComposeProjectName({ id: next, name: "Next", compose_slug: null });
+  const name = expectedComposeProjectName({ composeName: `${id}-${slugify("Shop")}` });
+  const nextName = expectedComposeProjectName({ composeName: `${next}-${slugify("Next")}` });
   docker.running.add(name);
   docker.running.add(nextName);
   const stopped: string[] = [];
@@ -828,7 +831,7 @@ test("failed recovery stops the backup, survives cleanup, and is retried without
   assert.ok(docker.running.has(nextName));
   const pending = (): Record<string, unknown> => JSON.parse((db.prepare("SELECT quiesced_json FROM full_backups WHERE id = ?").get(job.id) as { quiesced_json: string }).quiesced_json) as Record<string, unknown>;
   assert.deepEqual(pending(), { [String(id)]: { wasRunning: true, paused: false, containerIds: [name] } });
-  assert.equal(getProjectById(id)?.paused, false, "the temporary pause is cleared even after a failed start");
+  assert.equal(getInstance(id)?.paused, false, "the temporary pause is cleared even after a failed start");
   assert.equal(deleteFullBackup(job.id, db), false);
   await assert.rejects(() => startFullBackup(PASS, db), /awaiting recovery/);
   db.prepare("UPDATE full_backups SET updated_at = '2000-01-01T00:00:00Z' WHERE id = ?").run(job.id);
@@ -846,8 +849,8 @@ test("failed recovery stops the backup, survives cleanup, and is retried without
 async function prepareProjectRestore() {
   const { getDatabase } = await import("../src/config/database");
   const db = getDatabase();
-  const id = Number(db.prepare("INSERT INTO projects (name, source_type) VALUES ('Shop', 'github')").run().lastInsertRowid);
-  docker.running.add(expectedComposeProjectName({ id, name: "Shop", compose_slug: null }));
+  const id = Number(legacyProjectInsert(db, "INSERT INTO projects (name, source_type) VALUES ('Shop', 'github')").run().lastInsertRowid);
+  docker.running.add(expectedComposeProjectName({ composeName: `${id}-${slugify("Shop")}` }));
   const job = await startFullBackup(PASS, db);
   await until(() => getFullBackup(job.id, db)?.state === "done" || null, "the backup");
   const file = fullBackupFile(job.id, db);
@@ -881,7 +884,7 @@ for (const throws of [false, true]) {
     const plan = readPlan();
     assert.ok(plan?.projects[0]?.imported);
     const importedId = plan.projects[0].imported.projectId;
-    assert.equal(getProjectById(importedId)?.paused, true);
+    assert.equal(getInstance(importedId)?.paused, true);
     assert.ok(fs.existsSync(path.join(currentVolumeRoots().containerDataRoot, "restore", "parts", "parts", plan.projects[0].file)));
 
     restoreDeps.deploy = async (projectId) => { assert.equal(projectId, importedId); return { ok: true, output: "" }; };

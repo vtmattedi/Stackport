@@ -9,7 +9,7 @@ import { GithubClient, setDefaultGithubClientForTests } from "../src/modules/git
 import { completeLink, completeManifest, forgetInstallationTokens, refreshRepositories, startLink, startManifest, type PreflightDeps } from "../src/modules/github/app";
 import { appTokenForProject, candidatesForRepo, inspectRepository, listRepositoryBranches, resolveAppRepository } from "../src/modules/github/binding";
 import { apiTokenForProject, tokenForProject } from "../src/modules/automation/githubPolling";
-import { getProjectById } from "../src/modules/deployments/operations";
+import { getInstance } from "../src/modules/projects/instances";
 import { startFakeGithub, type FakeGithubWithCodes } from "./helpers/fakeGithub";
 import app from "../src/app";
 
@@ -99,13 +99,13 @@ test("an App project gets an installation token and never a stored one; a token 
   db.prepare("INSERT INTO credentials (type, alias, secret_enc, username) VALUES ('github', 'pat-for-resolver', ?, 'octo')").run(secret);
   const credentialId = (db.prepare("SELECT id FROM credentials WHERE alias = 'pat-for-resolver'").get() as { id: number }).id;
   const created = (await (await call("POST", "/projects", { name: "resolver-pat", githubRepo: "acme/shop", githubCredentialId: credentialId })).json()) as { id: number };
-  const patProject = getProjectById(created.id)!;
+  const patProject = getInstance(created.id)!;
   assert.equal(await apiTokenForProject(patProject), "ghp_plain_pat");
   assert.equal(tokenForProject(patProject), "ghp_plain_pat");
 
   const moved = await call("PUT", `/projects/${created.id}/github-auth`, { mode: "app" });
   assert.equal(moved.status, 200, await moved.clone().text());
-  const appProject = getProjectById(created.id)!;
+  const appProject = getInstance(created.id)!;
   assert.equal(appProject.githubAuthMode, "app");
   assert.equal(appProject.githubCredentialId, credentialId, "the token is kept, so moving back loses nothing");
   const installationToken = await apiTokenForProject(appProject);
@@ -116,12 +116,12 @@ test("an App project gets an installation token and never a stored one; a token 
 test("no silent fallback: when the App loses the repository or the installation, the project's calls fail instead of using its old token", async () => {
   const db = getDatabase();
   const created = (await (await call("POST", "/projects", { name: "no-fallback", githubApp: { installationId: 11, repositoryId: 102 } })).json()) as { id: number };
-  db.prepare("UPDATE projects SET github_credential_id = (SELECT id FROM credentials WHERE alias = 'pat-for-resolver') WHERE id = ?").run(created.id);
+  db.prepare("UPDATE projects SET github_credential_id = (SELECT id FROM credentials WHERE alias = 'pat-for-resolver') WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)").run(created.id);
   assert.match(await appTokenForProject(created.id, client), /^ghs_/);
 
   db.prepare("UPDATE github_app_repositories SET access_status = 'revoked' WHERE repository_id = 102").run();
   await assert.rejects(appTokenForProject(created.id, client), /no longer has access to this repository/);
-  await assert.rejects(apiTokenForProject(getProjectById(created.id)!), /no longer has access/);
+  await assert.rejects(apiTokenForProject(getInstance(created.id)!), /no longer has access/);
 
   db.prepare("UPDATE github_app_repositories SET access_status = 'granted' WHERE repository_id = 102").run();
   db.prepare("UPDATE github_app_installations SET status = 'suspended' WHERE installation_id = 11").run();
@@ -141,12 +141,12 @@ test("moving to the App needs a repository the App can really read, and the matc
   const wrong = await call("PUT", `/projects/${created.id}/github-auth`, { mode: "app", installationId: 11, repositoryId: 101 });
   assert.equal(wrong.status, 400, "acme/shop is not nobody/unknown");
 
-  getDatabase().prepare("UPDATE projects SET github_repo = 'acme/shop' WHERE id = ?").run(created.id);
+  getDatabase().prepare("UPDATE projects SET github_repo = 'acme/shop' WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)").run(created.id);
   fake.installations[0].repositories = fake.installations[0].repositories.filter((r) => r.id !== 101);
   forgetInstallationTokens();
   const gone = await call("PUT", `/projects/${created.id}/github-auth`, { mode: "app", installationId: 11, repositoryId: 101 });
   assert.equal(gone.status, 403, "the cache says yes but GitHub says no: the real call decides");
-  assert.equal(getProjectById(created.id)?.githubAuthMode, null, "nothing was changed");
+  assert.equal(getInstance(created.id)?.githubAuthMode, null, "nothing was changed");
   fake.installations[0].repositories.push({ id: 101, full_name: "acme/shop", default_branch: "main" });
 });
 
@@ -167,7 +167,7 @@ test("moving back to a token is one call and changes only the mode", async () =>
   const created = (await (await call("POST", "/projects", { name: "round-trip", githubApp: { installationId: 11, repositoryId: 101 } })).json()) as { id: number };
   const back = await call("PUT", `/projects/${created.id}/github-auth`, { mode: "token" });
   assert.equal(back.status, 200);
-  const project = getProjectById(created.id)!;
+  const project = getInstance(created.id)!;
   assert.deepEqual([project.githubAuthMode, project.githubRepo, project.githubInstallationId], [null, "acme/shop", null]);
   assert.equal((await call("PUT", `/projects/${created.id}/github-auth`, { mode: "nonsense" })).status, 400);
   assert.equal((await call("PUT", "/projects/999999/github-auth", { mode: "token" })).status, 404);
@@ -178,7 +178,7 @@ test("an App project's repository cannot be renamed under its binding; after mov
   const refused = await call("PATCH", `/projects/${created.id}`, { githubRepo: "acme/blog" });
   assert.equal(refused.status, 409);
   assert.match(((await refused.json()) as { error: string }).error, /Move it back to a token/);
-  assert.equal(getProjectById(created.id)?.githubRepo, "acme/shop", "nothing changed");
+  assert.equal(getInstance(created.id)?.githubRepo, "acme/shop", "nothing changed");
   assert.equal((await call("PATCH", `/projects/${created.id}`, { githubRepo: "ACME/Shop", name: "rename-guard-2" })).status, 200, "the same repository, in another case, and other fields are fine");
   await call("PUT", `/projects/${created.id}/github-auth`, { mode: "token" });
   assert.equal((await call("PATCH", `/projects/${created.id}`, { githubRepo: "acme/blog" })).status, 200);

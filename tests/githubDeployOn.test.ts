@@ -2,7 +2,7 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { getDatabase, initializeDatabase } from "../src/config/database";
-import { createProject } from "../src/modules/projects/operations";
+import { createProject, legacyUpdate } from "./helpers/instances";
 import { actionRegistry, projectRepoKey } from "../src/modules/actions/registry";
 import { clearPendingAutoDeploy } from "../src/modules/automation/autoDeploy";
 import { GithubClient } from "../src/modules/github/client";
@@ -42,7 +42,7 @@ after(async () => { server.close(); await fake.close(); });
 async function world(modules: string[] = ["ci", "releases"], permissions: Record<string, string> = { contents: "read", checks: "read", statuses: "read", actions: "read" }): Promise<void> {
   const db = getDatabase();
   for (const table of ["github_app", "github_app_installations", "github_app_repositories", "github_app_states", "github_app_deliveries"]) db.prepare(`DELETE FROM ${table}`).run();
-  db.prepare("UPDATE projects SET github_auth_mode = NULL, github_pending_ci_sha = NULL").run();
+  legacyUpdate(db, "UPDATE projects SET github_auth_mode = NULL, github_pending_ci_sha = NULL");
   forgetInstallationTokens();
   fake.checkRuns = {}; fake.combinedStatus = {}; fake.refs = {};
   const start = await startManifest("admin", { modules: modules as never, owner: "", isPublic: false }, domain, client);
@@ -56,7 +56,7 @@ async function world(modules: string[] = ["ci", "releases"], permissions: Record
 
 function project(name: string, mode: "push" | "ci" | "release" | null): number {
   const { id } = createProject({ name, sourceType: "github", githubRepo: "acme/shop" });
-  getDatabase().prepare("UPDATE projects SET github_auth_mode = 'app', github_installation_id = 11, github_repository_id = 101, auto_deploy_branch = 'main', github_deploy_on = ? WHERE id = ?").run(mode, id);
+  legacyUpdate(getDatabase(), "UPDATE projects SET github_auth_mode = 'app', github_installation_id = 11, github_repository_id = 101, desired_branch = 'main', github_deploy_on = ? WHERE id = ?", mode, id);
   return id;
 }
 function holdSlot(projectId: number): () => void {
@@ -65,8 +65,8 @@ function holdSlot(projectId: number): () => void {
   return release;
 }
 const row = (id: number): { pending_ci_sha: string | null; pending_deploy_sha: string | null } =>
-  getDatabase().prepare("SELECT github_pending_ci_sha AS pending_ci_sha, pending_deploy_sha FROM projects WHERE id = ?").get(id) as { pending_ci_sha: string | null; pending_deploy_sha: string | null };
-const blocked = (id: number): string[] => (getDatabase().prepare("SELECT blocked_reason FROM project_deployments WHERE project_id = ? AND status = 'failed'").all(id) as { blocked_reason: string }[]).map((r) => r.blocked_reason);
+  getDatabase().prepare("SELECT github_pending_ci_sha AS pending_ci_sha, pending_deploy_sha FROM project_instances WHERE id = ?").get(id) as { pending_ci_sha: string | null; pending_deploy_sha: string | null };
+const blocked = (id: number): string[] => (getDatabase().prepare("SELECT blocked_reason FROM instance_deployments WHERE instance_id = ? AND status = 'failed'").all(id) as { blocked_reason: string }[]).map((r) => r.blocked_reason);
 
 async function deliver(event: string, payload: Record<string, unknown>): Promise<string | null> {
   const body = JSON.stringify(payload);
@@ -251,10 +251,10 @@ test("releases and check events from an unlinked installation or an ungranted re
 test("deployRelease on its own: a paused or manual project is left alone", async () => {
   await world();
   const id = project("rel-paused", "release");
-  getDatabase().prepare("UPDATE projects SET paused = 1 WHERE id = ?").run(id);
+  getDatabase().prepare("UPDATE project_instances SET paused = 1 WHERE id = ?").run(id);
   fake.refs["acme/shop@v4"] = sha(23);
   assert.match(await deployRelease(11, 101, "v4", false, false, client), /rel-paused: paused/);
-  getDatabase().prepare("UPDATE projects SET paused = 0, deploy_trigger = 'manual' WHERE id = ?").run(id);
+  getDatabase().prepare("UPDATE project_instances SET paused = 0, deploy_trigger = 'manual' WHERE id = ?").run(id);
   assert.match(await deployRelease(11, 101, "v4", false, false, client), /deploys are manual/);
 });
 
@@ -277,13 +277,13 @@ test("a mode needs the module the App was registered with, and for CI the permis
 // ---- choosing the mode
 
 const put = (id: number, body: unknown): Promise<Response> =>
-  fetch(`${base}/api/projects/${id}/github-deploy-on`, { method: "PUT", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
-const modeOf = (id: number): string | null => (getDatabase().prepare("SELECT github_deploy_on AS m FROM projects WHERE id = ?").get(id) as { m: string | null }).m;
+  fetch(`${base}/api/instances/${id}/github-deploy-on`, { method: "PUT", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const modeOf = (id: number): string | null => (getDatabase().prepare("SELECT github_deploy_on AS m FROM project_instances WHERE id = ?").get(id) as { m: string | null }).m;
 
 test("the mode is chosen per project, validated against the App, and refused for a project that does not use it", async () => {
   await world(["ci", "releases"]);
   const id = project("choose-mode", null);
-  assert.equal((await fetch(`${base}/api/projects/${id}/github-deploy-on`, { method: "PUT" })).status, 401);
+  assert.equal((await fetch(`${base}/api/instances/${id}/github-deploy-on`, { method: "PUT" })).status, 401);
   assert.equal((await put(id, { mode: "weekly" })).status, 400);
   assert.equal((await put(id, { mode: "ci" })).status, 200);
   assert.equal(modeOf(id), "ci");

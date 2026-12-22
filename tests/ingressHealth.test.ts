@@ -1,7 +1,7 @@
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
 import { initializeDatabase } from "../src/config/database";
-import { createProject } from "../src/modules/projects/operations";
+import { createProject } from "./helpers/instances";
 import { addProjectDomain } from "../src/modules/ingress/domains";
 import { checkProjectIngress, classifyProbe, type DockerExec } from "../src/modules/ingress/health";
 

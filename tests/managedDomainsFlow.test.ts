@@ -4,7 +4,7 @@ import type { AddressInfo } from "net";
 import type { Server } from "http";
 import { getDatabase, initializeDatabase } from "../src/config/database";
 import { issueAuthToken } from "../src/modules/identity/sessions";
-import { createProject, updateProject } from "../src/modules/projects/operations";
+import { createProject, updateProject } from "./helpers/instances";
 import { addProjectDomain, getProjectDomain, listProjectDomains, setProjectDomainRoute, setProjectDomainSsl } from "../src/modules/ingress/domains";
 import {
   addManagedDomain, addManagedProjectDomain, getDefaultManagedDomain, listManagedDomains, renameProjectHostname, reserveHostnameForProject, routeReservedHostname, type RenameDeps,
@@ -148,7 +148,7 @@ test("a failed final nginx cutover restores the old route and its health check s
   assert.equal(result.ok, false);
   assert.match(result.reason ?? "", /could not remove old\.example\.com/);
   assert.deepEqual(listProjectDomains(h.projectId).map((d) => [d.id, d.service, d.containerPort]), [[h.oldId, "web", 3000]]);
-  assert.deepEqual(getDatabase().prepare("SELECT health_check_domain_id FROM projects WHERE id = ?").get(h.projectId), { health_check_domain_id: h.oldId });
+  assert.deepEqual(getDatabase().prepare("SELECT health_check_domain_id FROM project_instances WHERE id = ?").get(h.projectId), { health_check_domain_id: h.oldId });
   assert.equal(h.log.at(-1), "nginx#4 [old.example.com]");
 });
 
@@ -157,7 +157,7 @@ test("a successful rename transfers the health check to the replacement hostname
   addProjectDomain(h.projectId, "second.example.com", false, "web", 3000);
   const result = await renameProjectHostname(h.projectId, h.oldId, { domain: "new.example.org" }, h.deps);
   assert.ok(result.ok);
-  assert.deepEqual(getDatabase().prepare("SELECT health_check_domain_id FROM projects WHERE id = ?").get(h.projectId), { health_check_domain_id: result.hostname?.id });
+  assert.deepEqual(getDatabase().prepare("SELECT health_check_domain_id FROM project_instances WHERE id = ?").get(h.projectId), { health_check_domain_id: result.hostname?.id });
 });
 
 test("a rename to a taken, invalid or identical hostname is refused before anything is added", async () => {
@@ -189,7 +189,7 @@ test("an unrouted hostname can be renamed too: the new one is unrouted as well",
 
 test("the rename endpoint needs a login, and refuses an unknown hostname", async () => {
   const h = harness();
-  assert.equal((await fetch(`${base}/api/projects/${h.projectId}/domains/${h.oldId}/rename`, { method: "POST" })).status, 401);
+  assert.equal((await fetch(`${base}/api/instances/${h.projectId}/domains/${h.oldId}/rename`, { method: "POST" })).status, 401);
   assert.equal((await call("POST", `/projects/${h.projectId}/domains/999999/rename`, { managedDomainId: 1, label: "x" })).status, 404);
   assert.equal((await call("POST", `/projects/999999/domains/${h.oldId}/rename`, { managedDomainId: 1, label: "x" })).status, 404);
 });

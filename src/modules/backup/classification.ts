@@ -34,12 +34,14 @@ export const TABLE_TIERS: Record<string, TableTier> = {
 
   // Level 2 — everything that describes a project.
   projects: "l2",
+  project_instances: "l2", // the runtime unit of a project; its primary is owned by the project row above
+  project_deletions: "never", // a marker that exists only inside the statement that deletes a project
   project_env_files: "l2",
   project_env_removals: "l2", // Uploaded checkouts may still contain copies waiting for removal.
   project_domains: "l2",
   tcp_exposures: "l2",
   project_certificates: "never", // Portable restores confirm the destination's hostname before recreating a binding.
-  project_deployments: "l2",
+  instance_deployments: "l2",
   network_group_services: "l2",
   legacy_mount_sources: "l2",
   project_backup_settings: "l2", // copy modes as releases before migration 43 kept them
@@ -62,7 +64,7 @@ export const TABLE_TIERS: Record<string, TableTier> = {
   github_app_deliveries: "never",
   github_app_states: "never",
   hook_deliveries: "never",
-  project_deploys: "never",
+  instance_deploys: "never",
   project_resource_samples: "never",
   project_folder_size_samples: "never",
   hardware_samples: "never",

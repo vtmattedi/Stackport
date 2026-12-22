@@ -1,15 +1,19 @@
-import { branchCheckoutConflict, hasBranchDeployments } from "./branchDeployments";
 /* eslint-disable security/detect-object-injection -- keys come from a fixed list of project fields. */
 import { getDatabase } from "../../config/database";
 import { rowToCredential, type Credential, type CredentialRow } from "../credentials/types";
-import { rowToProject, type Project, type ProjectRow } from "./types";
+import { type InstanceContext, type ProjectRecord } from "./types";
+import { getInstance, getProjectRecord, listProjectRecords } from "./instances";
 import { getNginxAppConfig } from "../ingress/nginx/appConfig";
 import { addProjectDomain, getProjectDomain, ProjectDomainError } from "../ingress/domains";
 import { resolveBaseHostname } from "../ingress/managedDomains";
 import { resetGithubTrackingIfChanged } from "../automation/githubPolling";
 import { moveWebhookIfRepoChanged } from "../automation/githubWebhooks";
 import { encodeClassification } from "./classification";
-import { slugify } from "./workspace";
+import { insertInstance } from "./instanceRows";
+import { listProjectCertificates } from "../ingress/certificates/projectExports";
+import { projectUsesProxyProtocol } from "../ingress/tcp";
+
+export { insertInstance, type NewInstanceRow } from "./instanceRows";
 
 const GITHUB_REPO_RE = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/;
 
@@ -33,52 +37,74 @@ function parseClassification(value: unknown): string | null {
   catch { throw new ProjectAdminError(400, "Classification labels must be at most 64 characters, with up to 20 tags."); }
 }
 
+/** The labels a project owns (purpose, tags) and the one an instance owns (environment), read from one classification input. */
+function splitClassification(value: unknown): { project: string | null; environment: string | null } {
+  const encoded = parseClassification(value);
+  if (!encoded) return { project: null, environment: null };
+  const { purpose, environment, tags } = JSON.parse(encoded) as { purpose: string | null; environment: string | null; tags: string[] };
+  return { project: purpose || tags.length ? JSON.stringify({ purpose, environment: null, tags }) : null, environment: environment ?? null };
+}
+
 export interface CreateProjectInput {
   groupName?: unknown;
+  /** Purpose and tags go to the project; the environment goes to its primary instance. */
   classification?: unknown;
   name?: unknown;
-  internalPort?: unknown;
-  healthCheckEndpoint?: unknown;
-  healthCheckIntervalS?: unknown;
   githubRepo?: unknown;
   credentialId?: unknown;
   githubCredentialId?: unknown;
-  domain?: unknown;
-  autoDeployBranch?: unknown;
-  useSsl?: unknown;
   sourceType?: unknown;
+  /** Settings of the primary instance. */
+  instanceName?: unknown;
+  internalPort?: unknown;
+  healthCheckEndpoint?: unknown;
+  healthCheckIntervalS?: unknown;
+  domain?: unknown;
+  desiredBranch?: unknown;
+  useSsl?: unknown;
 }
 
+/** Project-level metadata and policy. Runtime settings are changed per instance. */
 export interface UpdateProjectInput {
   groupName?: unknown;
   classification?: unknown;
   name?: unknown;
+  githubRepo?: unknown;
+  credentialId?: unknown;
+  githubCredentialId?: unknown;
+  composePolicyEnforced?: unknown;
+  hardenedDefaults?: unknown;
+}
+
+export interface UpdateProjectResult {
+  project: ProjectRecord;
+  organizationChanged: boolean;
+  groupChanged: boolean;
+}
+
+/** Runtime settings of one instance. */
+export interface UpdateInstanceInput {
+  name?: unknown;
+  environment?: unknown;
+  desiredBranch?: unknown;
   internalPort?: unknown;
   healthCheckEndpoint?: unknown;
   healthCheckDomainId?: unknown;
   healthCheckIntervalS?: unknown;
   deployHealthGraceS?: unknown;
   autoRollbackUnhealthy?: unknown;
-  githubRepo?: unknown;
-  credentialId?: unknown;
-  githubCredentialId?: unknown;
-  autoDeployBranch?: unknown;
   nginxExtraConfig?: unknown;
   nginxExtraBlocks?: unknown;
 }
 
-export interface UpdateProjectResult {
-  project: Project;
+export interface UpdateInstanceResult {
+  instance: InstanceContext;
   nginxFieldsChanged: boolean;
   organizationChanged: boolean;
-  groupChanged: boolean;
 }
 
-export function listProjects(): Project[] {
-  const rows = getDatabase()
-    .prepare("SELECT * FROM projects ORDER BY name ASC")
-    .all() as ProjectRow[];
-  return rows.map(rowToProject);
+export function listProjects(): ProjectRecord[] {
+  return listProjectRecords();
 }
 
 export function listCredentials(type?: string): Credential[] {
@@ -92,28 +118,43 @@ export function listCredentials(type?: string): Credential[] {
   return rows.map(rowToCredential);
 }
 
-export function getProjectOrThrow(projectId: number): Project {
-  const row = getDatabase().prepare("SELECT * FROM projects WHERE id = ?").get(projectId) as ProjectRow | undefined;
-  if (!row) throw new ProjectAdminError(404, "Project not found");
-  return rowToProject(row);
+export function requireProject(projectId: number): ProjectRecord {
+  const project = getProjectRecord(projectId);
+  if (!project) throw new ProjectAdminError(404, "Project not found");
+  return project;
+}
+
+export function requireInstance(instanceId: number): InstanceContext {
+  const instance = getInstance(instanceId);
+  if (!instance) throw new ProjectAdminError(404, "Instance not found");
+  return instance;
+}
+
+/** A project's instance, or a 404 that does not reveal whether the instance exists under another project. */
+export function requireProjectInstance(projectId: number, instanceId: number): InstanceContext {
+  const instance = getInstance(instanceId);
+  if (!instance || instance.projectId !== projectId) throw new ProjectAdminError(404, "Instance not found");
+  return instance;
 }
 
 function parseSourceType(value: unknown): "github" | "upload" {
   return value === "upload" ? "upload" : "github";
 }
 
-export function createProject(input: CreateProjectInput): Project {
+/** Creates the project and its permanent primary instance together: both exist or neither does. */
+export function createProject(input: CreateProjectInput): { project: ProjectRecord; instance: InstanceContext } {
   const sourceType = parseSourceType(input.sourceType);
   const name = parseProjectName(input.name);
   const groupName = parseProjectGroupName(input.groupName);
-  const classification = parseClassification(input.classification);
+  const classification = splitClassification(input.classification);
   const internalPort = parseOptionalPortForCreate(input.internalPort);
   const healthCheckEndpoint = parseOptionalHealthEndpointForCreate(input.healthCheckEndpoint);
   const healthCheckIntervalS = parseHealthCheckInterval(input.healthCheckIntervalS, 0);
   const githubRepo = sourceType === "upload" ? parseGithubRepo(input.githubRepo) : parseRequiredGithubRepo(input.githubRepo);
   const credentialId = parseOptionalCredentialId(input.credentialId, "credentialId");
   const githubCredentialId = sourceType === "upload" ? null : parseOptionalCredentialId(input.githubCredentialId, "githubCredentialId");
-  const autoDeployBranch = parseOptionalBranch(input.autoDeployBranch, null);
+  const desiredBranch = parseOptionalBranch(input.desiredBranch, null);
+  const instanceName = parseInstanceName(input.instanceName ?? desiredBranch ?? "primary");
 
   const db = getDatabase();
   return db.transaction(() => {
@@ -121,161 +162,147 @@ export function createProject(input: CreateProjectInput): Project {
     ensureGithubCredentialExists(githubCredentialId);
     ensurePortAvailable(internalPort);
     const now = new Date().toISOString();
-    const result = db
-      .prepare(
-        `INSERT INTO projects
-        (name, compose_slug, group_name, classification_json, internal_port, health_check_endpoint, health_check_interval_s, github_repo,
-         credential_id, github_credential_id, auto_deploy_branch, source_type, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(name, slugify(name), groupName, classification, internalPort, healthCheckEndpoint, healthCheckIntervalS, githubRepo, credentialId, githubCredentialId, autoDeployBranch, sourceType, now, now);
-
-    const projectId = Number(result.lastInsertRowid);
-    db.prepare("UPDATE projects SET deploy_folder = ? WHERE id = ?").run(`${projectId}-${slugify(name)}`, projectId);
+    const projectId = Number(db.prepare(
+      `INSERT INTO projects (name, group_name, classification_json, github_repo, credential_id, github_credential_id, source_type, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(name, groupName, classification.project, githubRepo, credentialId, githubCredentialId, sourceType, now, now).lastInsertRowid);
+    const instanceId = insertInstance(projectId, name, {
+      name: instanceName, environment: classification.environment, desiredBranch, internalPort, healthCheckEndpoint, healthCheckIntervalS,
+    });
+    db.prepare("UPDATE projects SET primary_instance_id = ? WHERE id = ?").run(instanceId, projectId);
     // The initial domain and its project must either both persist or both roll back.
     // A new project is only routed to a base domain or to a subdomain of one (Settings > Domains).
     if (input.domain !== undefined && input.domain !== null && input.domain !== "") {
       try {
         const target = resolveBaseHostname(input.domain);
-        addProjectDomain(projectId, target.hostname, true, "", null, { managedDomainId: target.managedDomainId, label: target.label });
+        addProjectDomain(instanceId, target.hostname, true, "", null, { managedDomainId: target.managedDomainId, label: target.label });
       } catch (err) {
         if (err instanceof ProjectDomainError) throw new ProjectAdminError(err.statusCode, err.message);
         throw err;
       }
     }
-    return getProjectOrThrow(projectId);
+    return { project: requireProject(projectId), instance: requireInstance(instanceId) };
   }).immediate();
 }
 
-export function updateProject(projectId: number, input: UpdateProjectInput, options: { compatibility?: "http" } = {}): UpdateProjectResult {
+export function parseInstanceName(value: unknown): string {
+  if (typeof value !== "string" || !value.trim()) throw new ProjectAdminError(400, "name is required");
+  const name = value.trim();
+  if (name.length > 100 || /[\r\n\x00-\x1f]/.test(name)) throw new ProjectAdminError(400, "name must be at most 100 characters on one line");
+  return name;
+}
+
+/** Updates a project's metadata, repository binding and policy. Nothing about a runtime changes here. */
+export function updateProject(projectId: number, input: UpdateProjectInput): UpdateProjectResult {
   const db = getDatabase();
-  const existing = db.prepare("SELECT * FROM projects WHERE id = ?").get(projectId) as ProjectRow | undefined;
-  if (!existing) throw new ProjectAdminError(404, "Project not found");
-  if (options.compatibility === "http") input = normalizeHttpProjectUpdate(input);
-
+  const existing = requireProject(projectId);
   const name = input.name !== undefined ? parseProjectName(input.name) : existing.name;
-  const groupName = input.groupName !== undefined ? parseProjectGroupName(input.groupName) : existing.group_name;
-  const classification = input.classification !== undefined ? parseClassification(input.classification) : existing.classification_json ?? null;
-  const groupChanged = groupName !== existing.group_name;
-  const classificationChanged = classification !== (existing.classification_json ?? null);
-  if (existing.branch_parent_id && classificationChanged) {
-    throw new ProjectAdminError(409, "Branch deployments inherit classification from their parent project.");
-  }
-  const internalPort = input.internalPort !== undefined
-    ? parseOptionalPortForUpdate(input.internalPort)
-    : existing.internal_port;
-  const healthCheckEndpoint = input.healthCheckEndpoint !== undefined
-    ? parseOptionalHealthEndpointForUpdate(input.healthCheckEndpoint)
-    : existing.health_check_endpoint;
-  const healthCheckDomainId = input.healthCheckDomainId !== undefined
-    ? parseHealthCheckDomainId(input.healthCheckDomainId, projectId)
-    : existing.health_check_domain_id;
-  const healthCheckIntervalS = input.healthCheckIntervalS !== undefined
-    ? parseHealthCheckInterval(input.healthCheckIntervalS, existing.health_check_interval_s)
-    : existing.health_check_interval_s;
-  const deployHealthGraceS = input.deployHealthGraceS !== undefined
-    ? parseDeployHealthGrace(input.deployHealthGraceS)
-    : existing.deploy_health_grace_s ?? 60;
-  const autoRollbackUnhealthy = input.autoRollbackUnhealthy !== undefined
-    ? parseBoolean(input.autoRollbackUnhealthy, "autoRollbackUnhealthy")
-    : !!existing.auto_rollback_unhealthy;
-  const githubRepo = input.githubRepo !== undefined
-    ? parseOptionalGithubRepoForUpdate(input.githubRepo)
-    : existing.github_repo;
-  const credentialId = input.credentialId !== undefined
-    ? parseNullableCredentialId(input.credentialId, "credentialId")
-    : existing.credential_id;
-  const githubCredentialId = input.githubCredentialId !== undefined
-    ? parseNullableCredentialId(input.githubCredentialId, "githubCredentialId")
-    : existing.github_credential_id;
-  const legacyEmptyBranch = options.compatibility === "http" && typeof input.autoDeployBranch === "string" && input.autoDeployBranch.length > 0 && !input.autoDeployBranch.trim();
-  const autoDeployBranch = legacyEmptyBranch
-    ? ""
-    : input.autoDeployBranch !== undefined
-      ? parseOptionalBranch(input.autoDeployBranch, null)
-      : existing.auto_deploy_branch ?? null;
-  const nginxExtraConfig = input.nginxExtraConfig !== undefined
-    ? parseNginxExtraConfig(input.nginxExtraConfig)
-    : existing.nginx_extra_config ?? null;
-  const nginxExtraBlocks = input.nginxExtraBlocks !== undefined
-    ? parseNginxExtraBlocks(input.nginxExtraBlocks)
-    : existing.nginx_extra_blocks ?? null;
+  const groupName = input.groupName !== undefined ? parseProjectGroupName(input.groupName) : existing.groupName;
+  const labels = input.classification !== undefined ? splitClassification(input.classification) : null;
+  const classificationJson = labels ? labels.project : existing.classification ? JSON.stringify({ purpose: existing.classification.purpose, environment: null, tags: existing.classification.tags }) : null;
+  const groupChanged = groupName !== existing.groupName;
+  const classificationChanged = labels !== null && labels.project !== (existing.classification ? JSON.stringify({ purpose: existing.classification.purpose, environment: null, tags: existing.classification.tags }) : null);
+  const githubRepo = input.githubRepo !== undefined ? parseOptionalGithubRepoForUpdate(input.githubRepo) : existing.githubRepo;
+  const credentialId = input.credentialId !== undefined ? parseNullableCredentialId(input.credentialId, "credentialId") : existing.credentialId;
+  const githubCredentialId = input.githubCredentialId !== undefined ? parseNullableCredentialId(input.githubCredentialId, "githubCredentialId") : existing.githubCredentialId;
+  const composePolicyEnforced = input.composePolicyEnforced !== undefined ? parseBoolean(input.composePolicyEnforced, "composePolicyEnforced") : existing.composePolicyEnforced;
+  const hardenedDefaults = input.hardenedDefaults !== undefined ? parseBoolean(input.hardenedDefaults, "hardenedDefaults") : existing.hardenedDefaults;
 
-  if (existing.branch_parent_id && (autoDeployBranch !== existing.auto_deploy_branch || githubRepo !== existing.github_repo)) {
-    throw new ProjectAdminError(409, "A branch deployment keeps its repository and branch. Add another deployment to use a different branch.");
+  if (!composePolicyEnforced && existing.composePolicyEnforced) {
+    const ids = (db.prepare("SELECT id FROM project_instances WHERE project_id = ?").all(projectId) as { id: number }[]).map((row) => row.id);
+    if (ids.some((id) => projectUsesProxyProtocol(id) || listProjectCertificates(id).length > 0)) {
+      throw new ProjectAdminError(409, "PROXY protocol and managed certificates require Compose policy enforcement.");
+    }
   }
-  if (existing.branch_parent_id && groupChanged) {
-    throw new ProjectAdminError(409, "Change the group on the primary project to move its branch deployments with it.");
+  if (githubRepo !== existing.githubRepo && existing.instanceCount > 1) {
+    throw new ProjectAdminError(409, "Remove the project's other instances before changing its repository.");
   }
-  if (existing.branch_parent_id && (githubCredentialId !== existing.github_credential_id || credentialId !== existing.credential_id)) {
-    throw new ProjectAdminError(409, "Manage repository credentials on the primary project.");
-  }
-  if (githubRepo !== existing.github_repo && hasBranchDeployments(projectId)) {
-    throw new ProjectAdminError(409, "Remove the branch deployments before changing this project's repository.");
-  }
-  if (autoDeployBranch !== existing.auto_deploy_branch) {
-    const conflict = branchCheckoutConflict(rowToProject(existing), autoDeployBranch);
-    if (conflict) throw new ProjectAdminError(409, conflict);
-  }
-
   // A project bound to the App is bound to a repository id, so a new name here would leave the binding pointing at the
   // old repository: clones and webhooks would go to different places. It moves back to a token first.
-  if (existing.github_auth_mode === "app" && (githubRepo ?? "").toLowerCase() !== (existing.github_repo ?? "").toLowerCase()) {
+  if (existing.githubAuthMode === "app" && (githubRepo ?? "").toLowerCase() !== (existing.githubRepo ?? "").toLowerCase()) {
     throw new ProjectAdminError(409, "This project deploys through the GitHub App, which is bound to its repository. Move it back to a token (Project > Settings > GitHub access) before changing the repository.");
   }
-
   ensureCredentialExists(credentialId);
   ensureGithubCredentialExists(githubCredentialId);
-  ensurePortAvailable(internalPort, projectId);
 
   const now = new Date().toISOString();
   db.transaction(() => {
     db.prepare(
-      `UPDATE projects
-       SET name = ?, compose_slug = COALESCE(compose_slug, ?), deploy_folder = COALESCE(deploy_folder, ?), group_name = ?, classification_json = ?, internal_port = ?, health_check_endpoint = ?, health_check_domain_id = ?, health_check_interval_s = ?,
-           deploy_health_grace_s = ?, auto_rollback_unhealthy = ?,
-           github_repo = ?, credential_id = ?, github_credential_id = ?,
-           auto_deploy_branch = ?, nginx_extra_config = ?, nginx_extra_blocks = ?, updated_at = ?
-       WHERE id = ?`
-    ).run(name, slugify(existing.name), `${projectId}-${existing.compose_slug || slugify(existing.name)}`, groupName, classification, internalPort, healthCheckEndpoint, healthCheckDomainId, healthCheckIntervalS, deployHealthGraceS, autoRollbackUnhealthy ? 1 : 0, githubRepo, credentialId, githubCredentialId, autoDeployBranch, nginxExtraConfig, nginxExtraBlocks, now, projectId);
-    if (classificationChanged) {
-      db.prepare("UPDATE projects SET classification_json = ?, updated_at = ? WHERE branch_parent_id = ?").run(classification, now, projectId);
-    }
-    if (groupChanged || githubCredentialId !== existing.github_credential_id || credentialId !== existing.credential_id) {
-      db.prepare("UPDATE projects SET group_name = ?, github_credential_id = ?, credential_id = ?, updated_at = ? WHERE branch_parent_id = ?")
-        .run(groupName, githubCredentialId, credentialId, now, projectId);
-    }
+      `UPDATE projects SET name = ?, group_name = ?, classification_json = ?, github_repo = ?, credential_id = ?, github_credential_id = ?,
+         compose_policy_enforced = ?, hardened_defaults = ?, updated_at = ? WHERE id = ?`
+    ).run(name, groupName, classificationJson, githubRepo, credentialId, githubCredentialId, composePolicyEnforced ? 1 : 0, hardenedDefaults ? 1 : 0, now, projectId);
   }).immediate();
-  resetGithubTrackingIfChanged(db, projectId, existing, githubRepo, autoDeployBranch);
-  moveWebhookIfRepoChanged(projectId, existing.github_repo, githubRepo);
+  if (githubRepo !== existing.githubRepo && existing.primaryInstanceId !== null) {
+    for (const instanceId of listInstanceIds(projectId)) {
+      const current = requireInstance(instanceId);
+      resetGithubTrackingIfChanged(db, instanceId, { github_repo: existing.githubRepo, desired_branch: current.desiredBranch }, githubRepo, current.desiredBranch);
+    }
+    moveWebhookIfRepoChanged(existing.primaryInstanceId, existing.githubRepo, githubRepo);
+  }
+  return { project: requireProject(projectId), organizationChanged: groupChanged || classificationChanged, groupChanged };
+}
 
-  // Routing changes (domain add/remove/ssl-toggle) go through the /projects/:id/domains
-  // routes, which trigger their own nginx apply — this only covers fields that live on
-  // the projects row itself.
+function listInstanceIds(projectId: number): number[] {
+  return (getDatabase().prepare("SELECT id FROM project_instances WHERE project_id = ? ORDER BY id").all(projectId) as { id: number }[]).map((row) => row.id);
+}
+
+/** Updates the runtime settings of one instance. */
+export function updateInstance(instanceId: number, input: UpdateInstanceInput, options: { compatibility?: "http" } = {}): UpdateInstanceResult {
+  const db = getDatabase();
+  const existing = requireInstance(instanceId);
+  if (options.compatibility === "http") input = normalizeHttpInstanceUpdate(input);
+
+  const name = input.name !== undefined ? parseInstanceName(input.name) : existing.instanceName;
+  if (name.toLowerCase() !== existing.instanceName.toLowerCase() &&
+    db.prepare("SELECT 1 FROM project_instances WHERE project_id = ? AND name = ? COLLATE NOCASE AND id <> ?").get(existing.projectId, name, instanceId)) {
+    throw new ProjectAdminError(409, "Another instance of this project already has this name.");
+  }
+  const environment = input.environment !== undefined ? parseEnvironmentLabel(input.environment) : existing.classification?.environment ?? null;
+  const internalPort = input.internalPort !== undefined ? parseOptionalPortForUpdate(input.internalPort) : existing.internalPort;
+  const healthCheckEndpoint = input.healthCheckEndpoint !== undefined ? parseOptionalHealthEndpointForUpdate(input.healthCheckEndpoint) : existing.healthCheckEndpoint;
+  const healthCheckDomainId = input.healthCheckDomainId !== undefined ? parseHealthCheckDomainId(input.healthCheckDomainId, instanceId) : existing.healthCheckDomainId;
+  const healthCheckIntervalS = input.healthCheckIntervalS !== undefined ? parseHealthCheckInterval(input.healthCheckIntervalS, existing.healthCheckIntervalS) : existing.healthCheckIntervalS;
+  const deployHealthGraceS = input.deployHealthGraceS !== undefined ? parseDeployHealthGrace(input.deployHealthGraceS) : existing.deployHealthGraceS;
+  const autoRollbackUnhealthy = input.autoRollbackUnhealthy !== undefined ? parseBoolean(input.autoRollbackUnhealthy, "autoRollbackUnhealthy") : existing.autoRollbackUnhealthy;
+  const legacyEmptyBranch = options.compatibility === "http" && typeof input.desiredBranch === "string" && input.desiredBranch.length > 0 && !input.desiredBranch.trim();
+  const desiredBranch = legacyEmptyBranch ? "" : input.desiredBranch !== undefined ? parseOptionalBranch(input.desiredBranch, null) : existing.desiredBranch;
+  const nginxExtraConfig = input.nginxExtraConfig !== undefined ? parseNginxExtraConfig(input.nginxExtraConfig) : existing.nginxExtraConfig;
+  const nginxExtraBlocks = input.nginxExtraBlocks !== undefined ? parseNginxExtraBlocks(input.nginxExtraBlocks) : existing.nginxExtraBlocks;
+  if (desiredBranch !== existing.desiredBranch && existing.sourceType === "upload") {
+    throw new ProjectAdminError(409, "An uploaded project has no branch.");
+  }
+  ensurePortAvailable(internalPort, instanceId);
+
+  const now = new Date().toISOString();
+  db.prepare(
+    `UPDATE project_instances SET name = ?, environment = ?, internal_port = ?, health_check_endpoint = ?, health_check_domain_id = ?, health_check_interval_s = ?,
+       deploy_health_grace_s = ?, auto_rollback_unhealthy = ?, desired_branch = ?, nginx_extra_config = ?, nginx_extra_blocks = ?, updated_at = ? WHERE id = ?`
+  ).run(name, environment, internalPort, healthCheckEndpoint, healthCheckDomainId, healthCheckIntervalS, deployHealthGraceS, autoRollbackUnhealthy ? 1 : 0, desiredBranch, nginxExtraConfig, nginxExtraBlocks, now, instanceId);
+  // A different branch makes the stored commit baseline the other branch's head; without the reset the next poll would deploy it as news.
+  resetGithubTrackingIfChanged(db, instanceId, { github_repo: existing.githubRepo, desired_branch: existing.desiredBranch }, existing.githubRepo, desiredBranch);
+
   const routed = internalPort != null;
   return {
-    project: getProjectOrThrow(projectId),
-    organizationChanged: groupChanged || classificationChanged,
-    groupChanged,
-    nginxFieldsChanged: existing.internal_port !== internalPort ||
-      (routed && (existing.nginx_extra_config ?? null) !== nginxExtraConfig) ||
-      (routed && (existing.nginx_extra_blocks ?? null) !== nginxExtraBlocks),
+    instance: requireInstance(instanceId),
+    organizationChanged: (existing.classification?.environment ?? null) !== environment,
+    nginxFieldsChanged: existing.internalPort !== internalPort ||
+      (routed && (existing.nginxExtraConfig ?? null) !== nginxExtraConfig) ||
+      (routed && (existing.nginxExtraBlocks ?? null) !== nginxExtraBlocks),
   };
 }
 
+export function parseEnvironmentLabel(value: unknown): string | null {
+  if (value === null || value === "") return null;
+  const parsed = splitClassification({ purpose: null, environment: value, tags: [] });
+  return parsed.environment;
+}
+
 /** Preserve admitted HTTP inputs while both transports share validation and writes. */
-function normalizeHttpProjectUpdate(input: UpdateProjectInput): UpdateProjectInput {
+function normalizeHttpInstanceUpdate(input: UpdateInstanceInput): UpdateInstanceInput {
   const normalized = { ...input };
-  if (typeof input.name !== "string" || !input.name.trim()) delete normalized.name;
+  if (input.name !== undefined && (typeof input.name !== "string" || !input.name.trim())) delete normalized.name;
   if (typeof input.healthCheckIntervalS !== "number") delete normalized.healthCheckIntervalS;
-  if (input.autoDeployBranch !== null && typeof input.autoDeployBranch !== "string") delete normalized.autoDeployBranch;
-  for (const field of ["credentialId", "githubCredentialId"] as const) {
-    const value = input[field];
-    if (value === undefined || value === null) continue;
-    const id = typeof value === "number" ? value : Number.parseInt(String(value), 10);
-    if (!Number.isInteger(id) || id <= 0) throw new ProjectAdminError(400, `${field} must be a positive integer or null to clear`);
-    normalized[field] = id;
-  }
+  if (input.desiredBranch !== null && typeof input.desiredBranch !== "string") delete normalized.desiredBranch;
   for (const [field, limit] of [["nginxExtraConfig", 4000], ["nginxExtraBlocks", 8000]] as const) {
     const value = input[field];
     if (value === undefined || value === null || value === "") continue;
@@ -293,15 +320,15 @@ function normalizeHttpProjectUpdate(input: UpdateProjectInput): UpdateProjectInp
   return normalized;
 }
 
-export function setProjectPaused(projectId: number, paused: boolean): Project {
+export function setInstancePaused(instanceId: number, paused: boolean): InstanceContext {
   const db = getDatabase();
-  const row = db.prepare("SELECT * FROM projects WHERE id = ?").get(projectId) as ProjectRow | undefined;
-  if (!row) throw new ProjectAdminError(404, "Project not found");
+  const row = db.prepare("SELECT last_status FROM project_instances WHERE id = ?").get(instanceId) as { last_status: string } | undefined;
+  if (!row) throw new ProjectAdminError(404, "Instance not found");
 
   const now = new Date().toISOString();
-  db.prepare("UPDATE projects SET paused = ?, last_status = ?, updated_at = ? WHERE id = ?")
-    .run(paused ? 1 : 0, paused ? "unknown" : row.last_status, now, projectId);
-  return getProjectOrThrow(projectId);
+  db.prepare("UPDATE project_instances SET paused = ?, last_status = ?, updated_at = ? WHERE id = ?")
+    .run(paused ? 1 : 0, paused ? "unknown" : row.last_status, now, instanceId);
+  return requireInstance(instanceId);
 }
 
 function parseProjectName(value: unknown): string {
@@ -492,9 +519,9 @@ function ensurePortAvailable(internalPort: number | null, exceptProjectId?: numb
   if (internalPort === null) return;
   const db = getDatabase();
   const existing = exceptProjectId === undefined
-    ? db.prepare("SELECT id FROM projects WHERE internal_port = ?").get(internalPort)
-    : db.prepare("SELECT id FROM projects WHERE internal_port = ? AND id <> ?").get(internalPort, exceptProjectId);
-  if (existing) throw new ProjectAdminError(409, "internalPort is already used by another project");
+    ? db.prepare("SELECT id FROM project_instances WHERE internal_port = ?").get(internalPort)
+    : db.prepare("SELECT id FROM project_instances WHERE internal_port = ? AND id <> ?").get(internalPort, exceptProjectId);
+  if (existing) throw new ProjectAdminError(409, "internalPort is already used by another instance");
 
   const appNginx = getNginxAppConfig();
   if (appNginx.enabled && internalPort === appNginx.port) {

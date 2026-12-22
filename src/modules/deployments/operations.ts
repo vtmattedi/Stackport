@@ -1,6 +1,6 @@
 import { announceBranchPreview } from "../github/branchPreview";
 import { projectGithubCloneCredential } from "../github/credentials";
-import { branchCheckoutConflict } from "../projects/branchDeployments";
+import { getInstance, getPrimaryInstance, listInstances } from "../projects/instances";
 export { isValidBranchName } from "../projects/branchName";
 /* eslint-disable security/detect-non-literal-fs-filename -- paths are inside a project's checkout: its directory plus a Compose file name picked from the files found there; any path a project supplies goes through resolveContainedPath first. */
 import { listProjectEnvFiles } from "../projects/envFiles";
@@ -17,7 +17,7 @@ import * as path from "path";
 import { getDatabase } from "../../config/database";
 import { logger } from "../../shared/logger";
 import { basicAuthHeader, buildGitEnv, gitCredentialProblem, gitUrlScope } from "../../shared/gitAuth";
-import { rowToProject, type Project, type ProjectRow } from "../projects/types";
+import { type InstanceContext } from "../projects/types";
 import { normalizeRelativePath, resolveContainedPath } from "../../shared/safePath";
 import { emitProjectDeploy, type ProjectDeployEvent } from "../../application/realtime";
 import { actionRegistry, projectRepoKey } from "../actions/registry";
@@ -107,7 +107,7 @@ interface ComposeCommand {
  *  project switches over without a redeploy. One project failing does not stop the others, and each failure
  *  is printed where `docker logs` shows it. Resolves to the projects that failed. */
 export async function reconcileIngressNetworks(): Promise<number[]> {
-  const rows = getDatabase().prepare("SELECT id FROM projects WHERE compose_file IS NOT NULL").all() as { id: number }[];
+  const rows = getDatabase().prepare("SELECT id FROM project_instances WHERE compose_file IS NOT NULL").all() as { id: number }[];
   const failed: number[] = [];
   for (const { id } of rows) {
     try { await ensureProjectProxyNetwork(id); }
@@ -125,14 +125,14 @@ export async function reconcileIngressNetworks(): Promise<number[]> {
 /** Puts the project's running containers on (or takes them off) its network group's network to match
  *  its settings. Called after a deploy, when the settings change and at start-up. */
 export async function applyProjectNetworkGroup(projectId: number): Promise<void> {
-  const project = getProjectById(projectId);
+  const project = getInstance(projectId);
   if (!project) return;
   const { group, services } = getNetworkGroup(projectId);
   await syncGroupNetwork({ projectId, composeProject: expectedComposeProjectName(project), group, services });
 }
 
 /** Takes a project that is being deleted off its group network. */
-export async function leaveNetworkGroup(project: Pick<Project, "id" | "name" | "composeSlug">): Promise<void> {
+export async function leaveNetworkGroup(project: Pick<InstanceContext, "id" | "composeName">): Promise<void> {
   await syncGroupNetwork({ projectId: project.id, composeProject: expectedComposeProjectName(project), group: null, services: [] });
 }
 
@@ -147,7 +147,7 @@ export async function reconcileNetworkGroups(): Promise<void> {
 
 /** Services named in the project's Compose file, for choosing which ones join a network group. */
 export async function getProjectComposeServiceNames(projectId: number): Promise<string[]> {
-  const project = getProjectById(projectId);
+  const project = getInstance(projectId);
   if (!project?.composeFile) return [];
   const doc = await readRawComposeDoc(projectRepoDir(project), project.composeFile);
   const services = doc && typeof doc === "object" ? (doc as Record<string, unknown>)["services"] : null;
@@ -155,7 +155,7 @@ export async function getProjectComposeServiceNames(projectId: number): Promise<
 }
 
 export async function ensureProjectProxyNetwork(projectId: number): Promise<void> {
-  const project = getProjectById(projectId);
+  const project = getInstance(projectId);
   if (!project?.composeFile) return;
   const services = listRoutedServiceNames(projectId);
   if (!services.length) return;
@@ -176,7 +176,7 @@ export async function ensureProjectProxyNetwork(projectId: number): Promise<void
 }
 
 async function resolveSelectedComposeFile(projectId: number, selectedFile?: string): Promise<{ repoPath: string; composeFile: string }> {
-  const project = getProjectById(projectId);
+  const project = getInstance(projectId);
   if (!project?.composeFile) throw new Error("Pull or upload the project and select a Compose file first");
   const repoPath = projectRepoDir(project);
   const composeFile = selectedFile === undefined ? project.composeFile
@@ -195,7 +195,7 @@ export async function getProjectIngressTargets(projectId: number, selectedFile?:
   const compose = await composeCommand();
   // Do not stream or return resolved config: it can contain environment secrets.
   const raw = await new Promise<string | null>((resolve) => {
-    execFile(compose.cmd, [...compose.argsPrefix, "-p", expectedComposeProjectName(getProjectById(projectId)!), "-f", composeFile, "config", "--format", "json"],
+    execFile(compose.cmd, [...compose.argsPrefix, "-p", expectedComposeProjectName(getInstance(projectId)!), "-f", composeFile, "config", "--format", "json"],
       { cwd: repoPath, env: dockerEnv(), timeout: 30_000, maxBuffer: 4 * 1024 * 1024 },
       (err, stdout) => resolve(err ? null : stdout));
   });
@@ -246,9 +246,9 @@ export async function getProjectComposePolicy(projectId: number): Promise<Projec
   const { repoPath, composeFile } = await resolveSelectedComposeFile(projectId);
   const inputs = await scanComposeFileReferences(repoPath, composeFile);
   const violations = [...validateComposePolicy(await readRawComposeDoc(repoPath, composeFile)).violations, ...inputs.violations];
-  const project = getProjectById(projectId)!;
+  const project = getInstance(projectId)!;
   const namespace = expectedComposeProjectName(project);
-  const branchNamespace = project.branchParentId ? namespace : undefined;
+  const branchNamespace = !project.isPrimary ? namespace : undefined;
   const enforced = !!branchNamespace || isComposePolicyEnforced(projectId);
   const { resolution, previewDir, previewUnavailable } = await resolveComposePreview(project, repoPath, inputs,
     (directory) => resolveComposeConfigDetailed(directory, composeFile, namespace));
@@ -455,8 +455,8 @@ async function checkComposePolicy(projectId: number, repoPath: string, composeFi
 
   // The raw file passed; now check what Compose will actually run (S1). A file that can't be
   // resolved is refused for a project that enforces the policy: it can't be checked.
-  const project = getProjectById(projectId);
-  const branchNamespace = project?.branchParentId ? expectedComposeProjectName(project) : undefined;
+  const project = getInstance(projectId);
+  const branchNamespace = project && !project.isPrimary ? expectedComposeProjectName(project) : undefined;
   return evaluateResolvedPolicy(resolution, { enforced: !!branchNamespace || isComposePolicyEnforced(projectId), projectDir: repoPath, projectId, branchNamespace });
 }
 
@@ -501,7 +501,7 @@ export async function resolveComposeConfig(repoPath: string, composeFile: string
 
 /** Projects that existed before S2 keep their current mounts until they are migrated. */
 export function isVolumesManaged(projectId: number): boolean {
-  const row = getDatabase().prepare("SELECT volumes_managed AS managed FROM projects WHERE id = ?").get(projectId) as { managed: number } | undefined;
+  const row = getDatabase().prepare("SELECT volumes_managed AS managed FROM project_instances WHERE id = ?").get(projectId) as { managed: number } | undefined;
   return row?.managed !== 0;
 }
 
@@ -538,7 +538,7 @@ async function prepareHardening(projectId: number, resolved: unknown): Promise<s
 
 /** New projects reject resolved-config violations; ones that existed before S1 only warn. */
 export function isComposePolicyEnforced(projectId: number): boolean {
-  const row = getDatabase().prepare("SELECT compose_policy_enforced AS enforced FROM projects WHERE id = ?").get(projectId) as { enforced: number } | undefined;
+  const row = getDatabase().prepare("SELECT p.compose_policy_enforced AS enforced FROM project_instances i JOIN projects p ON p.id = i.project_id WHERE i.id = ?").get(projectId) as { enforced: number } | undefined;
   return row?.enforced !== 0;
 }
 
@@ -558,7 +558,7 @@ async function runCompose(
   timeoutMs: number
 ): Promise<RunResult> {
   await fs.mkdir(dockerConfigDir(), { recursive: true });
-  const project = getProjectById(projectId);
+  const project = getInstance(projectId);
   if (!project) throw new Error(`Project ${projectId} not found`);
   const composeProjectName = expectedComposeProjectName(project);
   let resolution: ComposeResolution | null = null;
@@ -671,7 +671,7 @@ async function runCompose(
   }
   // A branch deployment has always owned its own namespace. Legacy-name checks apply
   // only to primary deployments that may have created a stack without -p.
-  if (!project.branchParentId && composeFile && (args[0] === "up" || args[0] === "down")) {
+  if (project.isPrimary && composeFile && (args[0] === "up" || args[0] === "down")) {
     const raw = await readRawComposeDoc(repoPath, composeFile);
     const declaredName = raw && typeof raw === "object" && !Array.isArray(raw)
       ? (raw as Record<string, unknown>)["name"] : null;
@@ -736,21 +736,21 @@ async function runCompose(
 /** Routes the hostname reserved for a project (domain manager) once the stack is up and its Compose file declares exactly one
  *  routable port. With several ports it is left for a person: guessing is how traffic reaches the wrong service. */
 async function routeReservedHostnameAfterUp(projectId: number, action: ProjectDeployEvent["action"]): Promise<void> {
-  const parentId = getProjectById(projectId)?.branchParentId;
+  const instance = getInstance(projectId);
+  const primary = instance && !instance.isPrimary ? getPrimaryInstance(instance.projectId) : null;
   const pending = findUnroutedManagedHostname(projectId);
   let addedRoute = false;
   if (pending) {
     let targets = await getProjectIngressTargets(projectId).catch(() => []);
-    if (parentId && targets.length > 1) {
-      const parent = getProjectById(parentId);
-      const route = getProjectHealthCheckDomain(parentId, parent?.healthCheckDomainId ?? null);
+    if (primary && targets.length > 1) {
+      const route = getProjectHealthCheckDomain(primary.id, primary.healthCheckDomainId);
       const matching = targets.filter((target) => target.service === route?.service && target.containerPort === route?.containerPort);
       if (matching.length === 1) targets = matching;
     }
     addedRoute = !!routeReservedHostname(projectId, targets);
   }
   // A preview can be redeployed after its DNS record is in place to retry a failed issuance.
-  const secure = parentId ? listProjectDomains(projectId).filter((domain) => domain.useSsl && domain.service && domain.containerPort)
+  const secure = primary ? listProjectDomains(projectId).filter((domain) => domain.useSsl && domain.service && domain.containerPort)
     : addedRoute && pending?.useSsl ? [pending] : [];
   for (const domain of secure) {
     if (!(addedRoute && domain.id === pending?.id) && await hasUsableCertificate(domain.domain)) continue;
@@ -806,7 +806,7 @@ export function validateComposeFileChoice(chosen: string, candidates: string[]):
 /** Every action other than a real pull just trusts the persisted choice — nothing on
  *  disk changes between pulls, so there's nothing to re-scan. syncAfterPull (below) is
  *  the only place that scans the filesystem and resolves/persists which file is active. */
-function requireProjectComposeFile(project: Project): string | null {
+function requireProjectComposeFile(project: InstanceContext): string | null {
   return project.composeFile;
 }
 
@@ -836,15 +836,10 @@ async function snapshotDeployedCompose(repoPath: string, composeFile: string): P
 /** Prefers the last-deployed snapshot over the live tracked file — see
  *  snapshotDeployedCompose. Falls back to the live file when no snapshot exists yet
  *  (nothing has been successfully deployed via this mechanism for this checkout). */
-async function resolveDeployedComposeFile(repoPath: string, project: Project): Promise<string | null> {
+async function resolveDeployedComposeFile(repoPath: string, project: InstanceContext): Promise<string | null> {
   const snapshotPath = path.join(repoPath, DEPLOYED_COMPOSE_SNAPSHOT);
   const hasSnapshot = await fs.access(snapshotPath).then(() => true).catch(() => false);
   return hasSnapshot ? DEPLOYED_COMPOSE_SNAPSHOT : requireProjectComposeFile(project);
-}
-
-export function getProjectById(id: number): Project | null {
-  const row = getDatabase().prepare("SELECT * FROM projects WHERE id = ?").get(id) as ProjectRow | undefined;
-  return row ? rowToProject(row) : null;
 }
 
 function repoFolderProjectId(folder: string): number | null {
@@ -862,11 +857,9 @@ async function hasDeployCompose(folderPath: string): Promise<boolean> {
 
 export async function scanProjectRepoFolders(): Promise<ProjectRepoFolderScanResult> {
   const root = deployRoot();
-  const rows = getDatabase()
-    .prepare("SELECT * FROM projects ORDER BY id ASC")
-    .all() as ProjectRow[];
-  const projects = rows.map(rowToProject);
+  const projects = listInstances().sort((a, b) => a.id - b.id);
   const projectsById = new Map(projects.map((project) => [project.id, project]));
+  const projectsByFolder = new Map(projects.map((project) => [project.deployFolder, project]));
 
   const entries = await fs.readdir(root, { withFileTypes: true }).catch((err: unknown) => {
     if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") return [];
@@ -879,8 +872,9 @@ export async function scanProjectRepoFolders(): Promise<ProjectRepoFolderScanRes
   const folderNameSet = new Set(folderNames);
 
   const folders = await Promise.all(folderNames.map(async (folder): Promise<ProjectRepoFolderScanFolder> => {
-    const projectId = repoFolderProjectId(folder);
-    const project = projectId != null ? projectsById.get(projectId) ?? null : null;
+    const owner = projectsByFolder.get(folder) ?? null;
+    const projectId = owner?.id ?? repoFolderProjectId(folder);
+    const project = owner ?? (projectId != null ? projectsById.get(projectId) ?? null : null);
     const expectedFolder = project ? projectFolderName(project) : null;
     const status: ProjectRepoFolderScanFolder["status"] =
       project && expectedFolder === folder
@@ -945,7 +939,7 @@ export async function scanProjectRepoFolders(): Promise<ProjectRepoFolderScanRes
  *    the new path. Best-effort tears them down by that old project name (addressed
  *    purely by name, no compose file needed) before renaming. */
 export async function renameProjectRepoFolder(projectId: number, currentFolder: string): Promise<{ ok: boolean; message: string }> {
-  const project = getProjectById(projectId);
+  const project = getInstance(projectId);
   if (!project) return { ok: false, message: "Project not found." };
 
   const basename = path.basename(currentFolder);
@@ -1007,7 +1001,7 @@ export async function cleanOrphanFolder(folderPath: string): Promise<{ ok: boole
   }
 
   const projectId = repoFolderProjectId(folder);
-  if (projectId !== null && getProjectById(projectId)) {
+  if (projectId !== null && getInstance(projectId)) {
     return { ok: false, log: "This folder belongs to a saved project. Scan deploy folders again." };
   }
 
@@ -1020,10 +1014,11 @@ export const COMMIT_SHA_RE = /^[0-9a-f]{7,40}$/;
 /** With `commitSha`, checks out exactly that commit (it must be on the branch)
  *  instead of the branch tip, so an auto-deploy runs the commit that triggered it
  *  rather than whatever was pushed after it. */
-async function ensureRepo(project: Project, repoPath: string, action: ProjectDeployEvent["action"], branch?: string | null, commitSha?: string | null): Promise<RunResult[]> {
-  const conflict = branchCheckoutConflict(project, branch);
-  if (conflict) return [{ ok: false, output: conflict, stdout: "", command: "git checkout" }];
-  const effectiveBranch = project.branchParentId ? project.autoDeployBranch : branch ?? project.autoDeployBranch;
+async function ensureRepo(project: InstanceContext, repoPath: string, action: ProjectDeployEvent["action"], branch?: string | null, commitSha?: string | null): Promise<RunResult[]> {
+  const effectiveBranch = branch ?? project.desiredBranch;
+  if (!project.isPrimary && branch && project.desiredBranch && branch !== project.desiredBranch) {
+    return [{ ok: false, output: `This instance is set to ${project.desiredBranch}. Change its branch in the instance settings, or add another instance for ${branch}.`, stdout: "", command: "git checkout" }];
+  }
   if (commitSha && !COMMIT_SHA_RE.test(commitSha)) {
     return [{ ok: false, output: `Invalid commit SHA "${commitSha}".`, stdout: "", command: "git checkout" }];
   }
@@ -1158,11 +1153,11 @@ export interface PullSyncResult {
  *  responsible for failing the action and alerting on automatic deploys. Routing
  *  (which service/port each domain targets) is configured explicitly per domain —
  *  see projectDomains.ts — not inferred from the compose file. */
-async function syncAfterPull(project: Project, repoPath: string): Promise<PullSyncResult> {
+async function syncAfterPull(project: InstanceContext, repoPath: string): Promise<PullSyncResult> {
   const availableComposeFiles = await scanComposeFiles(repoPath);
   const db = getDatabase();
   const now = new Date().toISOString();
-  db.prepare("UPDATE projects SET available_compose_files = ?, updated_at = ? WHERE id = ?")
+  db.prepare("UPDATE project_instances SET available_compose_files = ?, updated_at = ? WHERE id = ?")
     .run(JSON.stringify(availableComposeFiles), now, project.id);
 
   if (project.composeFile && !availableComposeFiles.includes(project.composeFile)) {
@@ -1177,7 +1172,7 @@ async function syncAfterPull(project: Project, repoPath: string): Promise<PullSy
   if (!composeFile) {
     composeFile = resolveDefaultComposeFile(availableComposeFiles);
     if (composeFile) {
-      db.prepare("UPDATE projects SET compose_file = ?, updated_at = ? WHERE id = ?").run(composeFile, now, project.id);
+      db.prepare("UPDATE project_instances SET compose_file = ?, updated_at = ? WHERE id = ?").run(composeFile, now, project.id);
     }
   }
   if (!composeFile) {
@@ -1196,7 +1191,7 @@ async function syncAfterPull(project: Project, repoPath: string): Promise<PullSy
  *  network augmentation if a deploy action has run since the last pull, or the raw
  *  source file otherwise. */
 export async function getProjectComposeFileContent(projectId: number): Promise<{ fileName: string; content: string } | null> {
-  const project = getProjectById(projectId);
+  const project = getInstance(projectId);
   if (!project?.composeFile) return null;
   const repoPath = projectRepoDir(project);
   try {
@@ -1220,7 +1215,7 @@ async function currentCommitSha(projectId: number, action: ProjectDeployEvent["a
 }
 
 /** A GitHub project needs its clone; an uploaded one only has the files it was given, no `.git`. */
-async function hasProjectSource(project: Project, repoPath: string): Promise<boolean> {
+async function hasProjectSource(project: InstanceContext, repoPath: string): Promise<boolean> {
   const marker = project.sourceType === "upload" ? repoPath : path.join(repoPath, ".git");
   return fs.stat(marker).then((stat) => stat.isDirectory()).catch(() => false);
 }
@@ -1231,7 +1226,7 @@ async function readComposeFileSafe(repoPath: string, composeFile: string | null)
 }
 
 async function runProjectAction(projectId: number, action: "build" | "deploy" | "compose" | "recreate", pullFirst = true, triggeredBy: "manual" | "auto" = "manual", branch?: string | null, pinnedSha?: string | null, options: { build?: boolean } = {}): Promise<DeployResult> {
-  const project = getProjectById(projectId);
+  const project = getInstance(projectId);
   if (!project) {
     return { ok: false, projectId, repoPath: "", output: "Project not found", action };
   }
@@ -1239,9 +1234,9 @@ async function runProjectAction(projectId: number, action: "build" | "deploy" | 
     return { ok: false, projectId, repoPath: "", output: "Project is paused", action };
   }
 
-  const branchEnv = project.branchParentId ? listProjectEnvFiles(projectId) : undefined;
+  const branchEnv = listProjectEnvFiles(projectId);
   const repoPath = projectRepoDir(project);
-  const deployedBranch = branch ?? project.autoDeployBranch;
+  const deployedBranch = branch ?? project.desiredBranch;
   const output: string[] = [];
   emit(projectId, action, "status", `${actionStartedLabel(action)} started\n`);
 
@@ -1345,7 +1340,7 @@ async function runProjectAction(projectId: number, action: "build" | "deploy" | 
       );
     }
   }
-  if (composeArgs[0] === "up" && compose.ok && healthy && project.branchComment) {
+  if (composeArgs[0] === "up" && compose.ok && healthy && project.commentOnPullRequest) {
     const message = await announceBranchPreview(projectId);
     if (message) {
       emit(projectId, action, "status", `${message}\n`);
@@ -1376,7 +1371,7 @@ export function deployProject(projectId: number, triggeredBy: "manual" | "auto" 
 }
 
 export async function pullProject(projectId: number, branch?: string | null, triggeredBy: "manual" | "auto" = "manual", options: { allowPaused?: boolean; commitSha?: string | null } = {}): Promise<DeployResult> {
-  const project = getProjectById(projectId);
+  const project = getInstance(projectId);
   if (!project) {
     return { ok: false, projectId, repoPath: "", output: "Project not found", action: "pull" };
   }
@@ -1402,7 +1397,7 @@ export async function pullProject(projectId: number, branch?: string | null, tri
     emit(projectId, "pull", "stderr", message, { ok: false, done: true });
     const blockedCommit = await currentCommitSha(projectId, "pull", repoPath);
     recordBlockedDeployAttempt(project,
-      { commitSha: blockedCommit, branch: branch ?? project.autoDeployBranch, composeFileName: null, triggeredBy },
+      { commitSha: blockedCommit, branch: branch ?? project.desiredBranch, composeFileName: null, triggeredBy },
       sync.blockedReason ?? "Deploy blocked.", triggeredBy === "auto" && !!sync.blockedReason);
     return { ok: false, projectId, repoPath, output: output.join("\n\n"), action: "pull" };
   }
@@ -1430,7 +1425,7 @@ export function recreateProject(projectId: number): Promise<DeployResult> {
  *  from the checkout, so it only restarts what is running while the checkout is still at the deployed commit:
  *  after a pull that was not deployed it would start the newer code instead. */
 export async function restartBlocker(projectId: number): Promise<string | null> {
-  const project = getProjectById(projectId);
+  const project = getInstance(projectId);
   if (!project) return "Project not found.";
   const active = getActiveDeployment(projectId);
   if (!active?.commitSha || project.sourceType === "upload") return null; // nothing recorded to compare with
@@ -1481,7 +1476,7 @@ export async function serviceExistsInCompose(repoPath: string, composeFile: stri
  *  starting with `-`) being passed straight into the command's argv. */
 export async function redeployProjectService(projectId: number, service: string): Promise<DeployResult> {
   const action = "redeploy-service" as const;
-  const project = getProjectById(projectId);
+  const project = getInstance(projectId);
   if (!project) {
     return { ok: false, projectId, repoPath: "", output: "Project not found", action };
   }
@@ -1492,7 +1487,7 @@ export async function redeployProjectService(projectId: number, service: string)
     return { ok: false, projectId, repoPath: "", output: "Invalid service name", action };
   }
 
-  const branchEnv = project.branchParentId ? listProjectEnvFiles(projectId) : undefined;
+  const branchEnv = listProjectEnvFiles(projectId);
   const repoPath = projectRepoDir(project);
   const hasCheckout = await hasProjectSource(project, repoPath);
   if (!hasCheckout) {
@@ -1577,7 +1572,7 @@ function extractVolumeNames(inspectStdout: string): string[] {
  */
 export async function dropProjectServiceVolumes(projectId: number, service: string): Promise<DeployResult> {
   const action = "drop-volumes" as const;
-  const project = getProjectById(projectId);
+  const project = getInstance(projectId);
   if (!project) {
     return { ok: false, projectId, repoPath: "", output: "Project not found", action };
   }
@@ -1665,7 +1660,7 @@ export async function dropProjectServiceVolumes(projectId: number, service: stri
  */
 export async function forceRebuildProject(projectId: number): Promise<DeployResult> {
   const action = "force-rebuild" as const;
-  const project = getProjectById(projectId);
+  const project = getInstance(projectId);
   if (!project) {
     return { ok: false, projectId, repoPath: "", output: "Project not found", action };
   }
@@ -1673,7 +1668,7 @@ export async function forceRebuildProject(projectId: number): Promise<DeployResu
     return { ok: false, projectId, repoPath: "", output: "Project is paused", action };
   }
 
-  const branchEnv = project.branchParentId ? listProjectEnvFiles(projectId) : undefined;
+  const branchEnv = listProjectEnvFiles(projectId);
   const repoPath = projectRepoDir(project);
   const output: string[] = [];
   emit(projectId, action, "status", "Force rebuild started\n");
@@ -1736,7 +1731,7 @@ export async function forceRebuildProject(projectId: number): Promise<DeployResu
 }
 
 export async function stopProject(projectId: number): Promise<DeployResult> {
-  const project = getProjectById(projectId);
+  const project = getInstance(projectId);
   if (!project) {
     return { ok: false, projectId, repoPath: "", output: "Project not found", action: "stop" };
   }
@@ -1759,7 +1754,7 @@ export async function getProjectLogs(
   tail: number,
   service?: string,
 ): Promise<{ ok: boolean; output: string }> {
-  const project = getProjectById(projectId);
+  const project = getInstance(projectId);
   if (!project) return { ok: false, output: "Project not found" };
 
   const repoPath = projectRepoDir(project);
@@ -1815,7 +1810,7 @@ export async function verifyDeployHealth(
   action: ProjectDeployEvent["action"],
   deps: HealthGateDeps = realHealthGateDeps,
 ): Promise<{ healthy: boolean; url: string } | null> {
-  const project = getProjectById(projectId);
+  const project = getInstance(projectId);
   const url = project ? healthCheckUrl({
     id: project.id,
     paused: project.paused ? 1 : 0,
@@ -1841,7 +1836,7 @@ export async function verifyDeployHealth(
 }
 
 /** Persist the blocked attempt and its alert together; email stays best effort. */
-export function recordBlockedDeployAttempt(project: Project, input: Parameters<typeof recordFailedDeployment>[1], reason: string, notify: boolean): number {
+export function recordBlockedDeployAttempt(project: InstanceContext, input: Parameters<typeof recordFailedDeployment>[1], reason: string, notify: boolean): number {
   const db = getDatabase();
   let email: ReturnType<typeof deployBlockedEvent> | undefined;
   const attemptId = db.transaction(() => {
@@ -1858,7 +1853,7 @@ export function recordBlockedDeployAttempt(project: Project, input: Parameters<t
 
 /** Commit the unhealthy classification before attempting optional recovery. */
 export async function gateOnHealth(
-  project: Project,
+  project: InstanceContext,
   action: ProjectDeployEvent["action"],
   commitSha: string | null,
   allowAutoRollback: boolean,
@@ -1908,7 +1903,7 @@ export async function rollbackProject(projectId: number, deploymentId?: number, 
   // that action sends the single final "done" event, so the client doesn't end early.
   const done = (ok: boolean): Partial<ProjectDeployEvent> => (opts.nested ? {} : { ok, done: true });
   const action = "recreate" as const; // closest existing action kind for the WS event union — a whole-stack up
-  const project = getProjectById(projectId);
+  const project = getInstance(projectId);
   if (!project) {
     return { ok: false, projectId, repoPath: "", output: "Project not found", action };
   }
@@ -1928,7 +1923,7 @@ export async function rollbackProject(projectId: number, deploymentId?: number, 
     throw new Error("Rollback target is missing its commit or compose file");
   }
 
-  const branchEnv = project.branchParentId ? listProjectEnvFiles(projectId) : undefined;
+  const branchEnv = listProjectEnvFiles(projectId);
   const repoPath = projectRepoDir(project);
   const output: string[] = [];
   emit(projectId, action, "status", `Rolling back to ${previous.commitSha.slice(0, 7)} (${previous.composeFileName})\n`);
@@ -1950,7 +1945,7 @@ export async function rollbackProject(projectId: number, deploymentId?: number, 
   }
 
   try {
-    if (project.branchParentId) await writeDeploymentEnv(project, repoPath, branchEnv);
+    if (!project.isPrimary) await writeDeploymentEnv(project, repoPath, branchEnv);
     await fs.writeFile(path.join(repoPath, previous.composeFileName), previous.effectiveCompose, "utf8");
   } catch (err) {
     const message = `Rollback failed: could not restore compose file (${err instanceof Error ? err.message : String(err)}).\n`;
@@ -1991,7 +1986,7 @@ export async function rollbackProject(projectId: number, deploymentId?: number, 
 }
 
 export async function stopAndPurgeProject(projectId: number): Promise<DeployResult> {
-  const project = getProjectById(projectId);
+  const project = getInstance(projectId);
   if (!project) {
     return { ok: false, projectId, repoPath: "", output: "Project not found", action: "stop-purge" };
   }

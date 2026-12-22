@@ -19,7 +19,7 @@ import { Button } from "../components/ui/button";
 import { NewProjectWizard } from "../components/project-wizard/NewProjectWizard";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { api } from "../api/client";
-import type { Credential, Project } from "../api/types";
+import type { Credential, Instance, ProjectView } from "../api/types";
 import { useSystem } from "../context/SystemContext";
 import { projectStatusLabel } from "../lib/projectStatus";
 import { useLocalTelemetry } from "../hooks/useLocalTelemetry";
@@ -27,17 +27,20 @@ import { projectNeedsAttention } from "../lib/homeStatus";
 import { notify } from "../lib/notify";
 import { cn } from "../lib/utils";
 import { useDeployWithPreview } from "../components/RevisionPreview";
+import { aggregateStatus } from "../lib/projectStatus";
+import { toInventoryItem, type ProjectInventoryItem } from "../lib/projectInventory";
 import { FirstRun } from "./projects/FirstRun";
 import { ProjectInventoryRow } from "./projects/ProjectInventoryRow";
 import { BulkOrganizationDialog } from "./projects/BulkOrganizationDialog";
 
-const EMPTY_PROJECTS: Project[] = [];
+const EMPTY_PROJECTS: ProjectView[] = [];
 
 export default function Projects() {
   const { projects: projectsData, refreshProjects: refresh } = useSystem();
   const deployWithPreview = useDeployWithPreview();
   const telemetry = useLocalTelemetry();
-  const projects = projectsData ?? EMPTY_PROJECTS;
+  const projectViews = projectsData ?? EMPTY_PROJECTS;
+  const projects = useMemo(() => projectViews.map(toInventoryItem), [projectViews]);
   const loading = projectsData === null;
   const [searchParams, setSearchParams] = useSearchParams();
   const { groupBy, setGroupBy, scope, scopeIds, changeScope, filters, setFilters, clearFilters, collapsed, toggleSection } = useProjectInventoryView();
@@ -53,9 +56,14 @@ export default function Projects() {
     filters,
   }), [authorizedInventory, scopeIds, filters, groupBy]);
   const visibleProjects = organization.items.map(({ project }) => project);
-  const signals = useMemo(() => new Map([...telemetry.projects].map(([id, observed]) => [id, {
-    state: observed.displayState, needsAttention: projectNeedsAttention(observed),
-  }])), [telemetry.projects]);
+  // A project's signal is its worst instance: one unhealthy instance means the project needs attention.
+  const signals = useMemo(() => new Map(projects.map((project) => {
+    const observed = project.instances.flatMap((instance) => telemetry.projects.get(instance.id) ?? []);
+    return [project.id, {
+      state: observed.length < project.instances.length ? "unknown" as const : aggregateStatus(observed.map((item) => item.displayState)),
+      needsAttention: observed.some(projectNeedsAttention),
+    }] as const;
+  })), [projects, telemetry.projects]);
 
   const [credentials, setCredentials] = useState<Credential[]>([]);
   const githubCredentials = credentials.filter((credential) => credential.type === "github");
@@ -86,7 +94,7 @@ export default function Projects() {
   }
 
   /** Use the same preview and confirmation as the project details page. */
-  async function redeployFromList(p: Project) {
+  async function redeployFromList(p: Instance) {
     setRedeployingIds((ids) => new Set(ids).add(p.id));
     try {
       await deployWithPreview(p);
@@ -96,7 +104,7 @@ export default function Projects() {
     }
   }
 
-  async function toggleFavorite(p: Project) {
+  async function toggleFavorite(p: ProjectInventoryItem) {
     setTogglingFavoriteId(p.id);
     try {
       if (p.favorite) await api.unfavoriteProject(p.id);
@@ -109,13 +117,13 @@ export default function Projects() {
     }
   }
 
-  const [wizard, setWizard] = useState<{ key: number; resume: Project | null } | null>(null);
+  const [wizard, setWizard] = useState<{ key: number; resume: Instance | null } | null>(null);
 
   useEffect(() => {
     void api.listCredentials().then(setCredentials).catch(() => {});
   }, []);
 
-  function openWizard(resume: Project | null = null) {
+  function openWizard(resume: Instance | null = null) {
     setWizard((current) => ({ key: (current?.key ?? 0) + 1, resume }));
   }
 
@@ -126,7 +134,7 @@ export default function Projects() {
 
   // `/projects?setup=<id>` reopens the wizard for a project whose setup was left unfinished.
   const setupId = Number(searchParams.get("setup"));
-  const setupProject = setupId ? projects.find((project) => project.id === setupId) ?? null : null;
+  const setupProject = setupId ? projects.flatMap((project) => project.instances).find((instance) => instance.id === setupId) ?? null : null;
   useEffect(() => {
     if (!setupProject) return;
     openWizard(setupProject);
@@ -138,14 +146,14 @@ export default function Projects() {
   }, [setupProject, setSearchParams]);
 
   // The projects that are down or whose health check fails, named above the list so they are not found by scanning the table.
-  const needAttention = telemetry.stale ? [] : visibleProjects.flatMap((project) => {
-    const observed = telemetry.projects.get(project.id);
-    return observed && projectNeedsAttention(observed) ? [{ project, observed }] : [];
-  });
+  const needAttention = telemetry.stale ? [] : visibleProjects.flatMap((project) => project.instances.flatMap((instance) => {
+    const observed = telemetry.projects.get(instance.id);
+    return observed && projectNeedsAttention(observed) ? [{ instance, observed }] : [];
+  }));
 
-  function renderProjectRow(project: Project) {
-    return <ProjectInventoryRow key={project.id} project={project} observed={telemetry.projects.get(project.id)}
-      groupBy={groupBy} githubCredentials={githubCredentials} favoriteBusy={togglingFavoriteId === project.id} deployBusy={redeployingIds.has(project.id)}
+  function renderProjectRow(project: ProjectInventoryItem) {
+    return <ProjectInventoryRow key={project.id} project={project} observed={telemetry.projects}
+      groupBy={groupBy} githubCredentials={githubCredentials} favoriteBusy={togglingFavoriteId === project.id} deployBusy={project.primary !== null && redeployingIds.has(project.primary.id)}
       selection={selecting ? { checked: selected.has(project.id), onChange: (checked) => selectProject(project.id, checked) } : undefined}
       onFavorite={(item) => void toggleFavorite(item)} onDeploy={(item) => void redeployFromList(item)} onResume={openWizard} />;
   }
@@ -174,11 +182,11 @@ export default function Projects() {
         {needAttention.length > 0 && (
           <Alert variant="destructive" className="mb-4">
             <AlertTriangle size={14} />
-            <AlertTitle>{needAttention.length} {needAttention.length === 1 ? "project needs" : "projects need"} attention</AlertTitle>
+            <AlertTitle>{needAttention.length} {needAttention.length === 1 ? "instance needs" : "instances need"} attention</AlertTitle>
             <AlertDescription>
               <span className="flex flex-wrap gap-x-4 gap-y-1">
-                {needAttention.map(({ project, observed }) => (
-                  <Link key={project.id} to={`/projects/${project.id}`} className="ext-link">{project.name} <span className="text-[var(--dim)]">· {observed.alerts[0]?.message ?? projectStatusLabel(observed.displayState)}</span></Link>
+                {needAttention.map(({ instance, observed }) => (
+                  <Link key={instance.id} to={`/instances/${instance.id}`} className="ext-link">{instance.name} <span className="text-[var(--dim)]">· {observed.alerts[0]?.message ?? projectStatusLabel(observed.displayState)}</span></Link>
                 ))}
               </span>
             </AlertDescription>
@@ -269,7 +277,7 @@ export default function Projects() {
       {wizard && (
         <NewProjectWizard
           key={wizard.key}
-          projects={projects}
+          projects={projectViews}
           credentials={credentials}
           resumeProject={wizard.resume}
           onClose={closeWizard}

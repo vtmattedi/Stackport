@@ -43,7 +43,7 @@ function readDocumentKind(): NginxDocumentKind {
 
 /** Published routes and configuration operations. */
 export function NginxSection() {
-  const { system: data, projects, refreshSystem: refresh, applyNginx } = useSystem();
+  const { system: data, instances, refreshSystem: refresh, applyNginx } = useSystem();
   const [params] = useSearchParams();
   const configView = params.get("view") === "config";
   const [query, setQuery] = useState("");
@@ -226,7 +226,7 @@ export function NginxSection() {
                           <thead><tr><th>Hostname</th><th>Project</th><th>Goes to</th><th>Certificate</th></tr></thead>
                           <tbody>
                             {shownRoutes.map((route) => {
-                              const project = (projects ?? []).find((candidate) => candidate.name === route.project);
+                              const project = (instances ?? []).find((candidate) => candidate.name === route.project);
                               const cert = certificateOf(route.domain);
                               return (
                                 <tr key={`${route.project}:${route.domain}:${route.port}`}>
@@ -235,7 +235,7 @@ export function NginxSection() {
                                       {route.domain}<ExternalLink size={11} />
                                     </a>
                                   </td>
-                                  <td data-label="Project">{project ? <Link to={`/projects/${project.id}/domains`} title="Open the project's HTTP hostnames">{route.project}</Link> : route.project}</td>
+                                  <td data-label="Project">{project ? <Link to={`/instances/${project.id}/domains`} title="Open the project's HTTP hostnames">{route.project}</Link> : route.project}</td>
                                   <td data-label="Goes to" className="mono">{route.service}:{route.port}</td>
                                   <td data-label="Certificate">
                                     <Link to={`/host/certbot?q=${encodeURIComponent(route.domain)}`} title="See it on Host > Certificates">

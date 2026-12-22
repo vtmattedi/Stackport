@@ -5,25 +5,30 @@ import { closeDatabase, initializeDatabase } from "../src/config/database";
 import { createApiToken } from "../src/modules/identity/apiTokens";
 import { issueAuthToken } from "../src/modules/identity/sessions";
 import { SESSION_COOKIE } from "../src/modules/identity/sessionCookie";
-import { getProjectById } from "../src/modules/deployments/operations";
+import { getInstance } from "../src/modules/projects/instances";
 import { healthChecker } from "../src/modules/deployments/health";
-import { createBranchDeployment } from "../src/modules/projects/branchDeployments";
-import { createProject, updateProject } from "../src/modules/projects/operations";
+import { createInstance } from "../src/modules/projects/instanceLifecycle";
+import { createProject, updateProject } from "./helpers/instances";
 import { getAuditEntries } from "../src/shared/auditStore";
 import { addManagedDomain } from "../src/modules/ingress/managedDomains";
-import type { Project } from "../src/modules/projects/types";
+import type { InstanceContext } from "../src/modules/projects/types";
 
-const select = (project: Project) => ({
-  id: project.id,
-  expected: { groupName: project.groupName, classification: project.classification ?? null },
+/** Organization batches target projects. The environment belongs to an instance, so it is not part of what is compared. */
+const select = (instance: InstanceContext) => ({
+  id: instance.projectId,
+  expected: {
+    groupName: instance.groupName,
+    classification: instance.classification && (instance.classification.purpose || instance.classification.tags.length)
+      ? { ...instance.classification, environment: null } : null,
+  },
 });
 
 test("administrator organization batches are atomic, audited, conflict-aware and repeatable", async (t) => {
   initializeDatabase();
   addManagedDomain("example.test");
-  const a = createProject({ name: "Alpha", groupName: "Team A", githubRepo: "sample/alpha", autoDeployBranch: "main",
+  const a = createProject({ name: "Alpha", groupName: "Team A", githubRepo: "sample/alpha", desiredBranch: "main",
     classification: { purpose: "Client", environment: "production", tags: ["Ops", "Keep"] } });
-  const branch = createBranchDeployment(a.id, { branch: "preview", env: "shared" });
+  const branch = createInstance(a.projectId, { branch: "preview", envMode: "shared_primary" });
   const b = createProject({ name: "Beta", groupName: "Team B", sourceType: "upload",
     classification: { purpose: "Personal", environment: "test", tags: ["Beta only"] } });
   const health = t.mock.method(healthChecker, "schedule", () => undefined);
@@ -46,34 +51,34 @@ test("administrator organization batches are atomic, audited, conflict-aware and
     assert.equal((await post(batch, {})).status, 401);
     assert.equal((await post({ ...batch, changes: { groupName: "x".repeat(101) } })).status, 400);
     assert.equal((await post({ ...batch, targets: [select(a), { ...select(b), id: 9001 }] })).status, 409);
-    assert.equal((await post({ ...batch, targets: [select(a), select(branch)] })).status, 409);
+    assert.equal((await post({ ...batch, targets: [select(a), select(getInstance(branch.id)!)] })).status, 400, "two instances of one project are one target twice");
     assert.equal((await post({ ...batch, changes: { tags: { add: Array.from({ length: 20 }, (_, i) => "tag-" + i) } } })).status, 400);
-    assert.deepEqual(select(getProjectById(a.id)!), select(a));
-    updateProject(b.id, { classification: { ...b.classification!, environment: "changed on another device" } });
+    assert.deepEqual(select(getInstance(a.id)!), select(a));
+    updateProject(b.id, { classification: { ...b.classification!, purpose: "changed on another device" } });
     assert.equal((await post(batch)).status, 409);
-    assert.deepEqual(select(getProjectById(a.id)!), select(a));
+    assert.deepEqual(select(getInstance(a.id)!), select(a));
 
-    const current = { ...batch, targets: [select(a), select(getProjectById(b.id)!)] };
+    const current = { ...batch, targets: [select(a), select(getInstance(b.id)!)] };
     const applied = await post(current);
     assert.equal(applied.status, 200);
     assert.deepEqual(await applied.json(), { updated: [
-      { id: a.id, fields: ["group", "purpose", "tags"] },
-      { id: b.id, fields: ["group", "purpose", "tags"] },
+      { id: a.projectId, fields: ["group", "purpose", "tags"] },
+      { id: b.projectId, fields: ["group", "purpose", "tags"] },
     ], unchanged: [] });
-    assert.deepEqual(getProjectById(a.id)?.classification, { purpose: null, environment: "production", tags: ["Keep", "new"] });
-    assert.equal(getProjectById(branch.id)?.groupName, "Combined");
-    assert.deepEqual(getProjectById(branch.id)?.classification, getProjectById(a.id)?.classification);
-    assert.deepEqual(getProjectById(b.id)?.classification, { purpose: null, environment: "changed on another device", tags: ["Beta only", "new"] });
-    assert.deepEqual(await (await post(current)).json(), { updated: [], unchanged: [a.id, b.id] });
-    const ungrouped = await post({ targets: [select(getProjectById(a.id)!)], changes: { groupName: null } });
+    assert.deepEqual(getInstance(a.id)?.classification, { purpose: null, environment: "production", tags: ["Keep", "new"] });
+    assert.equal(getInstance(branch.id)?.groupName, "Combined");
+    assert.deepEqual(getInstance(branch.id)?.classification?.tags, getInstance(a.id)?.classification?.tags);
+    assert.deepEqual(getInstance(b.id)?.classification, { purpose: null, environment: "test", tags: ["Beta only", "new"] });
+    assert.deepEqual(await (await post(current)).json(), { updated: [], unchanged: [a.projectId, b.projectId] });
+    const ungrouped = await post({ targets: [select(getInstance(a.id)!)], changes: { groupName: null } });
     assert.equal(ungrouped.status, 200);
-    assert.equal(getProjectById(a.id)?.groupName, null);
-    assert.equal(getProjectById(branch.id)?.groupName, null);
-    assert.equal(getProjectById(b.id)?.groupName, "Combined");
+    assert.equal(getInstance(a.id)?.groupName, null);
+    assert.equal(getInstance(branch.id)?.groupName, null);
+    assert.equal(getInstance(b.id)?.groupName, "Combined");
     assert.equal(health.mock.callCount(), 0);
     const audit = getAuditEntries().filter(({ action }) => action === "project.organization.bulk");
     assert.equal(audit.length, 2);
-    assert.deepEqual(audit[0].meta, { projects: [{ id: a.id, fields: ["group"] }] });
+    assert.deepEqual(audit[0].meta, { projects: [{ id: a.projectId, fields: ["group"] }] });
     assert.equal(audit[1].actor, "admin");
 
     const inventory = Array.from({ length: 100 }, (_, index) => createProject({
@@ -90,7 +95,7 @@ test("administrator organization batches are atomic, audited, conflict-aware and
     const largeResult = await post(largeBatch);
     assert.equal(largeResult.status, 200);
     assert.equal((await largeResult.json() as { updated: unknown[] }).updated.length, inventory.length);
-    assert.ok(inventory.every(({ id }) => getProjectById(id)?.classification?.purpose === "Regional portal"));
+    assert.ok(inventory.every(({ id }) => getInstance(id)?.classification?.purpose === "Regional portal"));
   } finally {
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));

@@ -1,5 +1,5 @@
 import { assignedGithubToken } from "./credentials";
-import type { Project } from "../projects/types";
+import type { InstanceContext } from "../projects/types";
 import { appJwt } from "./app";
 import { resolveAppRepository } from "./binding";
 import { defaultGithubClient, GithubError, type GithubClient } from "./client";
@@ -9,7 +9,7 @@ export class ComposeCommitError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
-export function composeWriteUnavailable(project: Project): string | null {
+export function composeWriteUnavailable(project: InstanceContext): string | null {
   if (project.sourceType !== "github") return "Download the patch to apply it to the original Compose file.";
   if (project.githubAuthMode === "app") {
     const id = project.githubInstallationId;
@@ -21,7 +21,7 @@ export function composeWriteUnavailable(project: Project): string | null {
 }
 
 /** Write access is isolated from the installation-wide token used by GitHub reads. */
-export async function composeWriteToken(project: Project, client = defaultGithubClient()): Promise<string> {
+export async function composeWriteToken(project: InstanceContext, client = defaultGithubClient()): Promise<string> {
   const unavailable = composeWriteUnavailable(project);
   if (unavailable) throw new ComposeCommitError(403, unavailable);
   if (project.githubAuthMode !== "app") return assignedGithubToken(project)!;

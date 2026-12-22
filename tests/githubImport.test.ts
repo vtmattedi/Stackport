@@ -8,7 +8,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { getDatabase, initializeDatabase } from "../src/config/database";
 import { issueAuthToken } from "../src/modules/identity/sessions";
 import type { ApiToken } from "../src/modules/identity/apiTokens";
-import { createProject } from "../src/modules/projects/operations";
+import { createProject, legacyRow } from "./helpers/instances";
 import { listProjectDomains } from "../src/modules/ingress/domains";
 import { addManagedDomain } from "../src/modules/ingress/managedDomains";
 import { GithubClient, setDefaultGithubClientForTests } from "../src/modules/github/client";
@@ -79,7 +79,7 @@ const call = (method: string, path: string, body?: unknown, auth = true): Promis
 test("a scan says which repositories have a Compose file on their default branch, and which are projects already", async () => {
   await world();
   const existing = createProject({ name: "scan-existing", sourceType: "github", githubRepo: "acme/blog" }).id;
-  getDatabase().prepare("UPDATE projects SET github_auth_mode = 'app', github_installation_id = 11, github_repository_id = 102 WHERE id = ?").run(existing);
+  getDatabase().prepare("UPDATE projects SET github_auth_mode = 'app', github_installation_id = 11, github_repository_id = 102 WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)").run(existing);
   const { entries, truncated } = await scanInstallation(11, client);
   assert.equal(truncated, false);
   const by = Object.fromEntries(entries.map((e) => [e.fullName, e]));
@@ -105,9 +105,9 @@ test("importing creates a project for each repository with a Compose file, bound
   assert.deepEqual([by[103].status, by[103].reason], ["skipped", "No Compose file on the default branch."]);
   assert.deepEqual([by[104].status, by[104].reason], ["skipped", "It has no default branch."]);
 
-  const row = getDatabase().prepare("SELECT name, github_repo, auto_deploy_branch, github_auth_mode, github_installation_id, github_repository_id, source_type FROM projects WHERE id = ?").get(by[101].project!.id) as Record<string, unknown>;
-  assert.deepEqual(row, { name: "shop", github_repo: "acme/shop", auto_deploy_branch: "main", github_auth_mode: "app", github_installation_id: 11, github_repository_id: 101, source_type: "github" });
-  assert.equal((getDatabase().prepare("SELECT COUNT(*) AS n FROM project_deployments WHERE project_id = ?").get(by[101].project!.id) as { n: number }).n, 0, "nothing was deployed");
+  const row = legacyRow(getDatabase(), ["name", "github_repo", "desired_branch", "github_auth_mode", "github_installation_id", "github_repository_id", "source_type"], "p.id = ?", by[101].project!.id);
+  assert.deepEqual(row, { name: "shop", github_repo: "acme/shop", desired_branch: "main", github_auth_mode: "app", github_installation_id: 11, github_repository_id: 101, source_type: "github" });
+  assert.equal((getDatabase().prepare("SELECT COUNT(*) AS n FROM instance_deployments WHERE instance_id = ?").get(by[101].project!.id) as { n: number }).n, 0, "nothing was deployed");
 });
 
 test("importing twice does not create a second project, and one that cannot be imported does not stop the others", async () => {
@@ -206,7 +206,7 @@ test("creating a project from a repository over MCP is two steps, creates exactl
   assert.equal(created.body?.["created"], true);
   const project = projectForRepository(102);
   assert.equal(project?.name, "my-blog");
-  assert.match(String(created.body?.["note"]), /has not been deployed/);
+  assert.match(String(created.body?.["note"]), /nothing has been deployed/);
   assert.equal((await h.call({ repository: "acme/blog" })).isError, true, "a second project from the same repository is refused");
   await h.close();
 });
@@ -231,6 +231,6 @@ test("a token limited to a project group creates the project inside that group, 
   assert.match(String(preview.body?.["summary"]), /in the group "staging"/);
   const created = await h.call({ repository: "acme/shop", confirmationId: String(preview.body?.["confirmationId"]) });
   const id = Number(created.body?.["projectId"]);
-  assert.equal((getDatabase().prepare("SELECT group_name FROM projects WHERE id = ?").get(id) as { group_name: string }).group_name, "staging");
+  assert.equal((getDatabase().prepare("SELECT group_name FROM projects WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)").get(id) as { group_name: string }).group_name, "staging");
   await h.close();
 });

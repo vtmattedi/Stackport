@@ -41,7 +41,7 @@ export default function NewPeerProject() {
         name: name.trim(),
         sourceType: "github",
         githubRepo: repo.trim(),
-        autoDeployBranch: branch.trim() || null,
+        desiredBranch: branch.trim() || null,
         ...(credentialId ? { githubCredentialId: Number(credentialId) } : {}),
       });
       notify.success(`Created on ${peer.name}. Deploy it from its page.`);

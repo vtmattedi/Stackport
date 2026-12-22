@@ -1,7 +1,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { getDatabase, initializeDatabase } from "../src/config/database";
-import { createProject } from "../src/modules/projects/operations";
+import { createProject } from "./helpers/instances";
 import { addProjectDomain } from "../src/modules/ingress/domains";
 import { GithubClient } from "../src/modules/github/client";
 import { completeLink, completeManifest, forgetInstallationTokens, refreshRepositories, startLink, startManifest, type PreflightDeps } from "../src/modules/github/app";
@@ -34,7 +34,7 @@ async function world(permissions: Record<string, string>): Promise<ReportablePro
   await completeLink(fake.issueCode("oauth"), new URL(startLink("admin", client).authorizeUrl).searchParams.get("state")!, client);
   await refreshRepositories(11, client);
   const { id } = createProject({ name: "reporting", sourceType: "github", githubRepo: "acme/shop" });
-  db.prepare("UPDATE projects SET github_auth_mode = 'app', github_installation_id = 11, github_repository_id = 101 WHERE id = ?").run(id);
+  db.prepare("UPDATE projects SET github_auth_mode = 'app', github_installation_id = 11, github_repository_id = 101 WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)").run(id);
   return { id, name: "reporting", githubRepo: "acme/shop", githubAuthMode: "app", githubInstallationId: 11 };
 }
 
@@ -59,7 +59,7 @@ test("a deploy is reported: a deployment for the commit, in progress, then succe
   assert.deepEqual([fake.deployments[0].repo, fake.deployments[0].body["ref"], fake.deployments[0].body["environment"], fake.deployments[0].body["auto_merge"]], ["acme/shop", SHA, "production", false]);
   assert.deepEqual(fake.deployments[0].body["required_contexts"], [], "GitHub must not refuse the record because a check is pending");
   assert.deepEqual(fake.deploymentStatuses.map((s) => s.body["state"]), ["in_progress"]);
-  assert.equal(fake.deploymentStatuses[0].body["log_url"], `https://sp.example.com/projects/${project.id}`);
+  assert.equal(fake.deploymentStatuses[0].body["log_url"], `https://sp.example.com/instances/${project.id}`);
 
   await finishDeployReport(report, { ok: true, healthy: true }, client);
   const last = fake.deploymentStatuses.at(-1)!;

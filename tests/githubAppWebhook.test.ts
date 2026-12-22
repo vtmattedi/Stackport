@@ -5,7 +5,7 @@ import type { AddressInfo } from "net";
 import type { Server } from "http";
 import { getDatabase, initializeDatabase } from "../src/config/database";
 import { issueAuthToken } from "../src/modules/identity/sessions";
-import { createProject } from "../src/modules/projects/operations";
+import { createProject, legacyUpdate } from "./helpers/instances";
 import { actionRegistry, projectRepoKey } from "../src/modules/actions/registry";
 import { clearPendingAutoDeploy } from "../src/modules/automation/autoDeploy";
 import { getInstallation, replaceRepositories, saveApp, upsertInstallation } from "../src/modules/github/store";
@@ -25,7 +25,7 @@ function register(): void {
   const db = getDatabase();
   for (const table of ["github_app", "github_app_installations", "github_app_repositories", "github_app_deliveries", "github_app_states"]) db.prepare(`DELETE FROM ${table}`).run();
   // Projects from earlier tests would see every push and could start a real deploy.
-  db.prepare("UPDATE projects SET github_auth_mode = NULL").run();
+  legacyUpdate(db, "UPDATE projects SET github_auth_mode = NULL", );
   saveApp({ appId: 1, slug: "s", name: "S", clientId: "c", ownerLogin: "acme", ownerType: "Organization", isPublic: false, htmlUrl: "https://github.test/apps/s", registeredOrigin: "https://sp.example.com", modules: [] },
     { privateKey: "pem", webhookSecret: SECRET, clientSecret: "cs" });
 }
@@ -41,8 +41,7 @@ function world(): void {
 
 function appProject(name: string, extra: Partial<{ branch: string | null; paused: boolean; trigger: string; installationId: number; repositoryId: number; lastSha: string | null }> = {}): number {
   const { id } = createProject({ name, sourceType: "github", githubRepo: "acme/shop" });
-  getDatabase().prepare("UPDATE projects SET github_auth_mode = 'app', github_installation_id = ?, github_repository_id = ?, auto_deploy_branch = ?, paused = ?, deploy_trigger = ?, last_commit_sha = ? WHERE id = ?")
-    .run(extra.installationId ?? 11, extra.repositoryId ?? 101, extra.branch === undefined ? "main" : extra.branch, extra.paused ? 1 : 0, extra.trigger ?? "poller", extra.lastSha ?? null, id);
+  legacyUpdate(getDatabase(), "UPDATE projects SET github_auth_mode = 'app', github_installation_id = ?, github_repository_id = ?, desired_branch = ?, paused = ?, deploy_trigger = ?, last_commit_sha = ? WHERE id = ?", extra.installationId ?? 11, extra.repositoryId ?? 101, extra.branch === undefined ? "main" : extra.branch, extra.paused ? 1 : 0, extra.trigger ?? "poller", extra.lastSha ?? null, id);
   return id;
 }
 
@@ -53,7 +52,7 @@ function holdSlot(projectId: number): () => void {
   return release;
 }
 
-const pending = (projectId: number): string | null => (getDatabase().prepare("SELECT pending_deploy_sha FROM projects WHERE id = ?").get(projectId) as { pending_deploy_sha: string | null }).pending_deploy_sha;
+const pending = (projectId: number): string | null => (getDatabase().prepare("SELECT pending_deploy_sha FROM project_instances WHERE id = ?").get(projectId) as { pending_deploy_sha: string | null }).pending_deploy_sha;
 
 function deliver(event: string, payload: unknown, options: { id?: string; secret?: string } = {}): { status: number; body: Record<string, unknown>; id: string } {
   const body = JSON.stringify(payload);
@@ -188,7 +187,7 @@ test("pushes that must not deploy are ignored, each with its reason", () => {
     assert.match(detailOf(id), reason, label);
     assert.equal(pending(projectId), null, `${label}: nothing queued`);
     release();
-    getDatabase().prepare("UPDATE projects SET github_auth_mode = NULL WHERE id = ?").run(projectId);
+    getDatabase().prepare("UPDATE projects SET github_auth_mode = NULL WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)").run(projectId);
   }
 });
 
@@ -226,7 +225,7 @@ test("two projects on the same repository both deploy, and a project on a token 
   const a = appProject("twin-a");
   const b = appProject("twin-b");
   const { id: tokenProject } = createProject({ name: "token-twin", sourceType: "github", githubRepo: "acme/shop" });
-  getDatabase().prepare("UPDATE projects SET auto_deploy_branch = 'main' WHERE id = ?").run(tokenProject);
+  getDatabase().prepare("UPDATE project_instances SET desired_branch = 'main' WHERE id = ?").run(tokenProject);
   const releases = [holdSlot(a), holdSlot(b), holdSlot(tokenProject)];
   const sha = "f".repeat(40);
   deliver("push", push(sha));
@@ -255,7 +254,7 @@ test("a new installation is recorded unlinked: its pushes are ignored until its 
   const created = deliver("installation", { action: "created", installation: { id: 33, account: { id: 3, login: "mallory", type: "User" }, permissions: { contents: "read" } } });
   assert.equal(statusOf(created.id), "processed");
   assert.equal(getInstallation(33)?.status, "unlinked");
-  getDatabase().prepare("UPDATE projects SET github_installation_id = 33 WHERE id = ?").run(appProject("unlinked-push"));
+  getDatabase().prepare("UPDATE projects SET github_installation_id = 33 WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)").run(appProject("unlinked-push"));
   const pushed = deliver("push", push("a1".repeat(20), { installation: { id: 33 } }));
   assert.equal(statusOf(pushed.id), "ignored");
   assert.match(detailOf(pushed.id), /not linked/);
@@ -271,7 +270,7 @@ test("suspend, unsuspend and delete change the installation but never touch a pr
   assert.equal(getInstallation(11)?.status, "linked", "back to linked: it was proved before");
   event("deleted");
   assert.equal(getInstallation(11)?.status, "removed");
-  const project = getDatabase().prepare("SELECT github_auth_mode, github_installation_id FROM projects WHERE id = ?").get(projectId) as { github_auth_mode: string; github_installation_id: number };
+  const project = getDatabase().prepare("SELECT github_auth_mode, github_installation_id FROM projects WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)").get(projectId) as { github_auth_mode: string; github_installation_id: number };
   assert.deepEqual([project.github_auth_mode, project.github_installation_id], ["app", 11], "the binding is left for the admin to move; nothing was removed");
   const unknown = deliver("installation", { action: "suspend", installation: { id: 4040 } });
   assert.equal(statusOf(unknown.id), "ignored");

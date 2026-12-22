@@ -1,7 +1,8 @@
 import { getDatabase } from "../../config/database";
 import { auditLog, logger } from "../../shared/logger";
 import { requestAutoDeploy } from "../automation/autoDeploy";
-import { getProjectById, recordBlockedDeployAttempt } from "../deployments/operations";
+import { recordBlockedDeployAttempt } from "../deployments/operations";
+import { getInstance } from "../projects/instances";
 import { installationToken } from "./app";
 import { defaultGithubClient, GithubClient } from "./client";
 import { getApp, getInstallation, listRepositories } from "./store";
@@ -41,17 +42,19 @@ export async function evaluateCi(installationId: number, repo: string, sha: stri
   return "success";
 }
 
-interface Held { id: number; name: string; github_repo: string | null; github_installation_id: number | null; github_pending_ci_sha: string; github_pending_ci_at: string; paused: number; deploy_trigger: string; auto_deploy_branch: string | null; last_commit_sha: string | null }
+interface Held { id: number; name: string; github_repo: string | null; github_installation_id: number | null; github_pending_ci_sha: string; github_pending_ci_at: string; paused: number; deploy_trigger: string; desired_branch: string | null; last_commit_sha: string | null }
 
-const HELD_SELECT = `SELECT id, name, github_repo, github_installation_id, github_pending_ci_sha, github_pending_ci_at, paused, deploy_trigger, auto_deploy_branch, last_commit_sha
-  FROM projects WHERE github_auth_mode = 'app' AND github_deploy_on = 'ci' AND github_pending_ci_sha IS NOT NULL`;
+const HELD_SELECT = `SELECT i.id, CASE WHEN p.primary_instance_id = i.id THEN p.name ELSE p.name || ' · ' || i.name END AS name, p.github_repo, p.github_installation_id,
+    i.github_pending_ci_sha, i.github_pending_ci_at, i.paused, i.deploy_trigger, i.desired_branch, i.last_commit_sha
+  FROM project_instances i JOIN projects p ON p.id = i.project_id
+  WHERE p.github_auth_mode = 'app' AND i.github_deploy_on = 'ci' AND i.github_pending_ci_sha IS NOT NULL`;
 
 export function holdForCi(projectId: number, sha: string, now: Date = new Date()): void {
-  getDatabase().prepare("UPDATE projects SET github_pending_ci_sha = ?, github_pending_ci_at = ? WHERE id = ?").run(sha, now.toISOString(), projectId);
+  getDatabase().prepare("UPDATE project_instances SET github_pending_ci_sha = ?, github_pending_ci_at = ? WHERE id = ?").run(sha, now.toISOString(), projectId);
 }
 
 function release(projectId: number): void {
-  getDatabase().prepare("UPDATE projects SET github_pending_ci_sha = NULL, github_pending_ci_at = NULL WHERE id = ?").run(projectId);
+  getDatabase().prepare("UPDATE project_instances SET github_pending_ci_sha = NULL, github_pending_ci_at = NULL WHERE id = ?").run(projectId);
 }
 
 export type SettleResult = "deployed" | "held" | "failed" | "dropped" | "nothing";
@@ -75,8 +78,8 @@ export async function settleProject(held: Held, now: Date = new Date(), client: 
   if (state === "pending" || (state === "none" && waited < NO_CHECKS_GRACE_MS)) return "held";
   if (state === "failed") {
     release(held.id);
-    const project = getProjectById(held.id);
-    if (project) recordBlockedDeployAttempt(project, { commitSha: sha, branch: held.auto_deploy_branch, composeFileName: null, triggeredBy: "auto" }, `The checks for ${sha.slice(0, 7)} failed, so it was not deployed.`, true);
+    const project = getInstance(held.id);
+    if (project) recordBlockedDeployAttempt(project, { commitSha: sha, branch: held.desired_branch, composeFileName: null, triggeredBy: "auto" }, `The checks for ${sha.slice(0, 7)} failed, so it was not deployed.`, true);
     auditLog("github", "github-app.ci", held.name, "fail", { sha: sha.slice(0, 7), reason: "checks failed" });
     return "failed";
   }
@@ -90,7 +93,7 @@ export async function settleProject(held: Held, now: Date = new Date(), client: 
 
 /** Every held commit of a repository (after a push, or a check suite finishing). */
 export async function settleRepository(installationId: number, repositoryId: number, sha: string | null, now: Date = new Date(), client: GithubClient = defaultGithubClient()): Promise<SettleResult[]> {
-  const rows = getDatabase().prepare(`${HELD_SELECT} AND github_installation_id = ? AND github_repository_id = ?`).all(installationId, repositoryId) as Held[];
+  const rows = getDatabase().prepare(`${HELD_SELECT} AND p.github_installation_id = ? AND p.github_repository_id = ?`).all(installationId, repositoryId) as Held[];
   const results: SettleResult[] = [];
   for (const held of rows) if (sha === null || held.github_pending_ci_sha === sha) results.push(await settleProject(held, now, client));
   return results;
@@ -115,7 +118,9 @@ export async function deployRelease(installationId: number, repositoryId: number
   const repository = listRepositories(installationId).find((r) => r.repositoryId === repositoryId);
   if (!installation || installation.status !== "linked" || !repository) return "The App does not have access to this repository.";
   const targets = getDatabase().prepare(
-    "SELECT id, name, paused, deploy_trigger, last_commit_sha FROM projects WHERE github_auth_mode = 'app' AND github_deploy_on = 'release' AND github_installation_id = ? AND github_repository_id = ?",
+    `SELECT i.id, CASE WHEN p.primary_instance_id = i.id THEN p.name ELSE p.name || ' · ' || i.name END AS name, i.paused, i.deploy_trigger, i.last_commit_sha
+     FROM project_instances i JOIN projects p ON p.id = i.project_id
+     WHERE p.github_auth_mode = 'app' AND i.github_deploy_on = 'release' AND p.github_installation_id = ? AND p.github_repository_id = ?`,
   ).all(installationId, repositoryId) as { id: number; name: string; paused: number; deploy_trigger: string; last_commit_sha: string | null }[];
   if (targets.length === 0) return `No project deploys ${repository.fullName} on release.`;
 

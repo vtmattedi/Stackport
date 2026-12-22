@@ -1,4 +1,3 @@
-import { hasBranchDeployments } from "../projects/branchDeployments";
 /* eslint-disable security/detect-object-injection -- the keys are fixed column names in this module. */
 /* eslint-disable security/detect-non-literal-fs-filename -- paths are Stackport's own transfer directory and a move id it generated. */
 import { randomUUID } from "crypto";
@@ -12,7 +11,13 @@ import { exportProject, projectDirs } from "../backup/projectArchive";
 import { DockerVolumeEngine, type VolumeEngine, type VolumeSource } from "../backup/volumeEngine";
 import { currentVolumeRoots, managedVolumesRoot } from "../deployments/compose/managedVolumes";
 import { healthChecker } from "../deployments/health";
-import { composeProject, getProjectById, stopAndPurgeProject, stopProject } from "../deployments/operations";
+import { composeProject, stopAndPurgeProject, stopProject } from "../deployments/operations";
+import { getInstance, getProjectRecord } from "../projects/instances";
+
+/** A move carries a project that has only its primary instance, so its runtime is that instance. `project_moves_out.project_id` is the project's ID. */
+function runtimeOf(projectId: number): number {
+  return getProjectRecord(projectId)?.primaryInstanceId ?? projectId;
+}
 import { destroyProject } from "../projects/destroy";
 import { deployRoot as configuredDeployRoot, expectedComposeProjectName } from "../projects/workspace";
 import { PushError, pushArchive, type PushTicket } from "./ticketPush";
@@ -120,14 +125,16 @@ function checkTicket(ticket: PushTicket): void {
 export async function beginMove(input: BeginInput, db: Database.Database = getDatabase()): Promise<MoveView> {
   checkTicket(input.ticket);
   if (typeof input.archiveKey !== "string" || input.archiveKey.length < 20) throw new MoveError(400, "The archive key is not valid.", "bad-request");
-  const project = getProjectById(input.projectId);
-  if (!project) throw new MoveError(404, "Project not found.", "not-found");
-  if (project.branchParentId || hasBranchDeployments(project.id)) {
-    throw new MoveError(409, "Use a full backup to move a project with its branch deployments.", "branch-deployments");
+  const owner = getProjectRecord(input.projectId);
+  if (!owner || owner.primaryInstanceId === null) throw new MoveError(404, "Project not found.", "not-found");
+  if (owner.instanceCount > 1) {
+    throw new MoveError(409, "Use a full backup to move a project with several instances.", "branch-deployments");
   }
+  const project = getInstance(owner.primaryInstanceId);
+  if (!project) throw new MoveError(404, "Project not found.", "not-found");
   const engine = await deps.engine();
   if (!engine) throw new MoveError(503, "Moving a project needs Docker (the privileged helper reads its data); Docker is not reachable from here.", "needs-helper");
-  if (db.prepare(`SELECT 1 FROM project_moves_out WHERE project_id = ? AND state IN (${ACTIVE.map(() => "?").join(",")}) OR (project_id = ? AND state = 'needs-attention')`).get(project.id, ...ACTIVE, project.id)) {
+  if (db.prepare(`SELECT 1 FROM project_moves_out WHERE project_id = ? AND state IN (${ACTIVE.map(() => "?").join(",")}) OR (project_id = ? AND state = 'needs-attention')`).get(project.projectId, ...ACTIVE, project.projectId)) {
     throw new MoveError(409, "This project already has a move in progress, or one that needs attention.", "move-exists");
   }
   const original: Original = { wasRunning: (await engine.runningContainers(expectedComposeProjectName(project))).length > 0, paused: project.paused };
@@ -136,7 +143,7 @@ export async function beginMove(input: BeginInput, db: Database.Database = getDa
   const finished = new Promise<void>((resolve) => { driver = { stop: false, decision: null, finished: undefined as unknown as Promise<void>, settle: resolve }; });
   driver.finished = finished;
   db.prepare(`INSERT INTO project_moves_out (id, project_id, project_name, controller_instance, state, original_json, lease_expires_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)`)
-    .run(id, project.id, project.name, input.controllerInstance, "preparing", JSON.stringify(original), new Date(Date.now() + deps.leaseMs).toISOString(), now(), now());
+    .run(id, project.projectId, project.name, input.controllerInstance, "preparing", JSON.stringify(original), new Date(Date.now() + deps.leaseMs).toISOString(), now(), now());
   // The lock: the project's action slot, held until the move ends. Anything else that wants it is told it is busy.
   const slot = actionRegistry.tryStart(projectRepoKey(project.id), "move", { projectId: project.id, moveId: id, triggeredBy: "move" }, async () => {
     try { await drive(id, input, engine, db, driver); } finally { driver.settle(); }
@@ -161,11 +168,11 @@ function check(id: string, db: Database.Database, driver: Driver): void {
 }
 
 async function drive(id: string, input: BeginInput, engine: VolumeEngine, db: Database.Database, driver: Driver): Promise<void> {
-  const project = getProjectById(input.projectId)!;
+  const project = getInstance(runtimeOf(input.projectId))!;
   try {
     // Quiesce: nothing deploys it by itself while it moves (auto-deploy and health checks look at `paused`).
     setState(id, "stopping", db);
-    db.prepare("UPDATE projects SET paused = 1, updated_at = ? WHERE id = ?").run(now(), project.id);
+    db.prepare("UPDATE project_instances SET paused = 1, updated_at = ? WHERE id = ?").run(now(), project.id);
     healthChecker.unschedule(project.id);
     const stopped = await deps.stop(project.id);
     if (!stopped.ok) throw new Error(`The project could not be stopped: ${stopped.output.slice(-300)}`);
@@ -212,7 +219,7 @@ async function rollback(id: string, reason: string, db: Database.Database, engin
   setState(id, "rolling-back", db, { error: requested ? null : reason });
   try {
     const original = JSON.parse(r.original_json) as Original;
-    const project = getProjectById(r.project_id);
+    const project = getInstance(runtimeOf(r.project_id));
     if (!project) throw new Error("The project no longer exists.");
     if (original.wasRunning) {
       const started = await deps.start(project.id);
@@ -220,8 +227,8 @@ async function rollback(id: string, reason: string, db: Database.Database, engin
       const live = engine ? await engine.runningContainers(expectedComposeProjectName(project)) : ["unchecked"];
       if (!live.length) throw new Error("The project was started again but has no running containers.");
     }
-    db.prepare("UPDATE projects SET paused = ?, updated_at = ? WHERE id = ?").run(original.paused ? 1 : 0, now(), project.id);
-    const restored = getProjectById(project.id);
+    db.prepare("UPDATE project_instances SET paused = ?, updated_at = ? WHERE id = ?").run(original.paused ? 1 : 0, now(), project.id);
+    const restored = getInstance(project.id);
     if (restored) healthChecker.schedule(restored);
     setState(id, "rolled-back", db);
     auditLog(`peer:${r.controller_instance}`, "move.rolled-back", r.project_name, "ok", { moveId: id, reason });
@@ -257,7 +264,7 @@ export async function abortMove(id: string, controllerInstance: string, db: Data
 async function runRollbackAction(r: Row, reason: string, db: Database.Database, requested: boolean): Promise<void> {
   const engine = await deps.engine();
   await new Promise<void>((resolve) => {
-    const slot = actionRegistry.tryStart(projectRepoKey(r.project_id), "move", { projectId: r.project_id, moveId: r.id, triggeredBy: "move" }, async () => {
+    const slot = actionRegistry.tryStart(projectRepoKey(runtimeOf(r.project_id)), "move", { projectId: runtimeOf(r.project_id), moveId: r.id, triggeredBy: "move" }, async () => {
       try { await rollback(r.id, reason, db, engine, requested); } finally { resolve(); }
       return { ok: row(r.id, db).state === "rolled-back", output: reason };
     });
@@ -283,17 +290,17 @@ export async function commitMove(id: string, controllerInstance: string, digest:
   if (!engine) throw new MoveError(503, "Docker cannot be reached from here, so the original's data cannot be removed. Nothing was destroyed; confirm again once Docker answers.", "needs-helper");
   setState(id, "committing", db);
   try {
-    const project = getProjectById(r.project_id);
+    const project = getInstance(runtimeOf(r.project_id));
     if (project) {
       await deps.purge(project.id).catch(() => undefined);
       const roots = currentVolumeRoots();
       const volumes: VolumeSource[] = [{ kind: "bind", hostPath: managedVolumesRoot(roots, project.id).host }];
       for (const named of await engine.namedVolumes(expectedComposeProjectName(project))) volumes.push({ kind: "named", name: named.name });
       for (const volume of volumes) await engine.remove(volume);
-      const dirs = projectDirs({ id: project.id, name: project.name, source_type: project.sourceType, compose_slug: project.composeSlug, deploy_folder: project.deployFolder }, roots, path.resolve(configuredDeployRoot()));
+      const dirs = projectDirs({ id: project.id, source_type: project.sourceType, deploy_folder: project.deployFolder }, roots, path.resolve(configuredDeployRoot()));
       if (dirs.repo) fs.rmSync(dirs.repo, { recursive: true, force: true });
       fs.rmSync(dirs.volumes, { recursive: true, force: true });
-      const destroyed = await destroyProject(project.id, db);
+      const destroyed = await destroyProject(project.projectId, { db });
       if (!destroyed.ok) throw new Error(destroyed.error);
     }
     setState(id, "committed", db, { error: null });

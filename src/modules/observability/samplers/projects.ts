@@ -210,11 +210,11 @@ class ProjectResourceSampler {
       const ids = [...snapshot.byStack.values()].flatMap((usage) => usage.ids);
       const [hostBytes, limits] = await Promise.all([getDockerMemoryCapacity(), readConfiguredMemoryLimits(ids)]);
       if (!this.timer) return;
-      const projects = getDatabase().prepare("SELECT id, name, compose_slug, deploy_folder FROM projects").all() as { id: number; name: string; compose_slug: string | null; deploy_folder: string | null }[];
+      const projects = getDatabase().prepare("SELECT id, name, compose_name, deploy_folder FROM project_instances").all() as { id: number; name: string; compose_name: string; deploy_folder: string }[];
       const sampledAt = new Date().toISOString();
       const db = getDatabase();
       const insert = db.prepare(`
-        INSERT INTO project_resource_samples (project_id, cpu_percent, mem_used_mb, mem_limit_mb, mem_percent, net_rx_mb, net_tx_mb, sampled_at,
+        INSERT INTO project_resource_samples (instance_id, cpu_percent, mem_used_mb, mem_limit_mb, mem_percent, net_rx_mb, net_tx_mb, sampled_at,
           mem_host_percent, mem_configured_limit_mb, mem_configured_used_mb, mem_limit_scope)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
@@ -261,7 +261,7 @@ class ProjectResourceSampler {
   private async sampleFolderSizes(): Promise<void> {
     try {
       const db = getDatabase();
-      const projects = db.prepare("SELECT id, name, compose_slug, deploy_folder FROM projects").all() as { id: number; name: string; compose_slug: string | null; deploy_folder: string | null }[];
+      const projects = db.prepare("SELECT id, name, compose_name, deploy_folder FROM project_instances").all() as { id: number; name: string; compose_name: string; deploy_folder: string }[];
       const sampledAt = new Date().toISOString();
 
       const results = await Promise.allSettled(projects.map(async (project) => ({
@@ -270,7 +270,7 @@ class ProjectResourceSampler {
       })));
 
       const insert = db.prepare(`
-        INSERT INTO project_folder_size_samples (project_id, size_bytes, sampled_at)
+        INSERT INTO project_folder_size_samples (instance_id, size_bytes, sampled_at)
         VALUES (?, ?, ?)
       `);
       for (const result of results) {

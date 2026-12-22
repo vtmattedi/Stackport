@@ -139,12 +139,12 @@ function scheduledUpload(db: Database.Database, run: BackupRun): UploadJob {
 }
 
 function projectUpload(db: Database.Database, run: ProjectBackupRun): UploadJob {
-  return { table: "project_backup_runs", run, file: projectBackupFile(run.project_id, run.id), audit: "project-backup", notify: () => notifyProjectFailure(db, run, "upload") };
+  return { table: "project_backup_runs", run, file: projectBackupFile(run.instance_id, run.id), audit: "project-backup", notify: () => notifyProjectFailure(db, run, "upload") };
 }
 
 function notifyProjectFailure(db: Database.Database, run: ProjectBackupRun, stage: "archive" | "upload"): void {
   enqueueNotificationTx(db, backupFailedEvent(run.id, stage));
-  auditLog("system", `project-backup.${stage}.failed`, run.id, "fail", { projectId: run.project_id });
+  auditLog("system", `project-backup.${stage}.failed`, run.id, "fail", { projectId: run.instance_id });
 }
 
 function failedProjectArchive(db: Database.Database, run: ProjectBackupRun, message: string, now: number): void {
@@ -166,17 +166,17 @@ function fullBackupBusy(db: Database.Database): boolean {
  * action slot, and is recovered after a restart like any other backup. A queued run waits while an instance backup is queued or running.
  */
 async function createProjectArchive(db: Database.Database, run: ProjectBackupRun, now: () => number): Promise<void> {
-  const final = projectBackupFile(run.project_id, run.id);
+  const final = projectBackupFile(run.instance_id, run.id);
   try {
     if (run.archive_state === "queued") {
       if (restorePlanExists() || activeArchive(db) || fullBackupBusy(db)) return;
       const passphrase = backupPassphrase(db);
-      const previous = (db.prepare("SELECT size FROM project_backup_runs WHERE project_id = ? AND archive_state = 'done' ORDER BY finished_at DESC LIMIT 1")
-        .get(run.project_id) as { size: number } | undefined)?.size ?? 0;
+      const previous = (db.prepare("SELECT size FROM project_backup_runs WHERE instance_id = ? AND archive_state = 'done' ORDER BY finished_at DESC LIMIT 1")
+        .get(run.instance_id) as { size: number } | undefined)?.size ?? 0;
       await ensureBackupSpace(scheduledBackupsDir(), previous * 2);
       if (!db.prepare("UPDATE project_backup_runs SET archive_state = 'running' WHERE id = ? AND archive_state = 'queued'").run(run.id).changes) return;
-      auditLog("system", "project-backup.archive.started", run.id, "ok", { projectId: run.project_id });
-      await startFullBackup(passphrase, db, { id: run.id, windowEndsAt: null, project: { id: run.project_id, file: final } });
+      auditLog("system", "project-backup.archive.started", run.id, "ok", { projectId: run.instance_id });
+      await startFullBackup(passphrase, db, { id: run.id, windowEndsAt: null, project: { id: run.instance_id, file: final } });
       return;
     }
     const job = getFullBackup(run.id, db);
@@ -187,7 +187,7 @@ async function createProjectArchive(db: Database.Database, run: ProjectBackupRun
     const sha256 = await sha256Backup(final);
     db.prepare("UPDATE project_backup_runs SET archive_state = 'done', finished_at = ?, size = ?, sha256 = ? WHERE id = ? AND archive_state = 'running'")
       .run(now(), size, sha256, run.id);
-    auditLog("system", "project-backup.archive.finished", run.id, "ok", { projectId: run.project_id, size });
+    auditLog("system", "project-backup.archive.finished", run.id, "ok", { projectId: run.instance_id, size });
   } catch (error) {
     failedProjectArchive(db, run, error instanceof Error ? error.message : "Could not create the project's archive.", now());
     await fs.promises.rm(final, { force: true });
@@ -269,16 +269,16 @@ export function pruneScheduledBackups(db: Database.Database, now: number): void 
 export function pruneProjectBackups(db: Database.Database, now: number): void {
   const runs = db.prepare(`
     SELECT * FROM project_backup_runs WHERE archive_state = 'done' AND pruned_at IS NULL
-    ORDER BY project_id, finished_at DESC, rowid DESC
+    ORDER BY instance_id, finished_at DESC, rowid DESC
   `).all() as ProjectBackupRun[];
   const available = new Map<number, number>();
   for (const run of runs) {
-    const file = projectBackupFile(run.project_id, run.id);
+    const file = projectBackupFile(run.instance_id, run.id);
     const activeUpload = run.upload_state === "uploading" || run.upload_state === "pending" || run.upload_state === "retrying";
     const usable = availableArchive(file, run.size);
-    const count = usable ? (available.get(run.project_id) ?? 0) + 1 : available.get(run.project_id) ?? 0;
-    available.set(run.project_id, count);
-    if (usable && (count <= projectBackupSchedule(db, run.project_id).keepCount || activeUpload)) continue;
+    const count = usable ? (available.get(run.instance_id) ?? 0) + 1 : available.get(run.instance_id) ?? 0;
+    available.set(run.instance_id, count);
+    if (usable && (count <= projectBackupSchedule(db, run.instance_id).keepCount || activeUpload)) continue;
     if (!usable && activeUpload) continue;
     try { fs.rmSync(file, { force: true }); }
     catch (error) {
@@ -379,7 +379,7 @@ export function scheduledDownload(db: Database.Database, id: string): { path: st
 export function projectDownload(db: Database.Database, id: string): { path: string; name: string; size: number } | null {
   const run = projectBackupRun(db, id);
   if (!run || run.archive_state !== "done" || run.pruned_at !== null) return null;
-  const file = projectBackupFile(run.project_id, id);
+  const file = projectBackupFile(run.instance_id, id);
   if (run.size === null || !availableArchive(file, run.size)) return null;
-  return { path: file, name: projectBackupName(run.project_id, id), size: run.size };
+  return { path: file, name: projectBackupName(run.instance_id, id), size: run.size };
 }

@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Box, ChevronDown, ChevronRight, FileText, Hammer, Layers, Loader, Play, Radio, Square, SquareTerminal } from "lucide-react";
 import { api, ApiError } from "../../api/client";
-import type { ComposeStack, ContainerInfo, Project } from "../../api/types";
+import type { ComposeStack, ContainerInfo, Instance } from "../../api/types";
 import { ListFilter } from "../../components/ListFilter";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { ServiceError } from "../../components/ServiceError";
@@ -41,9 +41,9 @@ function readExpanded(): Record<string, boolean> {
 }
 
 /** The project a Compose stack belongs to. Stackport runs a project in a folder named `<id>-<slug>`, and Compose names the stack after it. */
-function projectOfStack(stack: ComposeStack, projects: Project[]): Project | null {
+function projectOfStack(stack: ComposeStack, instances: Instance[]): Instance | null {
   const id = /^(\d+)-/.exec(stack.name)?.[1];
-  return id === undefined ? null : projects.find((project) => project.id === Number(id)) ?? null;
+  return id === undefined ? null : instances.find((project) => project.id === Number(id)) ?? null;
 }
 
 type StackState = "running" | "partial" | "stopped";
@@ -134,7 +134,7 @@ function ContainerList({ containers }: { containers: ContainerInfo[] }) {
 /** Container tools are available here. Managed stacks keep their lifecycle controls on the project page. */
 function StackRow({ stack, project, matches, onAction, activeOp, result, onDismissResult, open, onToggle }: {
   stack: ComposeStack;
-  project: Project | null;
+  project: Instance | null;
   matches: ContainerInfo[];
   onAction: (stack: string, action: ComposeOp) => Promise<void>;
   activeOp: ComposeOp | null;
@@ -162,7 +162,7 @@ function StackRow({ stack, project, matches, onAction, activeOp, result, onDismi
         {!project && stack.configFiles[0] && <span className={cn("mono", styles.stackPath)}>{stack.configFiles[0]}</span>}
         <div className={cn("form-actions", styles.stackActions)}>
           {project ? (
-            <Button type="button" variant="outline" size="xs" asChild><Link to={`/projects/${project.id}`}>Open project</Link></Button>
+            <Button type="button" variant="outline" size="xs" asChild><Link to={`/instances/${project.id}`}>Open instance</Link></Button>
           ) : (
             <>
               <Button type="button" variant="outline" size="xs" className={styles.successButton} onClick={() => void onAction(stack.name, "up")} disabled={busy} title="docker compose up">
@@ -186,7 +186,7 @@ function StackRow({ stack, project, matches, onAction, activeOp, result, onDismi
 
 /** Host > Docker: what runs (Stackport's projects first, then everything else on the machine), and, on its own tab, disk use and cleanup. */
 export function DockerSection() {
-  const { system: data, projects, refreshSystem: refresh } = useSystem();
+  const { system: data, instances, refreshSystem: refresh } = useSystem();
   const confirm = useConfirm();
   const [params, setParams] = useSearchParams();
   const docker = data?.docker;
@@ -224,7 +224,7 @@ export function DockerSection() {
 
   const stacks = docker?.stacks ?? [];
   const standalone = docker?.standalone ?? [];
-  const known = projects ?? [];
+  const known = instances ?? [];
 
   // Search looks at the stack and project name and at every container's name, service and image; the state filter is about the stack as a whole.
   const needle = query.trim().toLowerCase();

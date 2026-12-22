@@ -1,3 +1,4 @@
+import { legacyProjectInsert, legacyUpdate } from "./helpers/instances";
 import { after, afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "crypto";
@@ -91,9 +92,9 @@ function controller(name: string): Database.Database {
 function seedProject(b: Database.Database): number {
   for (const table of ["project_domains", "project_env_files", "network_group_services", "tcp_exposures", "project_transfers_in", "project_moves_out", "projects"]) b.exec(`DELETE FROM ${table}`);
   b.exec("DELETE FROM sqlite_sequence");
-  const id = Number(b.prepare("INSERT INTO projects (name, source_type, internal_port, paused) VALUES ('Shop','github', 3000, 0)").run().lastInsertRowid);
+  const id = Number(legacyProjectInsert(b, "INSERT INTO projects (name, source_type, internal_port, paused) VALUES ('Shop','github', 3000, 0)").run().lastInsertRowid);
   const sealed = sealEnvVariables([{ key: "DB_PASSWORD", value: "s3cret-value" }]);
-  b.prepare("INSERT INTO project_env_files (project_id, relative_path, variables_json, variables_enc) VALUES (?, '.env', ?, ?)").run(id, sealed.json, sealed.enc);
+  b.prepare("INSERT INTO project_env_files (instance_id, relative_path, variables_json, variables_enc) VALUES (?, '.env', ?, ?)").run(id, sealed.json, sealed.enc);
   const roots = currentVolumeRoots();
   fs.rmSync(`${roots.containerDataRoot}/volumes`, { recursive: true, force: true }); // ids restart from 1 in every scenario: no directory of an earlier one may linger
   fs.mkdirSync(`${roots.containerDataRoot}/volumes/${id}`, { recursive: true });
@@ -118,7 +119,7 @@ async function until(a: Database.Database, id: string, wanted: (run: MoveRun) =>
 }
 
 const exists = (b: Database.Database, name: string): boolean => !!b.prepare("SELECT 1 FROM projects WHERE name = ?").get(name);
-const paused = (b: Database.Database, name: string): number => (b.prepare("SELECT paused FROM projects WHERE name = ?").get(name) as { paused: number }).paused;
+const paused = (b: Database.Database, name: string): number => (b.prepare("SELECT i.paused FROM project_instances i JOIN projects p ON p.id = i.project_id WHERE p.name = ?").get(name) as { paused: number }).paused;
 
 test("a move keeps both sides held during certificate review and resumes after publication", async () => {
   const b = await startB();
@@ -127,8 +128,7 @@ test("a move keeps both sides held during certificate review and resumes after p
     const projectId = seedProject(b.db);
     const hostname = "mail.example.test";
     const consumers = [{ service: "mail", target: "/run/tls/project", gid: 1000 }];
-    b.db.prepare("UPDATE projects SET github_repo = ?, certificate_restore_suggestions = ? WHERE id = ?")
-      .run("acme/shop", JSON.stringify([{ hostname, consumers }]), projectId);
+    legacyUpdate(b.db, "UPDATE projects SET github_repo = ?, certificate_restore_suggestions = ? WHERE id = ?", "acme/shop", JSON.stringify([{ hostname, consumers }]), projectId);
     let checkedOut: number | null = null;
     transferDeps.prepareCheckout = async (id) => { checkedOut = id; return { ok: true, output: "" }; };
     const peerId = await pair(b, a, ["projects:transfer", "projects:destroy"]);
@@ -202,9 +202,9 @@ test("the hostname keeps where it routed and its TLS, the project keeps its bran
     const projectId = seedProject(b.db);
     b.db.exec("DELETE FROM managed_domains");
     b.db.prepare("INSERT INTO managed_domains (name, is_default) VALUES ('example.com', 1)").run();
-    const added = Number(b.db.prepare("INSERT INTO project_domains (project_id, domain, use_ssl, service, container_port) VALUES (?, 'shop.example.com', 1, 'web', 3000)").run(projectId).lastInsertRowid);
-    b.db.prepare("UPDATE projects SET health_check_domain_id = ?, auto_deploy_branch = 'main' WHERE id = ?").run(added, projectId);
-    b.db.prepare("INSERT INTO project_deployments (project_id, commit_sha, branch, status) VALUES (?, 'abc1234def', 'v2', 'active')").run(projectId);
+    const added = Number(b.db.prepare("INSERT INTO project_domains (instance_id, domain, use_ssl, service, container_port) VALUES (?, 'shop.example.com', 1, 'web', 3000)").run(projectId).lastInsertRowid);
+    b.db.prepare("UPDATE project_instances SET health_check_domain_id = ?, desired_branch = 'main' WHERE id = ?").run(added, projectId);
+    b.db.prepare("INSERT INTO instance_deployments (instance_id, commit_sha, branch, status) VALUES (?, 'abc1234def', 'v2', 'active')").run(projectId);
     const deploys: { branch: string | null; commit: string | null }[] = [];
     transferDeps.deploy = async (_id, branch, commit) => { deploys.push({ branch: branch ?? null, commit: commit ?? null }); docker.deployed = true; return { ok: true, output: "" }; };
     const issued: string[] = [];
@@ -215,8 +215,8 @@ test("the hostname keeps where it routed and its TLS, the project keeps its bran
     const run = startMove({ source: ref, target: ref, projectId, projectName: "Shop", name: "Shop on target", domains: [{ domain: "new.example.com", from: "shop.example.com" }], allowSameInstance: true }, a);
     await until(a, run.id, (r) => r.state === "awaiting-confirmation", "the copy to be started");
 
-    const copy = b.db.prepare("SELECT id, health_check_domain_id, auto_deploy_branch FROM projects WHERE name = 'Shop on target'").get() as { id: number; health_check_domain_id: number; auto_deploy_branch: string };
-    const domain = b.db.prepare("SELECT * FROM project_domains WHERE project_id = ?").get(copy.id) as { id: number; domain: string; service: string; container_port: number; use_ssl: number; managed_domain_id: number | null; label: string | null };
+    const copy = b.db.prepare("SELECT i.id, i.health_check_domain_id, i.desired_branch FROM project_instances i JOIN projects p ON p.id = i.project_id WHERE p.name = 'Shop on target'").get() as { id: number; health_check_domain_id: number; desired_branch: string };
+    const domain = b.db.prepare("SELECT * FROM project_domains WHERE instance_id = ?").get(copy.id) as { id: number; domain: string; service: string; container_port: number; use_ssl: number; managed_domain_id: number | null; label: string | null };
     assert.equal(domain.domain, "new.example.com");
     assert.equal(domain.service, "web", "the compose service it routed to comes along");
     assert.equal(domain.container_port, 3000, "and the container port");
@@ -224,7 +224,7 @@ test("the hostname keeps where it routed and its TLS, the project keeps its bran
     assert.equal(domain.label, "new", "it is a hostname of the target's own managed domain");
     assert.ok(domain.managed_domain_id);
     assert.equal(copy.health_check_domain_id, domain.id, "the health check goes through it");
-    assert.equal(copy.auto_deploy_branch, "main", "the configured branch is the source's");
+    assert.equal(copy.desired_branch, "main", "the configured branch is the source's");
     assert.deepEqual(deploys, [{ branch: "v2", commit: "abc1234def" }], "the first deploy is the branch and commit that ran on the source");
     assert.deepEqual(issued, [], "no certificate before the move is confirmed");
 
@@ -242,7 +242,7 @@ test("aborting gives the project back exactly as it was and removes the copy", a
   const a = controller("Alpha");
   try {
     const projectId = seedProject(b.db);
-    b.db.prepare("UPDATE projects SET favorite = 1 WHERE id = ?").run(projectId);
+    b.db.prepare("UPDATE projects SET favorite = 1 WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)").run(projectId);
     const peerId = await pair(b, a, ["projects:transfer", "projects:destroy"]);
     const ref = { kind: "peer", peerId } as const;
     const run = startMove({ source: ref, target: ref, projectId, projectName: "Shop", name: "Shop on target", allowSameInstance: true }, a);
@@ -265,7 +265,7 @@ test("a project that was stopped before the move stays stopped when the move is 
   try {
     const projectId = seedProject(b.db);
     docker.running = [];
-    b.db.prepare("UPDATE projects SET paused = 1 WHERE id = ?").run(projectId);
+    b.db.prepare("UPDATE project_instances SET paused = 1 WHERE id = ?").run(projectId);
     const peerId = await pair(b, a, ["projects:transfer", "projects:destroy"]);
     const ref = { kind: "peer", peerId } as const;
     const run = startMove({ source: ref, target: ref, projectId, projectName: "Shop", name: "Shop on target", allowSameInstance: true }, a);
@@ -399,7 +399,7 @@ test("a GitHub project is cloned on the target with the target's own credentials
   const a = controller("Alpha");
   try {
     const projectId = seedProject(b.db);
-    b.db.prepare("UPDATE projects SET github_repo = 'owner/site', github_credential_id = NULL WHERE id = ?").run(projectId);
+    b.db.prepare("UPDATE projects SET github_repo = 'owner/site', github_credential_id = NULL WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)").run(projectId);
     b.db.exec("DELETE FROM credentials");
     const credentialId = Number(b.db.prepare("INSERT INTO credentials (type, alias, secret_enc) VALUES ('github', 'target-token', 'x')").run().lastInsertRowid);
     const peerId = await pair(b, a, ["projects:transfer", "projects:destroy"]);

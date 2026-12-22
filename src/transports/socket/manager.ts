@@ -1,13 +1,13 @@
+import { getInstanceRow } from "../../modules/projects/instances";
 import { Server as SocketIOServer, Socket } from "socket.io";
-import { getDatabase } from "../../config/database";
-import { rowToProject, type ProjectRow } from "../../modules/projects/types";
+import { rowToInstance } from "../../modules/projects/types";
 import { getSystemSnapshot } from "../../modules/observability/snapshots/system";
 import { getHardwareSnapshot } from "../../modules/observability/snapshots/hardware";
 import { onProjectInventoryChanged, setRealtimeServer } from "../../application/realtime";
 import { verifyStoredAuthToken } from "../../modules/identity/sessions";
 import { isSameOrigin, readCookie, SESSION_COOKIE } from "../../modules/identity/sessionCookie";
 import { actionRegistry, dockerPruneKey, nginxKey, projectRepoKey, projectSslKeyPrefix } from "../../modules/actions/registry";
-import { attachDomains } from "../../modules/ingress/domains";
+import { listProjectViews } from "../../modules/projects/instanceLifecycle";
 import { socketSessionIsLive, sweepEndedSessions } from "./sessionGuard";
 import { bindDockerShellEvents } from "./shell";
 import { bindDockerLogsEvents } from "./logs";
@@ -18,7 +18,7 @@ type Channel = "system" | "projects" | "hardware";
 
 const SESSION_SWEEP_MS = 30_000;
 
-/** Action ids are UUIDs, or "legacy-<n>" for deploys copied from project_deploys. */
+/** Action ids are UUIDs, or "legacy-<n>" for deploys copied from instance_deploys. */
 const ACTION_ID_RE = /^(?:[0-9a-f-]{36}|legacy-[0-9]+)$/;
 
 const INTERVALS_MS: Record<Channel, number> = {
@@ -32,10 +32,7 @@ async function fetchChannel(channel: Channel): Promise<unknown> {
     case "system":
       return getSystemSnapshot();
     case "projects": {
-      const rows = getDatabase()
-        .prepare("SELECT * FROM projects WHERE branch_parent_id IS NULL ORDER BY favorite DESC, name ASC")
-        .all() as ProjectRow[];
-      return attachDomains(rows.map(rowToProject));
+      return listProjectViews();
     }
     case "hardware":
       return getHardwareSnapshot();
@@ -234,11 +231,11 @@ export class SocketManager {
   }
 
   private pushProject(socket: Socket, projectId: number): void {
-    const row = getDatabase().prepare("SELECT * FROM projects WHERE id = ?").get(projectId) as ProjectRow | undefined;
+    const row = getInstanceRow(projectId);
     if (!row) return;
     socket.emit("project:update", {
       projectId,
-      project: rowToProject(row),
+      project: rowToInstance(row),
       ports: [],
       ok: true,
       output: "",

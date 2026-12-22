@@ -8,10 +8,11 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { getDatabase, initializeDatabase } from "../src/config/database";
 import { encryptSecret } from "../src/shared/crypto";
-import { createProject, updateProject } from "../src/modules/projects/operations";
+import { createProject, updateProject } from "./helpers/instances";
 import { addProjectDomain } from "../src/modules/ingress/domains";
 import { addManagedDomain } from "../src/modules/ingress/managedDomains";
-import { createProjectEnvFile, getProjectById } from "../src/modules/deployments/operations";
+import { createProjectEnvFile } from "../src/modules/deployments/operations";
+import { getInstance } from "../src/modules/projects/instances";
 import { actionLogPath } from "../src/modules/actions/log";
 import { actionRegistry, projectRepoKey } from "../src/modules/actions/registry";
 import { listProjectEnvFiles } from "../src/modules/projects/envFiles";
@@ -34,13 +35,13 @@ before(async () => {
   await new Promise((resolve) => server.once("listening", resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
-  projectId = createProject({ name: "mcp-app", sourceType: "github", githubRepo: "owner/repo", autoDeployBranch: "main" }).id;
+  projectId = createProject({ name: "mcp-app", sourceType: "github", githubRepo: "owner/repo", desiredBranch: "main" }).id;
   addProjectDomain(projectId, "mcp.example.com", true);
   updateProject(projectId, { nginxExtraConfig: `# ${SECRETS[1]}` });
   createProjectEnvFile(projectId, ".env", [{ key: SECRETS[3], value: SECRETS[0] }]);
   getDatabase().prepare("INSERT INTO credentials (type, alias, secret_enc) VALUES ('github', 'gh', ?)").run(encryptSecret(SECRETS[2]));
   const credentialId = (getDatabase().prepare("SELECT id FROM credentials WHERE alias = 'gh'").get() as { id: number }).id;
-  getDatabase().prepare("UPDATE projects SET github_credential_id = ? WHERE id = ?").run(credentialId, projectId);
+  getDatabase().prepare("UPDATE projects SET github_credential_id = ? WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)").run(credentialId, projectId);
 
   token = createApiToken({ name: "test" }).token;
 });
@@ -93,10 +94,10 @@ test("only the read-only tools exist", async () => {
   const client = await connect(token);
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map((t) => t.name).sort(), [
-    "stackport_get_project", "stackport_get_project_action", "stackport_get_project_ingress_health",
-    "stackport_get_project_network_group", "stackport_get_project_setup", "stackport_inspect_project_repository",
-    "stackport_list_docker_networks", "stackport_list_github_repositories", "stackport_list_managed_domains",
-    "stackport_list_network_groups", "stackport_list_project_actions", "stackport_list_project_branches",
+    "stackport_get_instance", "stackport_get_instance_action", "stackport_get_instance_ingress_health",
+    "stackport_get_instance_network_group", "stackport_get_instance_setup", "stackport_get_project", "stackport_inspect_instance_repository",
+    "stackport_list_docker_networks", "stackport_list_github_repositories", "stackport_list_instance_actions", "stackport_list_instance_branches",
+    "stackport_list_managed_domains", "stackport_list_network_groups",
     "stackport_list_project_groups", "stackport_list_projects", "stackport_status",
   ]);
   assert.ok(tools.every((t) => t.annotations?.readOnlyHint === true));
@@ -105,7 +106,7 @@ test("only the read-only tools exist", async () => {
 
 test("HTTP MCP configures branches, env files and service targets without returning secret values", async () => {
   const client = await connect(createApiToken({ name: "setup", scope: "write" }).token);
-  const project = createProject({ name: "workflow", sourceType: "github", githubRepo: "owner/workflow", autoDeployBranch: "main" });
+  const project = createProject({ name: "workflow", sourceType: "github", githubRepo: "owner/workflow", desiredBranch: "main" });
   const id = project.id;
   const checkout = projectRepoDir(project);
   const composeFile = "compose.production.yaml";
@@ -114,7 +115,7 @@ test("HTTP MCP configures branches, env files and service targets without return
   addManagedDomain("mcp-preview.example.com", true);
 
   async function call(name: string, args: Record<string, unknown> = {}) {
-    return client.callTool({ name: `stackport_${name}`, arguments: { projectId: id, ...args } });
+    return client.callTool({ name: `stackport_${name}`, arguments: { instanceId: id, ...args } });
   }
 
   async function confirm(name: string, args: Record<string, unknown>) {
@@ -126,19 +127,19 @@ test("HTTP MCP configures branches, env files and service targets without return
   }
 
   try {
-    assert.equal((await confirm("set_project_branch", { branch: "release" }))["branch"], "release");
-    assert.equal((await confirm("set_project_compose_file", { composeFile }))["composeFile"], composeFile);
+    assert.equal((await confirm("set_instance_branch", { branch: "release" }))["branch"], "release");
+    assert.equal((await confirm("set_instance_compose_file", { composeFile }))["composeFile"], composeFile);
 
     const value = "literal-value-kept-out-of-responses";
     const largeValue = "value".repeat(3000);
     const env = { relativePath: ".env", variables: [{ key: "KEEP", value }, { key: "LARGE_VALUE", value: largeValue }, { key: "REMOVE", value: "remove-me" }] };
-    const preview = await call("set_project_env_file", env);
+    const preview = await call("set_instance_env_file", env);
     assert.ok(!JSON.stringify(preview).includes(value));
     assert.deepEqual(listProjectEnvFiles(id), []);
     const changed = { ...env, variables: [{ key: "KEEP", value: "something-else" }], confirmationId: payload(preview)["confirmationId"] };
-    assert.equal((await call("set_project_env_file", changed)).isError, true);
-    assert.deepEqual(await confirm("set_project_env_file", env), { ok: true });
-    assert.deepEqual(await confirm("set_project_env_file", { relativePath: ".env", removeKeys: ["REMOVE"] }), { ok: true });
+    assert.equal((await call("set_instance_env_file", changed)).isError, true);
+    assert.deepEqual(await confirm("set_instance_env_file", env), { ok: true });
+    assert.deepEqual(await confirm("set_instance_env_file", { relativePath: ".env", removeKeys: ["REMOVE"] }), { ok: true });
 
     const formats = {
       hex: /^[a-f0-9]{34}$/,
@@ -146,11 +147,11 @@ test("HTTP MCP configures branches, env files and service targets without return
       b64: /^[A-Za-z0-9+/]{23}=$/,
       b64url: /^[A-Za-z0-9_-]{23}$/,
     };
-    const tooShort = await call("generate_project_env_value", { relativePath: ".env", key: "TOO_SHORT", size: 3, format: "b64url" });
+    const tooShort = await call("generate_instance_env_value", { relativePath: ".env", key: "TOO_SHORT", size: 3, format: "b64url" });
     assert.equal(tooShort.isError, true);
     for (const [format, pattern] of Object.entries(formats)) {
       const key = `GEN_${format.toUpperCase()}`;
-      assert.deepEqual(await confirm("generate_project_env_value", { relativePath: ".env", key, size: 17, format }), { ok: true });
+      assert.deepEqual(await confirm("generate_instance_env_value", { relativePath: ".env", key, size: 17, format }), { ok: true });
       const generated = listProjectEnvFiles(id)[0].variables.find((item) => item.key === key);
       assert.match(generated?.value ?? "", pattern);
     }
@@ -159,50 +160,52 @@ test("HTTP MCP configures branches, env files and service targets without return
     assert.equal(stored.find(({ key }) => key === "LARGE_VALUE")?.value, largeValue);
     assert.ok(!stored.some(({ key }) => key === "REMOVE"));
 
-    const previewBranch = await confirm("create_branch_deployment", { branch: "preview/new", env: "shared" });
+    const previewBranch = await confirm("create_instance", { projectId: getInstance(id)!.projectId, branch: "preview/new", envMode: "shared_primary", generateHostname: true });
     assert.match(String(previewBranch["url"]), /^https:\/\/.+\.mcp-preview\.example\.com\/$/);
-    const childId = Number(previewBranch["projectId"]);
-    assert.ok(Number(previewBranch["domainId"]) > 0);
-    assert.equal((await call("generate_project_env_value", { projectId: childId, relativePath: ".env", key: "KEEP", size: 24, format: "b32" })).isError, true);
-    const setup = payload(await call("get_project_setup", { projectId: childId }));
-    assert.equal(setup["parentProjectId"], id);
-    assert.equal((setup["env"] as { ownerProjectId: number }).ownerProjectId, id);
+    const childId = Number(previewBranch["instanceId"]);
+    await firstDeploySettled(childId);
+    assert.ok(getDatabase().prepare("SELECT id FROM project_domains WHERE instance_id = ?").get(childId));
+    assert.equal((await call("generate_instance_env_value", { instanceId: childId, relativePath: ".env", key: "KEEP", size: 24, format: "b32" })).isError, true);
+    const setup = payload(await call("get_instance_setup", { instanceId: childId }));
+    assert.equal(setup["isPrimary"], false);
+    assert.equal(setup["envMode"], "shared_primary");
+    assert.equal((setup["env"] as { ownerInstanceId: number }).ownerInstanceId, id);
     for (const item of stored) assert.ok(!JSON.stringify(setup).includes(item.value));
-    const parent = payload(await call("get_project_setup"));
+    const parent = payload(await call("get_instance_setup"));
     assert.deepEqual((parent["compose"] as { targets: unknown[] }).targets, [{ service: "web", containerPort: 80 }]);
 
-    const separate = await confirm("create_branch_deployment", { branch: "qa", env: "separate" });
-    const separateId = Number(separate["projectId"]);
-    const separateProject = getProjectById(separateId);
+    const separate = await confirm("create_instance", { projectId: getInstance(id)!.projectId, branch: "qa", envMode: "independent", generateHostname: true });
+    const separateId = Number(separate["instanceId"]);
+    await firstDeploySettled(separateId);
+    const separateProject = getInstance(separateId);
     assert.ok(separateProject);
     const separateCheckout = projectRepoDir(separateProject);
     await fs.mkdir(separateCheckout, { recursive: true });
     await fs.copyFile(path.join(checkout, composeFile), path.join(separateCheckout, composeFile));
-    assert.equal((await confirm("set_project_compose_file", { projectId: separateId, composeFile }))["composeFile"], composeFile);
+    assert.equal((await confirm("set_instance_compose_file", { instanceId: separateId, composeFile }))["composeFile"], composeFile);
     const branchEnv = { relativePath: ".env", variables: [{ key: "QA_ONLY", value: "branch-value" }] };
-    assert.deepEqual(await confirm("set_project_env_file", { projectId: separateId, ...branchEnv }), { ok: true });
+    assert.deepEqual(await confirm("set_instance_env_file", { instanceId: separateId, ...branchEnv }), { ok: true });
     assert.deepEqual(listProjectEnvFiles(separateId)[0].variables, branchEnv.variables);
     assert.ok(!listProjectEnvFiles(id)[0].variables.some(({ key }) => key === "QA_ONLY"));
 
-    const route = await call("set_project_domain_route", { projectId: separateId, domainId: separate["domainId"], service: "web", containerPort: 80 });
+    const route = await call("set_instance_domain_route", { instanceId: separateId, domainId: (getDatabase().prepare("SELECT id FROM project_domains WHERE instance_id = ?").get(separateId) as { id: number }).id, service: "web", containerPort: 80 });
     assert.equal(payload(route)["requiresConfirmation"], true);
-    for (const tool of ["pull_project", "deploy_project"]) {
-      const branchAction = await call(tool, { projectId: separateId });
+    for (const tool of ["pull_instance", "deploy_instance"]) {
+      const branchAction = await call(tool, { instanceId: separateId });
       assert.match(String(payload(branchAction)["summary"]), /qa/);
-      assert.equal((await call(tool, { projectId: separateId, branch: "release" })).isError, true);
-      assert.equal((await call(tool, { branch: "qa" })).isError, true);
+      assert.match(String(payload(await call(tool, { instanceId: separateId, branch: "release" }))["summary"]), /release/, "an instance can be deployed from another branch");
     }
 
-    const bad = await call("add_project_domain", { domain: "preview.example.com", service: "web", containerPort: 81 });
+    const bad = await call("add_instance_domain", { domain: "preview.example.com", service: "web", containerPort: 81 });
     assert.equal(bad.isError, true, "only declared ports can be routed");
     const hostArgs = { domain: "preview.example.com", service: "web", containerPort: 80 };
-    const hostPreview = await call("add_project_domain", hostArgs);
+    const hostPreview = await call("add_instance_domain", hostArgs);
     assert.match(String(payload(hostPreview)["summary"]), /HTTPS/);
     let finishPull!: (result: { ok: boolean }) => void;
     const pull = new Promise<{ ok: boolean }>((resolve) => { finishPull = resolve; });
     assert.ok(actionRegistry.tryStart(projectRepoKey(id), "pull", { projectId: id }, () => pull));
     try {
-      const blocked = await call("add_project_domain", { ...hostArgs, confirmationId: payload(hostPreview)["confirmationId"] });
+      const blocked = await call("add_instance_domain", { ...hostArgs, confirmationId: payload(hostPreview)["confirmationId"] });
       assert.equal(blocked.isError, true);
       assert.match(JSON.stringify(blocked.content), /already running/);
       assert.equal(getDatabase().prepare("SELECT id FROM project_domains WHERE domain = ?").get(hostArgs.domain), undefined);
@@ -222,15 +225,15 @@ test("action status and masked output respect project group and log scope", asyn
   await fs.writeFile(log, "Step 1\nBuild failed: test-action-secret\n");
   createProjectEnvFile(project.id, ".env", [{ key: "APP_SECRET", value: "test-action-secret" }]);
   getDatabase().prepare(`
-    INSERT INTO actions (id, key, kind, project_id, status, triggered_by, started_at, log_path)
+    INSERT INTO actions (id, key, kind, instance_id, status, triggered_by, started_at, log_path)
     VALUES (?, ?, 'deploy', ?, 'failed', 'mcp', ?, ?)
   `).run(actionId, `project:${project.id}`, project.id, new Date().toISOString(), log);
 
   const reader = await connect(createApiToken({ name: "action reader" }).token);
   const allowed = await connect(createApiToken({ name: "action logs", actionLogs: true, projectGroup: "team-action" }).token);
   const denied = await connect(createApiToken({ name: "other action logs", actionLogs: true, projectGroup: "other-action" }).token);
-  const statusTool = { name: "stackport_get_project_action", arguments: { actionId } };
-  const logTool = { name: "stackport_get_project_action_log", arguments: { actionId } };
+  const statusTool = { name: "stackport_get_instance_action", arguments: { actionId } };
+  const logTool = { name: "stackport_get_instance_action_log", arguments: { actionId } };
   try {
     assert.equal(payload(await reader.callTool(statusTool))["status"], "failed");
     assert.ok(!(await reader.listTools()).tools.some(({ name }) => name === logTool.name));
@@ -246,7 +249,14 @@ test("action status and masked output respect project group and log scope", asyn
   }
 });
 
+/** Creating an instance queues its first deploy. Wait for it to finish so it does not hold the instance while the test changes it. */
+async function firstDeploySettled(instanceId: number): Promise<void> {
+  const deadline = Date.now() + 20_000;
+  while (actionRegistry.get(projectRepoKey(instanceId))?.status === "running" && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 25));
+}
+
 function payload(res: Awaited<ReturnType<Client["callTool"]>>): Record<string, unknown> {
+  if (!res.structuredContent) throw new Error("tool error: " + JSON.stringify(res.content));
   return res.structuredContent as Record<string, unknown>;
 }
 
@@ -255,48 +265,52 @@ test("list_projects returns exactly the allowlisted fields", async () => {
   const { projects } = payload(await client.callTool({ name: "stackport_list_projects", arguments: {} })) as { projects: Record<string, unknown>[] };
   const project = projects.find((p) => p.id === projectId)!;
   assert.deepEqual(Object.keys(project).sort(), [
-    "branch", "deployTrigger", "domains", "environment", "group", "health", "id", "lastCommit", "name", "paused", "pendingDeploySha", "purpose", "repo", "sourceType", "tags",
+    "group", "id", "instances", "name", "primaryInstanceId", "purpose", "repo", "sourceType", "tags",
   ]);
   assert.equal(project.repo, "owner/repo");
-  assert.deepEqual(project.domains, [{ hostname: "mcp.example.com", ssl: true }]);
+  const [primary] = project.instances as Record<string, unknown>[];
+  assert.deepEqual(Object.keys(primary).sort(), [
+    "branch", "deployTrigger", "domains", "envMode", "environment", "health", "id", "isPrimary", "lastCommit", "name", "paused", "pendingDeploySha", "projectId",
+  ]);
+  assert.deepEqual(primary.domains, [{ hostname: "mcp.example.com", ssl: true }]);
   await client.close();
 });
 
 test("get_project returns exactly the allowlisted fields", async () => {
   const client = await connect(token);
-  const project = payload(await client.callTool({ name: "stackport_get_project", arguments: { projectId } }));
+  const project = payload(await client.callTool({ name: "stackport_get_instance", arguments: { instanceId: projectId } }));
   assert.deepEqual(Object.keys(project).sort(), [
-    "branch", "composeFile", "containers", "deployTrigger", "deployments", "domains", "environment", "group", "health", "id",
-    "lastCommit", "name", "paused", "pendingDeploySha", "purpose", "repo", "runningAction", "sourceType", "tags",
+    "branch", "composeFile", "containers", "deployTrigger", "deployments", "domains", "envMode", "environment", "health", "id", "isPrimary",
+    "lastCommit", "name", "paused", "pendingDeploySha", "projectId", "runningAction",
   ]);
   await client.close();
 });
 
 test("ingress health returns exactly the allowlisted fields, and an unknown project is a tool error", async () => {
   const client = await connect(token);
-  const health = payload(await client.callTool({ name: "stackport_get_project_ingress_health", arguments: { projectId } }));
-  assert.deepEqual(Object.keys(health).sort(), ["isolated", "nginx", "projectId", "routes", "status", "summary"]);
+  const health = payload(await client.callTool({ name: "stackport_get_instance_ingress_health", arguments: { instanceId: projectId } }));
+  assert.deepEqual(Object.keys(health).sort(), ["instanceId", "isolated", "nginx", "routes", "status", "summary"]);
   assert.deepEqual(Object.keys(health.nginx as object).sort(), ["onSharedNetwork", "running"]);
-  assert.equal((await client.callTool({ name: "stackport_get_project_ingress_health", arguments: { projectId: 999999 } })).isError, true);
+  assert.equal((await client.callTool({ name: "stackport_get_instance_ingress_health", arguments: { instanceId: 999999 } })).isError, true);
   await client.close();
 });
 
 test("network group tools return exactly the allowlisted fields", async () => {
   const other = createProject({ name: "mcp-peer", sourceType: "upload" }).id;
-  getDatabase().prepare("UPDATE projects SET network_group = 'mcp-net' WHERE id IN (?, ?)").run(projectId, other);
-  getDatabase().prepare("INSERT INTO network_group_services (project_id, service) VALUES (?, 'db')").run(projectId);
+  getDatabase().prepare("UPDATE project_instances SET network_group = 'mcp-net' WHERE id IN (?, ?)").run(projectId, other);
+  getDatabase().prepare("INSERT INTO network_group_services (instance_id, service) VALUES (?, 'db')").run(projectId);
   const client = await connect(token);
-  const list = payload(await client.callTool({ name: "stackport_list_network_groups", arguments: {} })) as { groups: { group: string; projects: Record<string, unknown>[] }[] };
+  const list = payload(await client.callTool({ name: "stackport_list_network_groups", arguments: {} })) as { groups: { group: string; instances: Record<string, unknown>[] }[] };
   const group = list.groups.find((g) => g.group === "mcp-net")!;
-  assert.deepEqual(Object.keys(group).sort(), ["group", "projects"]);
-  assert.deepEqual(Object.keys(group.projects[0]).sort(), ["name", "projectId", "services"]);
-  assert.deepEqual(group.projects.find((p) => p.projectId === projectId)!.services, [{ service: "db", hostname: `db.p${projectId}` }]);
-  const one = payload(await client.callTool({ name: "stackport_get_project_network_group", arguments: { projectId } }));
-  assert.deepEqual(Object.keys(one).sort(), ["availableServices", "group", "hostnames", "peers", "projectId", "services"]);
-  assert.equal((await client.callTool({ name: "stackport_get_project_network_group", arguments: { projectId: 999999 } })).isError, true);
+  assert.deepEqual(Object.keys(group).sort(), ["group", "instances"]);
+  assert.deepEqual(Object.keys(group.instances[0]).sort(), ["instanceId", "name", "services"]);
+  assert.deepEqual(group.instances.find((p) => p.instanceId === projectId)!.services, [{ service: "db", hostname: `db.p${projectId}` }]);
+  const one = payload(await client.callTool({ name: "stackport_get_instance_network_group", arguments: { instanceId: projectId } }));
+  assert.deepEqual(Object.keys(one).sort(), ["availableServices", "group", "hostnames", "instanceId", "peers", "services"]);
+  assert.equal((await client.callTool({ name: "stackport_get_instance_network_group", arguments: { instanceId: 999999 } })).isError, true);
   await client.close();
-  getDatabase().prepare("UPDATE projects SET network_group = NULL WHERE id IN (?, ?)").run(projectId, other);
-  getDatabase().prepare("DELETE FROM network_group_services WHERE project_id = ?").run(projectId);
+  getDatabase().prepare("UPDATE project_instances SET network_group = NULL WHERE id IN (?, ?)").run(projectId, other);
+  getDatabase().prepare("DELETE FROM network_group_services WHERE instance_id = ?").run(projectId);
 });
 
 test("no tool output contains a stored secret, env name or nginx config", async () => {
@@ -304,7 +318,7 @@ test("no tool output contains a stored secret, env name or nginx config", async 
   const outputs = [
     await client.callTool({ name: "stackport_status", arguments: {} }),
     await client.callTool({ name: "stackport_list_projects", arguments: {} }),
-    await client.callTool({ name: "stackport_get_project", arguments: { projectId } }),
+    await client.callTool({ name: "stackport_get_instance", arguments: { instanceId: projectId } }),
   ].map((r) => JSON.stringify(r));
   for (const output of outputs) {
     for (const secret of SECRETS) assert.equal(output.includes(secret), false, `output contains ${secret}`);
@@ -315,7 +329,7 @@ test("no tool output contains a stored secret, env name or nginx config", async 
 
 test("an unknown project is a tool error, not a crash", async () => {
   const client = await connect(token);
-  const res = await client.callTool({ name: "stackport_get_project", arguments: { projectId: 999999 } });
+  const res = await client.callTool({ name: "stackport_get_instance", arguments: { instanceId: 999999 } });
   assert.equal(res.isError, true);
   await client.close();
 });
@@ -333,16 +347,16 @@ test("write tools are offered only to a token with the write scope", async () =>
     try { return (await client.listTools()).tools.map((t) => t.name); } finally { await client.close(); }
   };
   const readOnly = await names(token);
-  assert.equal(readOnly.some((n) => /_(deploy|rollback|restart|stop)_project$/.test(n)), false);
+  assert.equal(readOnly.some((n) => /_(deploy|rollback|restart|stop)_instance$/.test(n)), false);
 
   const writer = await names(createApiToken({ name: "writer", scope: "write" }).token);
-  for (const verb of ["deploy", "rollback", "restart", "stop"]) assert.ok(writer.includes(`stackport_${verb}_project`), verb);
+  for (const verb of ["deploy", "rollback", "restart", "stop"]) assert.ok(writer.includes(`stackport_${verb}_instance`), verb);
 });
 
 test("a write token's first call to a write tool changes nothing", async () => {
   const client = await connect(createApiToken({ name: "writer-2", scope: "write" }).token);
   try {
-    const result = await client.callTool({ name: "stackport_stop_project", arguments: { projectId } });
+    const result = await client.callTool({ name: "stackport_stop_instance", arguments: { instanceId: projectId } });
     const body = result.structuredContent as { requiresConfirmation?: boolean; confirmationId?: string };
     assert.equal(body.requiresConfirmation, true);
     assert.ok(body.confirmationId);

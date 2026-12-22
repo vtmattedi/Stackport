@@ -13,31 +13,32 @@ test("imports keep automation and automatic hostnames off until a successful dep
   addManagedDomain("example.com", true);
   const server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", resolve));
-  const root = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/projects`;
+  const root = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
   const headers = { Authorization: `Bearer ${issueAuthToken("admin")}`, "Content-Type": "application/json" };
   const request = (route: string, method = "POST", body?: unknown) => fetch(root + route, { method, headers, body: JSON.stringify(body) });
   const deployment = { branch: "main", commitSha: null, composeFileName: "compose.yml", triggeredBy: "manual", sourceCompose: null, effectiveCompose: null };
   try {
     for (const explicit of [false, true]) {
       const name = explicit ? "chosen" : "automatic";
-      const created = await request("", "POST", { name, githubRepo: "owner/repo", deferDefaultHostname: true, ...(explicit ? { domain: "explicit.example.com" } : {}) });
+      const created = await request("/projects", "POST", { name, githubRepo: "owner/repo", deferDefaultHostname: true, ...(explicit ? { domain: "explicit.example.com" } : {}) });
       assert.equal(created.status, 201);
-      const project = await created.json() as { id: number; deployTrigger: string };
-      const route = `/${project.id}/import/finish`;
+      const view = await created.json() as { instances: { id: number; deployTrigger: string; isPrimary: boolean }[] };
+      const project = view.instances.find((item) => item.isPrimary)!;
+      const route = `/instances/${project.id}/import/finish`;
       assert.equal(project.deployTrigger, "manual");
       assert.deepEqual(listProjectDomains(project.id).map(item => item.domain), explicit ? ["explicit.example.com"] : []);
 
       recordFailedDeployment(project.id, deployment, "invalid Compose");
       assert.equal((await request(route)).status, 409);
-      assert.equal((await request(`/${project.id}/deploy-trigger`, "PUT", { trigger: "poller" })).status, 409);
-      assert.equal((await request(`/${project.id}/webhook/reinstall`)).status, 400);
+      assert.equal((await request(`/instances/${project.id}/deploy-trigger`, "PUT", { trigger: "poller" })).status, 409);
+      assert.equal((await request(`/instances/${project.id}/webhook/reinstall`)).status, 400);
       assert.deepEqual(listProjectDomains(project.id).map(item => item.domain), explicit ? ["explicit.example.com"] : []);
 
       recordSuccessfulDeployment(project.id, deployment);
       const attempts = await Promise.all([request(route), request(route)]);
       assert.deepEqual(attempts.map(item => item.status), [200, 200]);
       assert.deepEqual(listProjectDomains(project.id).map(item => item.domain), [explicit ? "explicit.example.com" : "automatic.example.com"]);
-      assert.equal((await request(`/${project.id}/deploy-trigger`, "PUT", { trigger: "poller" })).status, 200);
+      assert.equal((await request(`/instances/${project.id}/deploy-trigger`, "PUT", { trigger: "poller" })).status, 200);
     }
   } finally {
     await new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); });

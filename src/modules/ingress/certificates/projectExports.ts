@@ -25,12 +25,12 @@ export interface CertificateRestoreSuggestion {
 }
 
 export function certificateRestoreSuggestions(projectId: number, db: Database.Database = getDatabase()): CertificateRestoreSuggestion[] {
-  const row = db.prepare("SELECT certificate_restore_suggestions FROM projects WHERE id = ?").get(projectId) as { certificate_restore_suggestions: string } | undefined;
+  const row = db.prepare("SELECT certificate_restore_suggestions FROM project_instances WHERE id = ?").get(projectId) as { certificate_restore_suggestions: string } | undefined;
   return JSON.parse(row?.certificate_restore_suggestions ?? "[]") as CertificateRestoreSuggestion[];
 }
 
 export function projectCertificateSuggestionsForArchive(db: Database.Database, projectId: number): CertificateRestoreSuggestion[] {
-  const bindings = db.prepare("SELECT hostname, consumers FROM project_certificates WHERE project_id = ? AND removing = 0").all(projectId) as Pick<BindingRow, "hostname" | "consumers">[];
+  const bindings = db.prepare("SELECT hostname, consumers FROM project_certificates WHERE instance_id = ? AND removing = 0").all(projectId) as Pick<BindingRow, "hostname" | "consumers">[];
   return [...certificateRestoreSuggestions(projectId, db), ...bindings.map(({ hostname, consumers }) => ({
     hostname, consumers: JSON.parse(consumers) as CertificateConsumer[],
   }))];
@@ -39,7 +39,7 @@ export function projectCertificateSuggestionsForArchive(db: Database.Database, p
 export function dismissCertificateSuggestion(projectId: number, hostname: string): void {
   const db = getDatabase();
   const remaining = certificateRestoreSuggestions(projectId, db).filter((suggestion) => suggestion.hostname !== hostname);
-  db.prepare("UPDATE projects SET certificate_restore_suggestions = ? WHERE id = ?").run(JSON.stringify(remaining), projectId);
+  db.prepare("UPDATE project_instances SET certificate_restore_suggestions = ? WHERE id = ?").run(JSON.stringify(remaining), projectId);
 }
 
 export function parseCertificateSuggestions(value: unknown): CertificateRestoreSuggestion[] {
@@ -57,7 +57,7 @@ export function parseCertificateSuggestions(value: unknown): CertificateRestoreS
 
 interface BindingRow {
   id: number;
-  project_id: number;
+  instance_id: number;
   hostname: string;
   lineage: string;
   consumers: string;
@@ -73,7 +73,7 @@ interface BindingRow {
 }
 
 export function listProjectCertificates(projectId: number): BindingRow[] {
-  return getDatabase().prepare("SELECT * FROM project_certificates WHERE project_id = ? ORDER BY hostname").all(projectId) as BindingRow[];
+  return getDatabase().prepare("SELECT * FROM project_certificates WHERE instance_id = ? ORDER BY hostname").all(projectId) as BindingRow[];
 }
 
 function findBinding(id: number): BindingRow | undefined {
@@ -110,7 +110,7 @@ export function createProjectCertificate(projectId: number, input: unknown, cons
   return db.transaction(() => {
     assertCertificateHostnameAvailable(db, hostname, projectId);
     if (db.prepare("SELECT 1 FROM project_certificates WHERE hostname = ?").get(hostname)) throw new Error("This hostname already has a managed certificate.");
-    const result = db.prepare("INSERT INTO project_certificates(project_id, hostname, lineage, consumers) VALUES (?, ?, ?, ?)")
+    const result = db.prepare("INSERT INTO project_certificates(instance_id, hostname, lineage, consumers) VALUES (?, ?, ?, ?)")
       .run(projectId, hostname, `stackport-project-${randomBytes(16).toString("hex")}`, JSON.stringify(consumers));
     dismissCertificateSuggestion(projectId, hostname);
     return findBinding(Number(result.lastInsertRowid))!;
@@ -130,7 +130,7 @@ export function markCertificateRemoving(binding: BindingRow): void {
 export function projectCertificateDeploymentPending(projectId: number, db: Database.Database = getDatabase()): boolean {
   if (certificateRestoreSuggestions(projectId, db).length > 0) return true;
   return !!db.prepare(`
-    SELECT 1 FROM project_certificates WHERE project_id = ? AND removing = 0 AND
+    SELECT 1 FROM project_certificates WHERE instance_id = ? AND removing = 0 AND
     (published_revision IS NULL OR published_revision <> revision OR fingerprint IS NULL OR expires_at IS NULL OR expires_at <= ?)
   `).get(projectId, new Date().toISOString());
 }
@@ -147,7 +147,7 @@ export function commitCertificatePublication(binding: Pick<BindingRow, "id" | "r
 
 function exportRoot(binding: BindingRow, host: boolean): string {
   const data = host && config.hostDataDir ? config.hostDataDir : path.dirname(path.resolve(config.deployRoot));
-  return path.join(data, "certificate-exports", String(binding.project_id), binding.lineage);
+  return path.join(data, "certificate-exports", String(binding.instance_id), binding.lineage);
 }
 
 export function certificateMountSource(binding: BindingRow, consumer: CertificateConsumer, host = true): string {
@@ -253,7 +253,7 @@ async function reconcile(id: number, issue: boolean): Promise<void> {
   if (!binding || binding.removing) return;
   const db = getDatabase();
   try {
-    assertCertificateHostnameAvailable(db, binding.hostname, binding.project_id);
+    assertCertificateHostnameAvailable(db, binding.hostname, binding.instance_id);
     let material = await readLineage(binding);
     if (!material && issue) {
       db.prepare("UPDATE project_certificates SET last_issue_attempt = ? WHERE id = ?").run(Date.now(), id);
@@ -286,8 +286,8 @@ export async function reconcileProjectCertificates(): Promise<void> {
   for (const row of rows) {
     await reconcileProjectCertificate(row.id, row.last_issue_attempt == null || Date.now() - row.last_issue_attempt > 3600_000);
   }
-  const removing = getDatabase().prepare("SELECT DISTINCT project_id FROM project_certificates WHERE removing = 1").all() as { project_id: number }[];
-  for (const { project_id: projectId } of removing) {
+  const removing = getDatabase().prepare("SELECT DISTINCT instance_id FROM project_certificates WHERE removing = 1").all() as { instance_id: number }[];
+  for (const { instance_id: projectId } of removing) {
     await cleanupProjectCertificates(projectId).catch(() => logger.warn({ projectId }, "project certificate cleanup pending"));
   }
 }

@@ -4,7 +4,7 @@ import { Copy, Eye, EyeOff, Loader, RefreshCw, Send } from "lucide-react";
 import { AppSelect } from "./AppSelect";
 import { Button } from "./ui/button";
 import { api } from "../api/client";
-import type { DeployTrigger, Project, ProjectWebhookInfo } from "../api/types";
+import type { DeployTrigger, Instance, ProjectWebhookInfo } from "../api/types";
 import { notify } from "../lib/notify";
 import { cn } from "../lib/utils";
 import styles from "./DeployTriggerControl.module.scss";
@@ -27,9 +27,9 @@ async function copy(text: string, what: string) {
 
 /** Webhook status, setup details and recent deliveries for a project using the webhook trigger. */
 function WebhookPanel({ project, info, onChange, reload }: {
-  project: Project;
+  project: Instance;
   info: ProjectWebhookInfo | null;
-  onChange: (updated: Project) => void;
+  onChange: (updated: Instance) => void;
   reload: () => void;
 }) {
   const [showSecret, setShowSecret] = useState(false);
@@ -126,7 +126,7 @@ function WebhookPanel({ project, info, onChange, reload }: {
 }
 
 /** Deploy trigger picker (applies immediately) plus what the poller or webhook last saw for this project. */
-export function DeployTriggerControl({ project, onChange }: { project: Project; onChange: (updated: Project) => void }) {
+export function DeployTriggerControl({ project, onChange }: { project: Instance; onChange: (updated: Instance) => void }) {
   const [saving, setSaving] = useState(false);
   const [info, setInfo] = useState<ProjectWebhookInfo | null>(null);
 
@@ -169,7 +169,7 @@ export function DeployTriggerControl({ project, onChange }: { project: Project; 
     <div className={styles.control}>
       <AppSelect value={project.deployTrigger} onValueChange={(value) => void change(value)} options={options} disabled={saving} />
       {webhookBlocked && info?.unavailableReason && <span className="muted-text">{info.unavailableReason}</span>}
-      {!project.autoDeployBranch && project.deployTrigger !== "manual" && (
+      {!project.desiredBranch && project.deployTrigger !== "manual" && (
         <span className="muted-text">No auto-deploy branch set, so nothing deploys automatically.</span>
       )}
       {pollerStatus}

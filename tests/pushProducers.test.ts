@@ -2,12 +2,13 @@ import { afterEach, beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { initializeDatabase, getDatabase, closeDatabase } from "../src/config/database";
 import { HealthChecker, type HealthProbe } from "../src/modules/deployments/health";
-import { createProject } from "../src/modules/projects/operations";
+import { createProject } from "./helpers/instances";
 import { addProjectDomain } from "../src/modules/ingress/domains";
 import { updatePushConfig } from "../src/modules/notifications/push/transport";
 import { notifySelfUpdateOutcome } from "../src/modules/maintenance/selfUpdate";
 import { PushDeliveryWorker } from "../src/modules/notifications/push/worker";
-import { gateOnHealth, getProjectById, recordBlockedDeployAttempt } from "../src/modules/deployments/operations";
+import { gateOnHealth, recordBlockedDeployAttempt } from "../src/modules/deployments/operations";
+import { getInstance } from "../src/modules/projects/instances";
 import { recordSuccessfulDeployment } from "../src/modules/deployments/history";
 import { encryptSecret } from "../src/shared/crypto";
 import { getPushConfig } from "../src/modules/notifications/push/transport";
@@ -22,7 +23,7 @@ afterEach(() => mock.restoreAll());
 function project(): number {
   const id = createProject({ name: "producer-fixture", sourceType: "upload" }).id;
   addProjectDomain(id, `fixture-${id}.example.com`, true);
-  getDatabase().prepare("UPDATE projects SET health_check_endpoint='/health', last_status='up' WHERE id=?").run(id);
+  getDatabase().prepare("UPDATE project_instances SET health_check_endpoint='/health', last_status='up' WHERE id=?").run(id);
   return id;
 }
 function events(): { event_key: string; event_type: string }[] {
@@ -52,7 +53,7 @@ test("enqueue SQL failure cannot commit a DOWN transition without the eligible e
   db.exec("CREATE TEMP TRIGGER producer_fail BEFORE INSERT ON push_deliveries BEGIN SELECT RAISE(ABORT,'enqueue failed'); END");
   try {
     await assert.rejects(checker.check(id), /enqueue failed/);
-    assert.equal((db.prepare("SELECT last_status FROM projects WHERE id=?").get(id) as { last_status: string }).last_status, "up");
+    assert.equal((db.prepare("SELECT last_status FROM project_instances WHERE id=?").get(id) as { last_status: string }).last_status, "up");
     assert.equal(events().length, 0);
   } finally { db.exec("DROP TRIGGER producer_fail"); }
   await checker.check(id);
@@ -75,7 +76,7 @@ test("overlapping probes reread authoritative state and produce only one inciden
 });
 
 test("paused/deleted/reconfigured projects drop in-flight probe results", async () => {
-  for (const mutation of ["UPDATE projects SET paused=1 WHERE id=?", "DELETE FROM projects WHERE id=?", "UPDATE projects SET health_check_endpoint='/other' WHERE id=?"]) {
+  for (const mutation of ["UPDATE project_instances SET paused=1 WHERE id=?", "DELETE FROM projects WHERE id=?", "UPDATE project_instances SET health_check_endpoint='/other' WHERE id=?"]) {
     const id = project(); let finish!: () => void;
     const checker = new HealthChecker(async () => { await new Promise<void>((resolve) => { finish = resolve; }); return { status: "down", responseMs: 2 }; });
     const checking = checker.check(id);
@@ -90,7 +91,7 @@ test("an older cross-process probe cannot overwrite a newer healthy result", asy
   const checking = old.check(id);
   await new HealthChecker(async () => ({ status: "up", responseMs: 1 })).check(id);
   finishOld(); await checking;
-  assert.equal((getDatabase().prepare("SELECT last_status FROM projects WHERE id=?").get(id) as { last_status: string }).last_status, "up");
+  assert.equal((getDatabase().prepare("SELECT last_status FROM project_instances WHERE id=?").get(id) as { last_status: string }).last_status, "up");
   assert.equal(events().length, 0);
 });
 
@@ -119,12 +120,12 @@ test("updater marker commits with enqueue and transient delivery remains retryab
 });
 
 test("blocked attempt and unhealthy revision commit with their durable event, keyed by persisted attempt", async () => {
-  const id = project(); const db = getDatabase(); const source = getProjectById(id)!;
+  const id = project(); const db = getDatabase(); const source = getInstance(id)!;
   const input = { commitSha: "a".repeat(40), branch: "main", composeFileName: "compose.yml", triggeredBy: "auto" };
   db.exec("CREATE TEMP TRIGGER deployment_fail BEFORE INSERT ON push_deliveries BEGIN SELECT RAISE(ABORT,'enqueue failed'); END");
   try {
     assert.throws(() => recordBlockedDeployAttempt(source, input, "SECRET_REASON", true), /enqueue failed/);
-    assert.equal(db.prepare("SELECT id FROM project_deployments WHERE project_id=?").get(id), undefined);
+    assert.equal(db.prepare("SELECT id FROM instance_deployments WHERE instance_id=?").get(id), undefined);
   } finally { db.exec("DROP TRIGGER deployment_fail"); }
   const attempt = recordBlockedDeployAttempt(source, input, "SECRET_REASON", true);
   assert.equal(events()[0].event_key, `deploy_blocked:${id}:${attempt}`);
@@ -134,7 +135,7 @@ test("blocked attempt and unhealthy revision commit with their durable event, ke
   db.exec("CREATE TEMP TRIGGER unhealthy_fail BEFORE INSERT ON push_deliveries BEGIN SELECT RAISE(ABORT,'enqueue failed'); END");
   try {
     await assert.rejects(gateOnHealth(source, "deploy", input.commitSha, false, deps), /enqueue failed/);
-    assert.equal((db.prepare("SELECT health_failed_at FROM project_deployments WHERE project_id=? AND status='active'").get(id) as { health_failed_at: string | null }).health_failed_at, null);
+    assert.equal((db.prepare("SELECT health_failed_at FROM instance_deployments WHERE instance_id=? AND status='active'").get(id) as { health_failed_at: string | null }).health_failed_at, null);
   } finally { db.exec("DROP TRIGGER unhealthy_fail"); }
   await gateOnHealth(source, "deploy", input.commitSha, false, deps);
   await gateOnHealth(source, "deploy", input.commitSha, false, deps);
@@ -142,14 +143,14 @@ test("blocked attempt and unhealthy revision commit with their durable event, ke
 });
 
 test("blocked deployment email is sent only after the attempt transaction commits", async () => {
-  const id = project(); const db = getDatabase(); const source = getProjectById(id)!;
+  const id = project(); const db = getDatabase(); const source = getInstance(id)!;
   const credential = db.prepare("INSERT INTO credentials (type,alias,secret_enc) VALUES ('api_key','blocked-email',?)").run(encryptSecret("test-api-key"));
   db.prepare(`INSERT OR REPLACE INTO notification_config
     (id,enabled,provider,credential_id,from_address,to_address) VALUES (1,1,'mw',?,'from@example.com','to@example.com')`).run(credential.lastInsertRowid);
   let emails = 0;
   mock.method(globalThis, "fetch", async () => {
     assert.equal(db.inTransaction, false);
-    assert.ok(db.prepare("SELECT id FROM project_deployments WHERE project_id=?").get(id));
+    assert.ok(db.prepare("SELECT id FROM instance_deployments WHERE instance_id=?").get(id));
     assert.equal(events().length, 1);
     emails++; return new Response("{}", { status: 200 });
   });
@@ -167,13 +168,13 @@ test("blocked deployment email is sent only after the attempt transaction commit
 });
 
 test("unhealthy deployment email is sent only after classification and enqueue commit", async () => {
-  const id = project(); const db = getDatabase(); const source = getProjectById(id)!;
+  const id = project(); const db = getDatabase(); const source = getInstance(id)!;
   const input = { commitSha: "c".repeat(40), branch: "main", composeFileName: "compose.yml", triggeredBy: "auto" };
   recordSuccessfulDeployment(id, { ...input, sourceCompose: "services: {}", effectiveCompose: "services: {}" });
   const credential = db.prepare("INSERT INTO credentials (type,alias,secret_enc) VALUES ('api_key','unhealthy-email',?)").run(encryptSecret("test-api-key"));
   db.prepare(`INSERT OR REPLACE INTO notification_config
     (id,enabled,provider,credential_id,from_address,to_address) VALUES (1,1,'mw',?,'from@example.com','to@example.com')`).run(credential.lastInsertRowid);
-  const classification = () => (db.prepare("SELECT health_failed_at FROM project_deployments WHERE project_id=? AND status='active'").get(id) as { health_failed_at: string | null }).health_failed_at;
+  const classification = () => (db.prepare("SELECT health_failed_at FROM instance_deployments WHERE instance_id=? AND status='active'").get(id) as { health_failed_at: string | null }).health_failed_at;
   let emails = 0; let clock = 0;
   const deps = { probe: async () => ({ status: "down" as const, responseMs: 1 }), now: () => clock, sleep: async (ms: number) => { clock += ms; } };
   mock.method(globalThis, "fetch", async () => {
@@ -205,14 +206,14 @@ test("automatic rollback recovery is opt-in and preserves the initial immutable 
   assert.equal(getPushConfig().events.rollback_recovered, false);
   for (const enabled of [false, true]) {
     updatePushConfig({ events: { rollback_recovered: enabled } });
-    const id = project(); const source = { ...getProjectById(id)!, autoRollbackUnhealthy: true };
+    const id = project(); const source = { ...getInstance(id)!, autoRollbackUnhealthy: true };
     let clock = 0; let initialPayload = "";
     const deps = { probe: async () => ({ status: "down" as const, responseMs: 1 }), now: () => clock, sleep: async (ms: number) => { clock += ms; } };
     await gateOnHealth(source, "deploy", null, true, deps, undefined, async () => {
-      initialPayload = (getDatabase().prepare("SELECT payload_json FROM push_events WHERE project_id=?").get(id) as { payload_json: string }).payload_json;
+      initialPayload = (getDatabase().prepare("SELECT payload_json FROM push_events WHERE instance_id=?").get(id) as { payload_json: string }).payload_json;
       return { ok: true, projectId: id, repoPath: "", output: "Restored", action: "deploy" };
     });
-    const rows = getDatabase().prepare("SELECT event_type,payload_json FROM push_events WHERE project_id=? ORDER BY id").all(id) as { event_type: string; payload_json: string }[];
+    const rows = getDatabase().prepare("SELECT event_type,payload_json FROM push_events WHERE instance_id=? ORDER BY id").all(id) as { event_type: string; payload_json: string }[];
     assert.equal(rows[0].event_type, "deploy_unhealthy");
     assert.equal(rows[0].payload_json, initialPayload);
     assert.equal(rows.length, enabled ? 2 : 1);
@@ -227,14 +228,14 @@ test("automatic rollback recovery is opt-in and preserves the initial immutable 
 test("failed or throwing automatic rollback emits only a failure follow-up", async () => {
   updatePushConfig({ events: { rollback_recovered: true } });
   for (const throws of [false, true]) {
-    const id = project(); const source = { ...getProjectById(id)!, autoRollbackUnhealthy: true };
+    const id = project(); const source = { ...getInstance(id)!, autoRollbackUnhealthy: true };
     let clock = 0;
     const deps = { probe: async () => ({ status: "down" as const, responseMs: 1 }), now: () => clock, sleep: async (ms: number) => { clock += ms; } };
     await gateOnHealth(source, "deploy", null, true, deps, undefined, async () => {
       if (throws) throw new Error("rollback failed");
       return { ok: false, projectId: id, repoPath: "", output: "Failed", action: "deploy" };
     });
-    assert.deepEqual(getDatabase().prepare("SELECT event_type FROM push_events WHERE project_id=? ORDER BY id").all(id),
+    assert.deepEqual(getDatabase().prepare("SELECT event_type FROM push_events WHERE instance_id=? ORDER BY id").all(id),
       [{ event_type: "deploy_unhealthy" }, { event_type: "rollback_failed" }]);
   }
 });

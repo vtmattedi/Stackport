@@ -59,7 +59,7 @@ function expiryText(entry: CertbotEntry): string {
 /** Host > Certificates: which hostnames have a certificate and when it ends. Certificates are issued when a hostname is routed and renewed by
  *  a background check, so the buttons here are for when one needs a hand. */
 export function CertbotSection() {
-  const { system: data, projects, refreshSystem: refresh, certbotAction } = useSystem();
+  const { system: data, instances, refreshSystem: refresh, certbotAction } = useSystem();
   const [params] = useSearchParams();
   const confirm = useConfirm();
   const certbot = data?.certbot;
@@ -82,8 +82,8 @@ export function CertbotSection() {
   // Only hostnames nobody manages get those buttons here; the bulk buttons below work on all of them.
   const appDomain = data?.nginx?.layer?.app.enabled ? data.nginx.layer.app.domain : "";
   const ownerOf = (domain: string): { to: string; label: string } | null => {
-    const project = (projects ?? []).find((candidate) => candidate.domains?.some((d) => d.domain === domain));
-    if (project) return { to: `/projects/${project.id}/domains`, label: project.name };
+    const project = (instances ?? []).find((candidate) => candidate.domains?.some((d) => d.domain === domain));
+    if (project) return { to: `/instances/${project.id}/domains`, label: project.name };
     return appDomain && domain === appDomain ? { to: "/settings/access", label: "Stackport" } : null;
   };
   const hostname = params.get("q") ?? "";

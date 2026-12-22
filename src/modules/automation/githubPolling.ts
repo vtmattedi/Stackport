@@ -1,7 +1,8 @@
+import { getInstanceRow } from "../projects/instances";
 import https from "https";
 import { getDatabase } from "../../config/database";
 import { githubTokenFromVault } from "../github/credentials";
-import { rowToProject, type Project, type ProjectRow } from "../projects/types";
+import { rowToInstance, type InstanceContext, type InstanceRow, INSTANCE_SELECT } from "../projects/types";
 import { requestAutoDeploy } from "./autoDeploy";
 import { emitProjectDataUpdate } from "../../application/realtime";
 
@@ -126,19 +127,19 @@ function httpGet(url: string, token: string | null, useCache = true): Promise<Gi
   });
 }
 
-function projectToken(project: Project, globalCredentialId: number | null): string | null {
+function projectToken(project: InstanceContext, globalCredentialId: number | null): string | null {
   return githubTokenFromVault(project.githubCredentialId ?? project.credentialId ?? globalCredentialId);
 }
 
 /** The token used for GitHub API calls on this project's repo (project credential, else the poller's). A project that
  *  deploys through the App has none of these: use `apiTokenForProject`. */
-export function tokenForProject(project: Project): string | null {
+export function tokenForProject(project: InstanceContext): string | null {
   return project.githubAuthMode === "app" ? null : projectToken(project, globalCredentialId());
 }
 
 /** The token for GitHub API calls on a project's repository, whichever way it reaches GitHub. For an App project it
  *  is a short-lived installation token, and it throws when the App no longer has access (no silent fallback). */
-export async function apiTokenForProject(project: Project, globalCredential: number | null = globalCredentialId()): Promise<string | null> {
+export async function apiTokenForProject(project: InstanceContext, globalCredential: number | null = globalCredentialId()): Promise<string | null> {
   if (project.githubAuthMode === "app") return (await import("../github/binding")).appTokenForProject(project.id);
   return projectToken(project, globalCredential);
 }
@@ -196,24 +197,24 @@ async function fetchBranchList(repo: string, token: string | null, cached: GitHu
   return branches;
 }
 
-function storeBranchList(projectId: number, branches: GitHubBranch[]): void {
+function storeBranchList(instanceId: number, branches: GitHubBranch[]): void {
   const db = getDatabase();
-  db.prepare("UPDATE projects SET branches_json = ?, branches_fetched_at = ? WHERE id = ?")
-    .run(JSON.stringify(branches), new Date().toISOString(), projectId);
+  db.prepare("UPDATE projects SET branches_json = ?, branches_fetched_at = ? WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)")
+    .run(JSON.stringify(branches), new Date().toISOString(), instanceId);
 }
 
 function markChecked(projectId: number, error: string | null): void {
-  getDatabase().prepare("UPDATE projects SET github_checked_at = ?, github_check_error = ? WHERE id = ?")
+  getDatabase().prepare("UPDATE project_instances SET github_checked_at = ?, github_check_error = ? WHERE id = ?")
     .run(new Date().toISOString(), error ? error.slice(0, 500) : null, projectId);
 }
 
 function emitProjectRow(projectId: number): void {
-  const row = getDatabase().prepare("SELECT * FROM projects WHERE id = ?").get(projectId) as ProjectRow | undefined;
-  if (row) emitProjectDataUpdate(projectId, rowToProject(row));
+  const row = getInstanceRow(projectId);
+  if (row) emitProjectDataUpdate(projectId, rowToInstance(row));
 }
 
 /** Fetches the branch list from GitHub, stores it on the project, and pushes it to subscribed clients. */
-export async function refreshProjectBranches(project: Project): Promise<GitHubBranch[]> {
+export async function refreshProjectBranches(project: InstanceContext): Promise<GitHubBranch[]> {
   if (!project.githubRepo) return [];
   const token = await apiTokenForProject(project);
   const branches = await fetchBranchList(project.githubRepo, token, project.branches);
@@ -223,7 +224,7 @@ export async function refreshProjectBranches(project: Project): Promise<GitHubBr
 }
 
 /** Cached branch list when one exists (kept fresh by the poller), otherwise a live fetch. */
-export async function getProjectBranches(project: Project, opts: { refresh?: boolean } = {}): Promise<GitHubBranch[]> {
+export async function getProjectBranches(project: InstanceContext, opts: { refresh?: boolean } = {}): Promise<GitHubBranch[]> {
   if (!project.githubRepo) return [];
   if (!opts.refresh && project.branches.length > 0) return project.branches;
   return refreshProjectBranches(project);
@@ -238,18 +239,18 @@ export async function getProjectBranches(project: Project, opts: { refresh?: boo
 export function resetGithubTrackingIfChanged(
   db: ReturnType<typeof getDatabase>,
   projectId: number,
-  before: { github_repo: string | null; auto_deploy_branch: string | null },
+  before: { github_repo: string | null; desired_branch: string | null },
   githubRepo: string | null,
-  autoDeployBranch: string | null,
+  desiredBranch: string | null,
 ): void {
   const repoChanged = (before.github_repo ?? null) !== (githubRepo ?? null);
-  const branchChanged = (before.auto_deploy_branch ?? null) !== (autoDeployBranch ?? null);
+  const branchChanged = (before.desired_branch ?? null) !== (desiredBranch ?? null);
   if (repoChanged) {
-    db.prepare("UPDATE projects SET branches_json = NULL, branches_fetched_at = NULL WHERE id = ?").run(projectId);
+    db.prepare("UPDATE projects SET branches_json = NULL, branches_fetched_at = NULL WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)").run(projectId);
   }
   if (repoChanged || branchChanged) {
     db.prepare(
-      "UPDATE projects SET last_commit_sha = NULL, last_commit_message = NULL, last_commit_author = NULL, last_commit_at = NULL WHERE id = ?"
+      "UPDATE project_instances SET last_commit_sha = NULL, last_commit_message = NULL, last_commit_author = NULL, last_commit_at = NULL WHERE id = ?"
     ).run(projectId);
   }
 }
@@ -262,14 +263,14 @@ const WEBHOOK_SAFETY_INTERVAL_MS = 30 * 60_000;
  *  was down is never redelivered); and, also with it on, webhook ones whose hook is
  *  failing, at the normal interval, until a delivery succeeds again (which marks the
  *  hook verified). */
-export function selectProjectsToPoll(webhookSafetyCheck: boolean, now = Date.now()): ProjectRow[] {
+export function selectProjectsToPoll(webhookSafetyCheck: boolean, now = Date.now()): InstanceRow[] {
   const safetyCutoff = new Date(now - WEBHOOK_SAFETY_INTERVAL_MS).toISOString();
   return getDatabase().prepare(
-    `SELECT * FROM projects WHERE github_repo IS NOT NULL AND github_repo != '' AND paused = 0
-     AND (deploy_trigger = 'poller'
-          OR (? = 1 AND deploy_trigger = 'webhook'
-              AND (hook_status = 'failing' OR github_checked_at IS NULL OR github_checked_at < ?)))`
-  ).all(webhookSafetyCheck ? 1 : 0, safetyCutoff) as ProjectRow[];
+    `${INSTANCE_SELECT} WHERE p.github_repo IS NOT NULL AND p.github_repo != '' AND i.paused = 0
+     AND (i.deploy_trigger = 'poller'
+          OR (? = 1 AND i.deploy_trigger = 'webhook'
+              AND (p.hook_status = 'failing' OR i.github_checked_at IS NULL OR i.github_checked_at < ?)))`
+  ).all(webhookSafetyCheck ? 1 : 0, safetyCutoff) as InstanceRow[];
 }
 
 class GitHubPoller {
@@ -364,30 +365,37 @@ class GitHubPoller {
 
       outputLines.push(`Found ${projects.length} project(s) with GitHub repos`);
 
+      // Instances of one project share its repository, so a poll fetches the branch list once per project, not once per instance.
+      const fetched = new Map<number, Promise<GitHubBranch[]>>();
       for (const row of projects) {
-        const project = rowToProject(row);
+        const project = rowToInstance(row);
         if (!project.githubRepo) continue;
         const prefix = `  [${project.name}]`;
         try {
-          const token = await apiTokenForProject(project, cfg.credentialId);
-          const branchList = await fetchBranchList(project.githubRepo, token, project.branches);
+          const repo = project.githubRepo;
+          let pending = fetched.get(project.projectId);
+          if (!pending) {
+            pending = apiTokenForProject(project, cfg.credentialId).then((token) => fetchBranchList(repo, token, project.branches));
+            fetched.set(project.projectId, pending);
+          }
+          const branchList = await pending;
           storeBranchList(project.id, branchList);
           outputLines.push(`${prefix} ${branchList.length} branch(es) found`);
 
-          const watchBranch = project.autoDeployBranch;
+          const watchBranch = project.desiredBranch;
           const watched = watchBranch ? branchList.find((b) => b.name === watchBranch) : null;
 
           if (watchBranch && watched) {
             const shortSha = watched.sha.slice(0, 7);
             if (project.lastCommitSha === null) {
               db.prepare(
-                "UPDATE projects SET last_commit_sha = ?, last_commit_message = ?, last_commit_author = ?, last_commit_at = ? WHERE id = ?"
+                "UPDATE project_instances SET last_commit_sha = ?, last_commit_message = ?, last_commit_author = ?, last_commit_at = ? WHERE id = ?"
               ).run(watched.sha, watched.commitMessage, watched.commitAuthor, watched.commitAt, project.id);
               outputLines.push(`${prefix} First poll on ${watchBranch}: ${shortSha} stored as baseline (no deploy)`);
             } else if (watched.sha !== project.lastCommitSha) {
               if (project.deployTrigger === "webhook" && project.pendingDeploySha !== watched.sha) {
                 // The hook should have delivered this push already; flag it so the page shows the hook needs a look.
-                db.prepare("UPDATE projects SET hook_status = 'failing' WHERE id = ?").run(project.id);
+                db.prepare("UPDATE projects SET hook_status = 'failing' WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)").run(project.id);
                 outputLines.push(`${prefix} webhook missed ${shortSha}; deploying from the safety check`);
               }
               const outcome = requestAutoDeploy(project.id, watched, "auto");

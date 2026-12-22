@@ -20,8 +20,8 @@ export function PeerDomains({ peer, projectId }: { peer: PeerTarget; projectId: 
   const canWrite = peer.grants.includes("projects:write");
   const call = usePeerCall(peer.id);
   const key = ["peers", peer.id, "project", projectId, "domains"] as const;
-  const domains = useQuery({ queryKey: key, queryFn: () => api.peerRequest<ProjectDomain[]>(peer.id, "GET", `/projects/${projectId}/domains`), retry: false });
-  const targets = useQuery({ queryKey: [...key, "targets"], queryFn: () => api.peerRequest<ComposeIngressTarget[]>(peer.id, "GET", `/projects/${projectId}/ingress-targets`), retry: false });
+  const domains = useQuery({ queryKey: key, queryFn: () => api.peerRequest<ProjectDomain[]>(peer.id, "GET", `/instances/${projectId}/domains`), retry: false });
+  const targets = useQuery({ queryKey: [...key, "targets"], queryFn: () => api.peerRequest<ComposeIngressTarget[]>(peer.id, "GET", `/instances/${projectId}/ingress-targets`), retry: false });
   const bases = useQuery({ queryKey: ["peers", peer.id, "managed-domains"], queryFn: () => api.peerRequest<{ domains: ManagedDomain[] }>(peer.id, "GET", "/domains"), retry: false });
 
   const [hostname, setHostname] = useState("");
@@ -42,14 +42,14 @@ export function PeerDomains({ peer, projectId }: { peer: PeerTarget; projectId: 
     event.preventDefault();
     if (!chosen) return;
     await act("Adding the hostname", async () => {
-      await call("POST", `/projects/${projectId}/domains`, { domain: hostname.trim().toLowerCase(), service: chosen.service, containerPort: chosen.containerPort });
+      await call("POST", `/instances/${projectId}/domains`, { domain: hostname.trim().toLowerCase(), service: chosen.service, containerPort: chosen.containerPort });
       setHostname("");
     });
   }
 
   async function remove(domain: ProjectDomain) {
     const ok = await confirm({ title: `Remove ${domain.domain} from ${peer.name}?`, description: `The hostname stops routing to this project on ${peer.name}.`, confirmLabel: "Remove", destructive: true });
-    if (ok) await act("Removing the hostname", () => call("DELETE", `/projects/${projectId}/domains/${domain.id}`));
+    if (ok) await act("Removing the hostname", () => call("DELETE", `/instances/${projectId}/domains/${domain.id}`));
   }
 
   return (
@@ -65,8 +65,8 @@ export function PeerDomains({ peer, projectId }: { peer: PeerTarget; projectId: 
               {domain.useSsl ? <Badge><Lock size={10} />TLS</Badge> : <Badge variant="outline">HTTP</Badge>}
               {canWrite && (
                 <span className="ml-auto flex gap-1.5">
-                  <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void act("Changing TLS", () => call("PATCH", `/projects/${projectId}/domains/${domain.id}`, { useSsl: !domain.useSsl }))}>{domain.useSsl ? "Turn TLS off" : "Turn TLS on"}</Button>
-                  {domain.useSsl && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void act("Requesting the certificate", () => call("POST", `/projects/${projectId}/domains/${domain.id}/ssl/issue`))}>Issue certificate</Button>}
+                  <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void act("Changing TLS", () => call("PATCH", `/instances/${projectId}/domains/${domain.id}`, { useSsl: !domain.useSsl }))}>{domain.useSsl ? "Turn TLS off" : "Turn TLS on"}</Button>
+                  {domain.useSsl && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void act("Requesting the certificate", () => call("POST", `/instances/${projectId}/domains/${domain.id}/ssl/issue`))}>Issue certificate</Button>}
                   <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void remove(domain)}><Trash2 size={13} />Remove</Button>
                 </span>
               )}

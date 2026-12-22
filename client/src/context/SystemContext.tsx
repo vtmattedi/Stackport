@@ -9,7 +9,8 @@ import type {
   ActionRecord,
   ActionStartResponse,
   GitHubPollerConfig,
-  Project,
+  Instance,
+  ProjectView,
   SystemActionsSnapshot,
   SystemData,
 } from "../api/types";
@@ -39,7 +40,10 @@ const PROJECT_ACTION_REQUEST: Record<ProjectActionKind, (projectId: number, opts
 /** The live, frequently-changing half of the system context. */
 export interface SystemSnapshot {
   system: SystemData | null;
-  projects: Project[] | null;
+  /** Every project with its instances. */
+  projects: ProjectView[] | null;
+  /** Every instance of every project, flat. Runtime state (status, domains, actions) is per instance. */
+  instances: Instance[] | null;
   github: GitHubPollerConfig | null;
   systemActions: SystemActionsSnapshot;
 }
@@ -50,7 +54,7 @@ interface SystemActionsValue {
   refreshSystem: () => void;
   refreshProjects: () => void;
   refreshGithub: () => Promise<void>;
-  /** Start a project repo-slot action (pull/compose/deploy/stop/build), tracking a toast + GET /projects/:id/actions until it finishes — even if the caller unmounts. */
+  /** Start a project repo-slot action (pull/compose/deploy/stop/build), tracking a toast + GET /instances/:id/actions until it finishes — even if the caller unmounts. */
   startProjectAction: (projectId: number, kind: ProjectActionKind, opts?: ProjectActionOpts) => Promise<ActionRecord | null>;
   /** Redeploy (rebuild + restart) a single compose service, tracking a build-progress toast until it finishes. Shares the project's repo action slot. */
   redeployProjectContainer: (projectId: number, service: string) => Promise<ActionRecord | null>;
@@ -115,7 +119,7 @@ async function runAction(start: () => Promise<ActionStartResponse>, label: strin
 export function SystemProvider({ children }: { children: React.ReactNode }) {
   const { subscribeSystemActionsSync, unsubscribeSystemActionsSync } = useSocket();
   const { data: system, refresh: refreshSystem } = useChannelData<SystemData>("system", { fallback: () => api.getSystem() });
-  const { data: projects, refresh: refreshProjects } = useChannelData<Project[]>("projects", { fallback: () => api.listProjects() });
+  const { data: projects, refresh: refreshProjects } = useChannelData<ProjectView[]>("projects", { fallback: () => api.listProjects() });
   const queryClient = useQueryClient();
   const { data: github = null } = useQuery({ queryKey: queryKeys.githubPoller, queryFn: () => api.getGithubPollerConfig() });
   // The nginx, certbot and docker slots: refetched when a system action starts or ends
@@ -126,8 +130,9 @@ export function SystemProvider({ children }: { children: React.ReactNode }) {
   });
   // Action wrappers only need a project's name for toast labels; reading it through a
   // ref keeps their identities stable instead of changing on every projects push.
-  const projectsRef = useRef(projects);
-  projectsRef.current = projects;
+  const instances = useMemo(() => projects?.flatMap((project) => project.instances) ?? null, [projects]);
+  const projectsRef = useRef(instances);
+  projectsRef.current = instances;
 
   const refreshGithub = useCallback(async () => {
     await queryClient.invalidateQueries({ queryKey: queryKeys.githubPoller });
@@ -202,8 +207,8 @@ export function SystemProvider({ children }: { children: React.ReactNode }) {
   ]);
 
   const snapshot = useMemo<SystemSnapshot>(
-    () => ({ system, projects, github, systemActions }),
-    [system, projects, github, systemActions],
+    () => ({ system, projects, instances, github, systemActions }),
+    [system, projects, instances, github, systemActions],
   );
 
   // A tiny external store over `snapshot`, so a component can subscribe to just the

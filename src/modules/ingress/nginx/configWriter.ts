@@ -10,7 +10,7 @@ import { getDomain } from "tldts";
 import { config } from "../../../config/env";
 import { FULL_BACKUP_MAX_UPLOAD_BYTES } from "../../../shared/backupLimits";
 import { getDatabase } from "../../../config/database";
-import { rowToProject, type Project, type ProjectRow } from "../../projects/types";
+import { rowToInstance, type InstanceContext, type InstanceRow, INSTANCE_SELECT } from "../../projects/types";
 import { listAllRoutableProjectDomains, type ProjectDomain } from "../domains";
 import { invalidateNginxActiveStatus } from "./statusCache";
 import { NGINX_CONTAINER, upstreamAlias } from "../../../shared/ingressNames";
@@ -583,11 +583,11 @@ async function renderDomainBlock(template: string, target: NginxTarget): Promise
   return template.replace(/\{\{(name|domain|wwwDomain|service|containerPort|upstreamUrl|url|certBase|locationBlock|wwwHttpRedirectBlock|httpServerBlock|httpsServerBlock|wwwHttpsRedirectBlock|hasCertificate|includeWwwRedirect)\}\}/g, (_match, key: string) => values[key] ?? "");
 }
 
-async function loadProjects(): Promise<Project[]> {
+async function loadProjects(): Promise<InstanceContext[]> {
   const rows = getDatabase()
-    .prepare("SELECT * FROM projects WHERE paused = 0 ORDER BY name ASC")
-    .all() as ProjectRow[];
-  return rows.map(rowToProject);
+    .prepare(`${INSTANCE_SELECT} WHERE i.paused = 0 ORDER BY p.name ASC, i.id ASC`)
+    .all() as InstanceRow[];
+  return rows.map(rowToInstance);
 }
 
 // The compose *service* name StackPort's own container runs as in docker-compose.
@@ -616,7 +616,7 @@ function appRouteTarget(appConfig: NginxAppConfig = getNginxAppConfig()): NginxT
  *  configured yet is skipped entirely — nothing to route to. includeWwwRedirect's
  *  apex check runs across every routed domain from every project, same as before —
  *  it was already domain-string-based, not project-based. */
-function projectRouteTargets(projects: Project[], domainsByProject: Map<number, ProjectDomain[]>, appTarget: NginxTarget | null): NginxTarget[] {
+function projectRouteTargets(projects: InstanceContext[], domainsByProject: Map<number, ProjectDomain[]>, appTarget: NginxTarget | null): NginxTarget[] {
   const isRouted = (pd: ProjectDomain): pd is ProjectDomain & { containerPort: number } => !!pd.service && !!pd.containerPort;
   const allDomains = new Set(projects.flatMap((project) => (domainsByProject.get(project.id) ?? []).filter(isRouted).map((pd) => pd.domain)));
   if (appTarget) allDomains.add(appTarget.domain);
@@ -637,7 +637,7 @@ function projectRouteTargets(projects: Project[], domainsByProject: Map<number, 
   );
 }
 
-async function routeTargets(projects: Project[]): Promise<NginxTarget[]> {
+async function routeTargets(projects: InstanceContext[]): Promise<NginxTarget[]> {
   const appTarget = appRouteTarget();
   const domainsByProject = listAllRoutableProjectDomains();
   return [...(appTarget ? [appTarget] : []), ...projectRouteTargets(projects, domainsByProject, appTarget)];
@@ -676,7 +676,7 @@ function listComment(label: string, values: string[]): string {
   return `# ${label}:\n${items}`;
 }
 
-export async function generateNginxConfig(projects: Project[]): Promise<string> {
+export async function generateNginxConfig(projects: InstanceContext[]): Promise<string> {
   await ensureTemplates();
   const p = paths();
   const [generalTemplate, projectTemplate, targets, selfSignedReady] = await Promise.all([

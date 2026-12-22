@@ -8,7 +8,7 @@ import WebSocket from "ws";
 import { closeDatabase, initializeDatabase } from "../src/config/database";
 import { issueAuthToken } from "../src/modules/identity/sessions";
 import { SESSION_COOKIE } from "../src/modules/identity/sessionCookie";
-import { createProject } from "../src/modules/projects/operations";
+import { createProject } from "./helpers/instances";
 import { healthChecker } from "../src/modules/deployments/health";
 import { StatusHub, statusHub } from "../src/modules/status/hub";
 import { scopeSnapshot } from "../src/modules/status/scope";

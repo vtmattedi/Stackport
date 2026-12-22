@@ -5,7 +5,7 @@ export function healthFailureEvent(name: string, url: string, responseMs: number
   incidentKey: string, at = new Date().toISOString()): StackportNotification {
   return { eventKey: incidentKey, type: "health_check", severity: "error", title: `${name} is unhealthy`,
     body: "The project health check failed. Open Stackport for details.", projectName: name, projectId,
-    url: `/projects/${projectId}`, createdAt: at,
+    url: `/instances/${projectId}`, createdAt: at,
     email: { subject: `[Alert] ${name} health check failed`,
       html: renderHealthCheckFailureEmail({ projectName: name, url, responseMs, occurredAt: new Date(at) }) } };
 }
@@ -13,7 +13,7 @@ export function healthFailureEvent(name: string, url: string, responseMs: number
 export function deployBlockedEvent(name: string, reason: string, projectId: number, attemptId: string | number): StackportNotification {
   return { eventKey: `deploy_blocked:${projectId}:${attemptId}`, type: "deploy_blocked", severity: "warning", title: `${name} deployment blocked`,
     body: "An automatic deployment needs your attention. Open Stackport for details.", projectName: name, projectId,
-    url: `/projects/${projectId}`, createdAt: new Date().toISOString(),
+    url: `/instances/${projectId}`, createdAt: new Date().toISOString(),
     email: { subject: `[Alert] ${name} automatic deploy blocked`, html: renderDeployBlockedEmail({ projectName: name, reason, occurredAt: new Date() }) } };
 }
 
@@ -22,20 +22,20 @@ export function deployUnhealthyEvent(name: string, commitSha: string | null, url
   projectId: number, deploymentId: string | number): StackportNotification {
   return { eventKey: `deploy_unhealthy:${projectId}:${deploymentId}`, type: "deploy_unhealthy", severity: "error", title: `${name} deployment is unhealthy`,
     body: rollback === "done" ? "The new deployment failed its health check. The previous version was restored." : "The deployment failed its health check. Open Stackport for details.",
-    projectName: name, projectId, url: `/projects/${projectId}`, createdAt: new Date().toISOString(),
+    projectName: name, projectId, url: `/instances/${projectId}`, createdAt: new Date().toISOString(),
     email: { subject: `[Alert] ${name} deploy failed its health check`, html: renderDeployUnhealthyEmail({ projectName: name, commitSha, url, rollback, occurredAt: new Date() }) } };
 }
 
 export function rollbackFailedEvent(name: string, projectId: number, operationId: string): StackportNotification {
   return { eventKey: `rollback_failed:${projectId}:${operationId}`, type: "rollback_failed", severity: "error", title: `${name} rollback failed`,
     body: "Automatic rollback could not restore a healthy deployment. Open Stackport for details.", projectName: name, projectId,
-    url: `/projects/${projectId}`, createdAt: new Date().toISOString() };
+    url: `/instances/${projectId}`, createdAt: new Date().toISOString() };
 }
 
 export function rollbackRecoveredEvent(name: string, projectId: number, operationId: string): StackportNotification {
   return { eventKey: `rollback_recovered:${projectId}:${operationId}`, type: "rollback_recovered", severity: "info", title: `${name} service restored`,
     body: "Automatic rollback restored the previous version and its health check passed.", projectName: name, projectId,
-    url: `/projects/${projectId}`, createdAt: new Date().toISOString() };
+    url: `/instances/${projectId}`, createdAt: new Date().toISOString() };
 }
 
 /** `domain` is in the key with its dots as underscores (event keys allow only letters, digits, `:`, `_` and `-`), and `day`

@@ -139,7 +139,7 @@ export default function MaintenanceSection() {
                       <tbody>
                         {repoScan.missingProjectFolders.map((item) => (
                           <tr key={item.projectId}>
-                            <td><Link className="ext-link" to={`/projects/${item.projectId}`}>{item.name}</Link></td>
+                            <td><Link className="ext-link" to={`/instances/${item.projectId}`}>{item.name}</Link></td>
                             <td data-label="Repository">{item.githubRepo ? <span className="mono wrap-anywhere">{item.githubRepo}</span> : <span className="muted-text">Not set</span>}</td>
                             <td data-label="Expected folder"><span className="mono wrap-anywhere">{item.expectedFolder}</span></td>
                           </tr>
@@ -207,7 +207,7 @@ export default function MaintenanceSection() {
                         {repoScan.nameMismatches.map((item) => (
                           <tr key={item.path}>
                             <td><span className="mono">{item.folder}</span></td>
-                            <td data-label="Project">{item.projectId ? <Link className="ext-link" to={`/projects/${item.projectId}`}>{item.projectName}</Link> : <span className="muted-text">Not found</span>}</td>
+                            <td data-label="Project">{item.projectId ? <Link className="ext-link" to={`/instances/${item.projectId}`}>{item.projectName}</Link> : <span className="muted-text">Not found</span>}</td>
                             <td data-label="Expected folder"><span className="mono wrap-anywhere">{item.expectedFolder}</span></td>
                             <td>
                               {item.projectId && item.expectedFolder && (

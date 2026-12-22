@@ -32,11 +32,12 @@ export function scrubDatabase(db: Database.Database, level: BackupLevel): ScrubR
   db.pragma("foreign_keys = OFF");
   db.transaction(() => {
     if (level === 2 && tables.includes("project_certificates")) {
-      const projects = db.prepare("SELECT DISTINCT project_id FROM project_certificates WHERE removing = 0").all() as { project_id: number }[];
-      const save = db.prepare("UPDATE projects SET certificate_restore_suggestions = ? WHERE id = ?");
-      for (const { project_id: id } of projects) save.run(JSON.stringify(projectCertificateSuggestionsForArchive(db, id)), id);
+      const projects = db.prepare("SELECT DISTINCT instance_id FROM project_certificates WHERE removing = 0").all() as { instance_id: number }[];
+      const save = db.prepare("UPDATE project_instances SET certificate_restore_suggestions = ? WHERE id = ?");
+      for (const { instance_id: id } of projects) save.run(JSON.stringify(projectCertificateSuggestionsForArchive(db, id)), id);
     }
-    for (const table of tables) {
+    // A project goes before its instances: with the project gone, deleting its primary instance is allowed.
+    for (const table of [...tables].sort((a, b) => Number(b === "projects") - Number(a === "projects"))) {
       const tier = TABLE_TIERS[table];
       if (tier === undefined) report.unclassified.push(table);
       const before = (db.prepare(`SELECT COUNT(*) AS n FROM ${quote(table)}`).get() as { n: number }).n;
@@ -168,10 +169,10 @@ export function createBackup(options: CreateBackupOptions): BackupManifest {
     const snapshot = new Database(dbFile);
     let report: ScrubReport;
     let schemaVersion: number;
-    let projectsForFiles: { id: number; name: string; compose_slug: string | null; deploy_folder: string | null }[] = [];
+    let projectsForFiles: { id: number; deploy_folder: string }[] = [];
     try {
       if (level >= 2) {
-        projectsForFiles = snapshot.prepare("SELECT id, name, compose_slug, deploy_folder FROM projects WHERE source_type = 'upload' ORDER BY id").all() as { id: number; name: string; compose_slug: string | null; deploy_folder: string | null }[];
+        projectsForFiles = snapshot.prepare("SELECT i.id, i.deploy_folder FROM project_instances i JOIN projects p ON p.id = i.project_id WHERE p.source_type = 'upload' ORDER BY i.id").all() as { id: number; deploy_folder: string }[];
       }
       report = scrubDatabase(snapshot, level);
       schemaVersion = snapshot.pragma("user_version", { simple: true }) as number;

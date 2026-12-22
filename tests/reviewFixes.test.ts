@@ -1,3 +1,4 @@
+import { requireInstance } from "../src/modules/projects/operations";
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -5,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { getDatabase, initializeDatabase } from "../src/config/database";
-import { createProject } from "../src/modules/projects/operations";
+import { createProject } from "./helpers/instances";
 import { issueAuthToken, isSessionLive, verifyStoredAuthToken } from "../src/modules/identity/sessions";
 import { socketSessionIsLive, sweepEndedSessions, type GuardedSocket } from "../src/transports/socket/sessionGuard";
 import { composeSubcommandNeedsPolicy, restartBlocker } from "../src/modules/deployments/operations";
@@ -80,8 +81,8 @@ test("a socket that never had a session id is closed, and the sweep closes only 
 
 // ---- 4. a restart only restarts what is running
 
-function gitRepoFor(projectId: number, name: string): { dir: string; head: () => string; commit: (file: string) => string } {
-  const dir = projectRepoDir({ id: projectId, name, compose_slug: null, deploy_folder: null });
+function gitRepoFor(projectId: number, _name: string): { dir: string; head: () => string; commit: (file: string) => string } {
+  const dir = projectRepoDir(requireInstance(projectId));
   fs.mkdirSync(dir, { recursive: true });
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], { cwd: dir, encoding: "utf8" }).trim();
   git("init", "-q");

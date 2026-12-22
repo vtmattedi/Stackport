@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { initializeDatabase, getDatabase } from "../src/config/database";
 import { config } from "../src/config/env";
 import { getNginxAppConfig, setNginxAppConfig } from "../src/modules/ingress/nginx/appConfig";
-import { createProject } from "../src/modules/projects/operations";
+import { createProject } from "./helpers/instances";
 import { addManagedDomain } from "../src/modules/ingress/managedDomains";
 
 beforeEach(() => {
@@ -23,7 +23,7 @@ test("app ingress preserves defaults, normalized domains and persisted keys", ()
 test("app ingress rejects project domain and port conflicts before writing config", () => {
   createProject({ name: "reserved", sourceType: "upload", domain: "reserved.example.com", internalPort: config.port });
   assert.throws(() => setNginxAppConfig({ enabled: true, domain: "reserved.example.com" }), /backend port/);
-  getDatabase().prepare("UPDATE projects SET internal_port=NULL").run();
+  getDatabase().prepare("UPDATE project_instances SET internal_port=NULL").run();
   assert.throws(() => setNginxAppConfig({ enabled: true, domain: "RESERVED.EXAMPLE.COM" }), /already uses/);
   assert.equal(getNginxAppConfig().enabled, false);
 });

@@ -1,7 +1,7 @@
 import { PolicyViolations } from "./project/PolicyViolations";
 import { RevisionPreview, useDeployWithPreview } from "../components/RevisionPreview";
-import { lazy, memo, Suspense, useEffect, useState } from "react";
-import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { lazy, memo, Suspense, useEffect, useMemo, useState } from "react";
+import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import { Tabs, TabsList, TabsTrigger } from "../components/ui/tabs";
 import {
   ArrowLeft, Box, ExternalLink, FileText, FolderDot, GitBranch,
@@ -45,7 +45,6 @@ import styles from "./ProjectDetails.module.scss";
 import { TimeAgo } from "../components/TimeAgo";
 import { ActionResult, type FinishedAction } from "./project/ActionLog";
 import {
-  useCredentials,
   useProjectDeploys,
   useProjectDomains,
   useProjectQuery,
@@ -55,7 +54,6 @@ import {
 import { DeploymentsCard } from "./project/DeploymentsCard";
 import { EnvironmentSection } from "./project/EnvironmentSection";
 import { SettingsTab } from "./project/SettingsTab";
-import { BranchDeploymentsTab } from "./project/BranchDeploymentsTab";
 import { DomainsTab } from "./project/DomainsTab";
 import { PublicTcpSection } from "./project/PublicTcpSection";
 import { DetailRow } from "./project/shared";
@@ -272,7 +270,6 @@ type ProjectTab = (typeof PROJECT_TABS)[number]["id"];
 export default function ProjectDetails() {
   const telemetry = useLocalTelemetry();
   const { id, tab: tabParam } = useParams();
-  const [params] = useSearchParams();
   const tab = PROJECT_TABS.some((t) => t.id === tabParam) ? (tabParam as ProjectTab) : "overview";
   const navigate = useNavigate();
   const confirm = useConfirm();
@@ -283,6 +280,9 @@ export default function ProjectDetails() {
   // Server data lives in the query cache (useProjectData.ts); socket events and the
   // action tracker keep it current, so this page holds only UI state.
   const { project, isLoading: loading, error: projectError, setProject } = useProjectQuery(projectId);
+  const allInstances = useSystemSelector((snap) => snap.instances);
+  const siblings = useMemo(() => (allInstances ?? []).filter((item) => !!project && item.projectId === project.projectId)
+    .sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || a.instanceName.localeCompare(b.instanceName)), [allInstances, project?.projectId]);
   const error = projectError ? (projectError instanceof ApiError ? projectError.message : projectError.message || "Failed to load project") : "";
   const [domains, setDomains] = useProjectDomains(projectId, projectValid);
   const repoAction = useProjectRepoAction(projectId, projectValid);
@@ -304,7 +304,6 @@ export default function ProjectDetails() {
       stack: stack ? { ...stack, containers: stack.containers.map((c) => ({ ...c, stats: null })) } : null,
     };
   }, jsonEqual);
-  const [credentials] = useCredentials();
   // What the build/deploy slot is doing comes from the running action itself, so it is
   // right after a reload or when the action was started elsewhere.
   const [pickedBranch, setPickedBranch] = useState<{ projectId: number; branch: string } | null>(null);
@@ -534,10 +533,10 @@ export default function ProjectDetails() {
   async function deleteCurrentProject() {
     if (!project) return;
     const ok = await confirm({
-      title: `Delete ${project.name}?`,
-      description: project.branchParentId
-        ? "Stops branch containers and removes the branch deployment, routes, and history from Stackport. Volume data stays on this host."
-        : "Removes project settings, environment files, routes, and history from Stackport. Use Stop workload first to take down the containers. The checkout and volume data stay on this host.",
+      title: project.isPrimary ? `Delete ${project.projectName} and all its instances?` : `Delete instance ${project.instanceName}?`,
+      description: project.isPrimary
+        ? `Removes the project and ${siblings.length > 1 ? `its ${siblings.length} instances` : "its primary instance"}: settings, environment files, routes, and history leave Stackport. Use Stop workload first to take down the containers. The checkouts and volume data stay on this host.`
+        : "Permanently deletes this instance: it stops and removes the containers, the checkout, routes, environment files, and history. The project and its other instances are not affected. This cannot be undone.",
       confirmLabel: "Delete",
       destructive: true,
       requireText: project.name,
@@ -547,9 +546,10 @@ export default function ProjectDetails() {
     const toastId = notify.loading(`Deleting ${projectName}...`);
     setDeletingProject(true);
     try {
-      await api.deleteProject(project.id);
+      if (project.isPrimary) await api.deleteProject(project.projectId);
+      else await api.deleteInstance(project.id);
       notify.success(`${projectName} deleted.`, { id: toastId });
-      navigate(project.branchParentId ? `/projects/${project.branchParentId}/deploys?view=branches` : "/projects");
+      navigate(project.isPrimary ? "/projects" : `/projects/${project.projectId}/instances`);
     } catch (err) {
       notify.error(err, `Failed to delete ${projectName}`, { id: toastId });
       setDeletingProject(false);
@@ -569,8 +569,8 @@ export default function ProjectDetails() {
 
 
   const repoBusy = !!repoAction.running || uploadingLocal || rollingBack || deletingProject;
-  const checkoutBranch = !project?.branchParentId && pickedBranch?.projectId === projectId ? pickedBranch.branch || undefined : undefined;
-  const selectedBranch = checkoutBranch ?? project?.autoDeployBranch;
+  const checkoutBranch = pickedBranch?.projectId === projectId ? pickedBranch.branch || undefined : undefined;
+  const selectedBranch = checkoutBranch ?? project?.desiredBranch;
   const sourceUnavailable = repoBusy || !!project?.paused || (project?.sourceType === "github" && !project.githubRepo);
   const deployUnavailable = sourceUnavailable || (project?.sourceType === "github" && !selectedBranch);
   const activeRevision = revisions.find((revision) => revision.status === "active");
@@ -595,10 +595,8 @@ export default function ProjectDetails() {
   const displayStatus: ProjectStatusKind = observed?.displayState ?? "unknown";
   const displayStatusReason = explainProjectStatus(observed);
 
-  const supportsBranches = project?.sourceType === "github" && !project.branchParentId;
-  const branchDeployments = supportsBranches && params.get("view") === "branches";
-  if (tabParam === "branches") return <Navigate to={`/projects/${projectId}/deploys?view=branches`} replace />;
-  if (tabParam !== undefined && tabParam !== tab) return <Navigate to={`/projects/${projectId}/overview`} replace />;
+  if (tabParam === "branches") return <Navigate to={`/projects/${project?.projectId ?? projectId}/instances`} replace />;
+  if (tabParam !== undefined && tabParam !== tab) return <Navigate to={`/instances/${projectId}/overview`} replace />;
 
   return (
     <>
@@ -606,13 +604,21 @@ export default function ProjectDetails() {
         <header className={styles.pageTitle}>
           <h1 className={styles.titleName}>
             <FolderDot size={20} />
-            <span>{project?.branchParentId ? project.autoDeployBranch : project?.name ?? "Project"}</span>
+            <span>{project?.projectName ?? "Instance"}</span>
+            {project && <span className="muted-text mono text-sm">{project.instanceName}{project.isPrimary ? " · primary" : ""}</span>}
           </h1>
-          {project && <SectionPicker label="Project sections" sections={PROJECT_TABS.map(({ id, label }) => ({ label, href: `/projects/${project.id}/${id}` }))} />}
+          {project && siblings.length > 1 && (
+            <div className="min-w-40">
+              <label className="sr-only" htmlFor="instance-switcher">Instance</label>
+              <AppSelect id="instance-switcher" value={String(project.id)} onValueChange={(next) => navigate(`/instances/${next}/${tab}`)}
+                options={siblings.map((item) => ({ value: String(item.id), label: item.isPrimary ? `${item.instanceName} (primary)` : item.instanceName }))} />
+            </div>
+          )}
+          {project && <SectionPicker label="Project sections" sections={PROJECT_TABS.map(({ id, label }) => ({ label, href: `/instances/${project.id}/${id}` }))} />}
           <div className={styles.titleActions}>
-            <Link className="btn btn-ghost btn-sm" to={project?.branchParentId ? `/projects/${project.branchParentId}/deploys?view=branches` : "/projects"}>
+            <Link className="btn btn-ghost btn-sm" to={project ? `/projects/${project.projectId}/instances` : "/projects"}>
               <ArrowLeft size={13} />
-              {project?.branchParentId ? "Branch deployments" : "Projects"}
+              {project ? "Project" : "Projects"}
             </Link>
           </div>
         </header>
@@ -627,7 +633,7 @@ export default function ProjectDetails() {
           <>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <ProjectOrganizationMeta group={project.groupName} classification={project.classification} />
-              <Link className="ext-link text-xs" to={`/projects/${project.branchParentId ?? project.id}/settings#project-organization`}>
+              <Link className="ext-link text-xs" to={`/projects/${project.projectId}/settings#project-organization`}>
                 Edit organization
               </Link>
             </div>
@@ -693,15 +699,15 @@ export default function ProjectDetails() {
                         id="deploy-branch"
                         value={checkoutBranch ?? ""}
                         onValueChange={(branch) => setPickedBranch({ projectId: project.id, branch })}
-                        disabled={repoBusy || project.paused || !!project.branchParentId}
+                        disabled={repoBusy || project.paused}
                         triggerClassName={styles.branchSelect}
                         placeholder="Select a branch"
                         options={[
-                          ...(project.autoDeployBranch
-                            ? [{ value: "", label: project.branchParentId ? project.autoDeployBranch : project.autoDeployBranch + " (auto-deploy)" }]
+                          ...(project.desiredBranch
+                            ? [{ value: "", label: project.desiredBranch + " (auto-deploy)" }]
                             : [{ value: "", label: "Select a branch", disabled: true }]),
                           ...branches
-                            .filter((branch) => branch.name !== project.autoDeployBranch)
+                            .filter((branch) => branch.name !== project.desiredBranch)
                             .map((branch) => ({ value: branch.name, label: branch.name })),
                         ]}
                       />
@@ -710,7 +716,7 @@ export default function ProjectDetails() {
                         variant="outline"
                         size="icon-sm"
                         onClick={() => void loadBranches(true)}
-                        disabled={loadingBranches || !project.githubRepo || !!project.branchParentId}
+                        disabled={loadingBranches || !project.githubRepo}
                         title={branchRefreshTitle}
                         aria-label="Refresh branches"
                         aria-describedby="deploy-branch-refresh-status"
@@ -845,7 +851,7 @@ export default function ProjectDetails() {
             </div>
 
             <div className={styles.projectTabs}>
-              <Tabs value={tab} onValueChange={(next) => navigate(`/projects/${project.id}/${next}`)}>
+              <Tabs value={tab} onValueChange={(next) => navigate(`/instances/${project.id}/${next}`)}>
                 <TabsList variant="line" aria-label="Project sections">
                   {PROJECT_TABS.map(({ id, label }) => <TabsTrigger key={id} value={id}>{label}</TabsTrigger>)}
                 </TabsList>
@@ -968,17 +974,9 @@ export default function ProjectDetails() {
             {tab === "deploys" && (
               <>
               <nav aria-label="Deployment sections" className="form-actions mb-3">
-                {supportsBranches && <>
-                  <Button asChild variant={branchDeployments ? "outline" : "default"}>
-                    <Link to={`/projects/${project.id}/deploys`} aria-current={!branchDeployments ? "page" : undefined}>History</Link>
-                  </Button>
-                  <Button asChild variant={branchDeployments ? "default" : "outline"}>
-                    <Link to={`/projects/${project.id}/deploys?view=branches`} aria-current={branchDeployments ? "page" : undefined}>Branch deployments</Link>
-                  </Button>
-                </>}
-                <Button asChild variant="outline"><Link to={`/projects/${project.id}/environment`}><KeyRound size={13} />Review environment</Link></Button>
+                <Button asChild variant="outline"><Link to={`/instances/${project.id}/environment`}><KeyRound size={13} />Review environment</Link></Button>
               </nav>
-              {project.sourceType === "github" && project.githubRepo && !branchDeployments && (
+              {project.sourceType === "github" && project.githubRepo && (
                 <section className="card grid gap-2" aria-label="Automatic deployment source">
                   <Hint className="wrap-anywhere">{projectTriggerLabel(project)}{project.paused ? " · Project paused" : ""}</Hint>
                   <div className="form-actions">
@@ -987,7 +985,7 @@ export default function ProjectDetails() {
                   </div>
                 </section>
               )}
-              {branchDeployments ? <BranchDeploymentsTab key={project.id} project={project} domains={domains} /> : <>
+              <>
               {project.githubRepo && (
                 <ExpandableCard
                   icon={<GitBranch size={13} />}
@@ -997,7 +995,7 @@ export default function ProjectDetails() {
                   summary={(
                     <span className="mono" style={{ fontSize: 12 }}>
                       {project.githubRepo}
-                      {project.autoDeployBranch && ` · ${project.autoDeployBranch}`}
+                      {project.desiredBranch && ` · ${project.desiredBranch}`}
                       {project.lastCommitSha && ` @ ${project.lastCommitSha.slice(0, 7)}`}
                     </span>
                   )}
@@ -1019,7 +1017,7 @@ export default function ProjectDetails() {
                   {branchError && <div role="alert" className="alert alert-error">Could not refresh branches. {branchError}</div>}
                   <div className={styles.detailGrid}>
                     <DetailRow label="Repository" value={<a className="ext-link mono" href={`https://github.com/${project.githubRepo}`} target="_blank" rel="noopener noreferrer">{project.githubRepo} <ExternalLink size={10} /></a>} />
-                    <DetailRow label="Auto-deploy branch" value={project.autoDeployBranch ? <span className="mono">{project.autoDeployBranch}</span> : <span className="muted-text">Off</span>} />
+                    <DetailRow label="Auto-deploy branch" value={project.desiredBranch ? <span className="mono">{project.desiredBranch}</span> : <span className="muted-text">Off</span>} />
                     {project.lastCommitSha && (
                       <>
                         <DetailRow label="Last commit" value={<span className="mono" style={{ fontSize: "0.82em" }}>{project.lastCommitSha.slice(0, 7)}</span>} />
@@ -1038,11 +1036,11 @@ export default function ProjectDetails() {
                       <ul className={styles.historyList}>
                         {branches.map((b) => (
                           <li key={b.name}>
-                            <span className={cn("mono", styles.branchName, b.name === project.autoDeployBranch && styles.branchAuto)}>
+                            <span className={cn("mono", styles.branchName, b.name === project.desiredBranch && styles.branchAuto)}>
                               <GitCommit size={11} />
                               {b.name}
                             </span>
-                            {b.name === project.autoDeployBranch && <span className={styles.branchAutoTag}>auto-deploy</span>}
+                            {b.name === project.desiredBranch && <span className={styles.branchAutoTag}>auto-deploy</span>}
                             <span className={styles.historyMessage} title={b.commitMessage ?? undefined}>{b.commitMessage ?? ""}</span>
                             {b.commitAuthor && <span className={styles.historyMeta}>{b.commitAuthor}</span>}
                           </li>
@@ -1063,7 +1061,7 @@ export default function ProjectDetails() {
                 onRollback={(target) => void handleRollback(target)}
               />
 
-              </>}
+              </>
               </>
             )}
 
@@ -1078,7 +1076,6 @@ export default function ProjectDetails() {
               project={project}
               setProject={setProject}
               domains={domains}
-              credentials={credentials}
               branches={branches}
               loadingBranches={loadingBranches}
               branchError={branchError}

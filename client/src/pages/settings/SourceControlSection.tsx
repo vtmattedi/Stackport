@@ -16,7 +16,7 @@ const VIEWS = [
 
 export default function SourceControlSection() {
   const [params] = useSearchParams();
-  const projects = useSystemSelector((snapshot) => snapshot.projects);
+  const projects = useSystemSelector((snapshot) => snapshot.instances);
   const candidate = params.get("view");
   const view = VIEWS.find(({ value }) => value === candidate)?.value ?? "connection";
   const requestedProject = params.get("project") || undefined;
@@ -31,14 +31,14 @@ export default function SourceControlSection() {
       </nav>
       {requestedProject && (
         <section className="card grid gap-3" aria-labelledby="source-project-heading">
-          <h3 id="source-project-heading" className="card-title">{project?.name ?? "Project scope"}</h3>
+          <h3 id="source-project-heading" className="card-title">{project?.name ?? "Instance scope"}</h3>
           {project ? <>
             <Hint className="wrap-anywhere">{project.githubRepo ?? "Uploaded source"} · {projectTriggerLabel(project)}{project.paused ? " · Project paused" : ""}</Hint>
             <div className="form-actions">
-              <Button asChild variant="outline" size="sm"><Link to={"/projects/" + project.id + "/settings"}>Project source settings</Link></Button>
-              <Button asChild variant="outline" size="sm"><Link to={sourceControlPath(view)}>Clear project scope</Link></Button>
+              <Button asChild variant="outline" size="sm"><Link to={"/instances/" + project.id + "/settings"}>Instance source settings</Link></Button>
+              <Button asChild variant="outline" size="sm"><Link to={sourceControlPath(view)}>Clear instance scope</Link></Button>
             </div>
-          </> : <Hint>{projects ? <>The project is unavailable. <Link className="ext-link" to={sourceControlPath(view)}>Clear project scope</Link></> : "Loading project scope…"}</Hint>}
+          </> : <Hint>{projects ? <>The instance is unavailable. <Link className="ext-link" to={sourceControlPath(view)}>Clear instance scope</Link></> : "Loading instance scope…"}</Hint>}
         </section>
       )}
       {view === "connection" ? <GithubSection /> :

@@ -6,7 +6,7 @@ import { getNginxActiveStatusCached } from "../ingress/nginx/statusCache";
 import { getStorageState } from "../maintenance/storage/operations";
 import { labelIsTrue, parseLabels, parseNdjson } from "../observability/snapshots/system";
 import { expectedComposeProjectName } from "../projects/workspace";
-import { rowToProject, type ProjectRow } from "../projects/types";
+import { rowToInstance, type InstanceRow, INSTANCE_SELECT } from "../projects/types";
 import { evaluateAlerts } from "./alerts";
 import { containerCounts, deriveProjectState, healthOf, type ContainerFacts } from "./projectState";
 import { projectTraffic } from "./requestStats";
@@ -90,7 +90,7 @@ async function readContainers(): Promise<{ available: boolean; containers: Conta
 }
 
 /** The containers of one project: the Compose project named after its folder, or (older stacks) containers whose names start with it. */
-export function containersOf(project: { id: number; name: string; composeSlug: string | null }, containers: ContainerRow[]): ContainerRow[] {
+export function containersOf(project: { composeName: string }, containers: ContainerRow[]): ContainerRow[] {
   const expected = expectedComposeProjectName(project);
   return containers.filter((container) => container.composeProject === expected || container.name.startsWith(`${expected}-`) || container.name.startsWith(`${expected}_`));
 }
@@ -98,12 +98,12 @@ export function containersOf(project: { id: number; name: string; composeSlug: s
 /** Each project's latest deploy-kind action, so "its latest deploy failed" is one lookup. */
 function latestDeploys(): Map<number, { status: string; startedAt: string }> {
   const rows = getDatabase().prepare(`
-    SELECT a.project_id AS project_id, a.status AS status, a.started_at AS started_at
+    SELECT a.instance_id AS instance_id, a.status AS status, a.started_at AS started_at
     FROM actions a
-    WHERE a.kind IN (${DEPLOY_KINDS_SQL}) AND a.project_id IS NOT NULL
-      AND a.started_at = (SELECT MAX(b.started_at) FROM actions b WHERE b.project_id = a.project_id AND b.kind IN (${DEPLOY_KINDS_SQL}))
-  `).all() as { project_id: number; status: string; started_at: string }[];
-  return new Map(rows.map((row) => [row.project_id, { status: row.status, startedAt: row.started_at }]));
+    WHERE a.kind IN (${DEPLOY_KINDS_SQL}) AND a.instance_id IS NOT NULL
+      AND a.started_at = (SELECT MAX(b.started_at) FROM actions b WHERE b.instance_id = a.instance_id AND b.kind IN (${DEPLOY_KINDS_SQL}))
+  `).all() as { instance_id: number; status: string; started_at: string }[];
+  return new Map(rows.map((row) => [row.instance_id, { status: row.status, startedAt: row.started_at }]));
 }
 
 export interface CollectedState {
@@ -115,8 +115,8 @@ export interface CollectedState {
 }
 
 export async function collectStatus(now: number = Date.now()): Promise<CollectedState> {
-  const rows = getDatabase().prepare("SELECT * FROM projects ORDER BY name ASC").all() as ProjectRow[];
-  const projectRows = rows.map(rowToProject);
+  const rows = getDatabase().prepare(`${INSTANCE_SELECT} ORDER BY p.name ASC, i.id ASC`).all() as InstanceRow[];
+  const projectRows = rows.map(rowToInstance);
   const [docker, traffic, storage] = await Promise.all([readContainers(), projectTraffic(), getStorageState()]);
   const deploys = latestDeploys();
 

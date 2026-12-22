@@ -33,7 +33,7 @@ export function projectTcpOperationPending(projectId: number): boolean {
 
 interface TcpExposureRow {
   id: number;
-  project_id: number;
+  instance_id: number;
   public_port: number;
   service: string;
   container_port: number;
@@ -69,7 +69,7 @@ export class TcpExposureError extends Error {
 function fromRow(row: TcpExposureRow): TcpExposure {
   return {
     id: row.id,
-    projectId: row.project_id,
+    projectId: row.instance_id,
     publicPort: row.public_port,
     service: row.service,
     containerPort: row.container_port,
@@ -98,7 +98,7 @@ async function docker(args: string[], timeout = 30_000): Promise<string> {
 
 export function listTcpExposures(projectId: number): TcpExposure[] {
   const rows = getDatabase().prepare(
-    "SELECT * FROM tcp_exposures WHERE project_id = ? ORDER BY public_port ASC"
+    "SELECT * FROM tcp_exposures WHERE instance_id = ? ORDER BY public_port ASC"
   ).all(projectId) as TcpExposureRow[];
   return rows.map(fromRow);
 }
@@ -109,7 +109,7 @@ export function listAllTcpExposures(): TcpExposure[] {
 
 export function listTcpServiceNames(projectId: number): string[] {
   const rows = getDatabase().prepare(
-    "SELECT DISTINCT service FROM tcp_exposures WHERE project_id = ? ORDER BY service ASC"
+    "SELECT DISTINCT service FROM tcp_exposures WHERE instance_id = ? ORDER BY service ASC"
   ).all(projectId) as { service: string }[];
   return rows.map((row) => row.service);
 }
@@ -121,7 +121,7 @@ export function insertTcpExposure(projectId: number, publicPort: number, service
     return db.transaction(() => {
       const address = allocateProxyAddress(proxyProtocol, addressPool);
       const result = db.prepare(
-        "INSERT INTO tcp_exposures (project_id, public_port, service, container_port, created_at, updated_at, proxy_protocol, proxy_address) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+        "INSERT INTO tcp_exposures (instance_id, public_port, service, container_port, created_at, updated_at, proxy_protocol, proxy_address) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
       ).run(projectId, publicPort, service, containerPort, now, now, proxyProtocol, address);
       return fromRow(db.prepare("SELECT * FROM tcp_exposures WHERE id = ?").get(result.lastInsertRowid) as TcpExposureRow);
     }).immediate();
@@ -142,13 +142,13 @@ function allocateProxyAddress(protocol: ProxyProtocol, addresses: string[]): str
 }
 
 export function projectUsesProxyProtocol(projectId: number): boolean {
-  return !!getDatabase().prepare("SELECT 1 FROM tcp_exposures WHERE project_id = ? AND (proxy_protocol <> 'off' OR pending_spec IS NOT NULL)").get(projectId);
+  return !!getDatabase().prepare("SELECT 1 FROM tcp_exposures WHERE instance_id = ? AND (proxy_protocol <> 'off' OR pending_spec IS NOT NULL)").get(projectId);
 }
 
 export async function reservedProxyAddresses(projectId: number): Promise<string[]> {
   if (!isIngressIsolated(projectId)) throw new TcpExposureError(409, "Enable project ingress isolation before enabling PROXY protocol.");
   const db = getDatabase();
-  if (!db.prepare("SELECT 1 FROM projects WHERE id = ? AND compose_policy_enforced = 1 AND COALESCE(network_group, '') = ''").get(projectId)) {
+  if (!db.prepare("SELECT 1 FROM project_instances i JOIN projects p ON p.id = i.project_id WHERE i.id = ? AND p.compose_policy_enforced = 1 AND COALESCE(i.network_group, '') = ''").get(projectId)) {
     throw new TcpExposureError(409, "Enable Compose policy enforcement and leave the network group before enabling PROXY protocol.");
   }
   const network = JSON.parse(await docker(["network", "inspect", "--format", "{{json .}}", isolatedNetworkName(projectId)])) as {
@@ -290,7 +290,7 @@ async function verifyProxyBoundary(exposure: TcpExposure): Promise<void> {
   const pool = await reservedProxyAddresses(exposure.projectId);
   if (!exposure.proxyAddress || !pool.includes(exposure.proxyAddress)) throw new TcpExposureError(409, "Reserved proxy address no longer matches the ingress network.");
   const endpoints = JSON.parse(await docker(["network", "inspect", "--format", "{{json .Containers}}", proxyNetwork(exposure)])) as Record<string, { Name: string }> | null;
-  const project = getDatabase().prepare("SELECT id, name, compose_slug FROM projects WHERE id = ?").get(exposure.projectId) as { id: number; name: string; compose_slug: string | null };
+  const project = getDatabase().prepare("SELECT compose_name FROM project_instances WHERE id = ?").get(exposure.projectId) as { compose_name: string };
   const composeProject = expectedComposeProjectName(project);
   const proxyNames = new Set(listTcpExposures(exposure.projectId).map(({ id }) => containerName(id)));
   for (const [id, peer] of Object.entries(endpoints ?? {})) {
@@ -381,12 +381,12 @@ export async function updateTcpExposure(current: TcpExposure, service: string, c
 }
 
 export async function deleteTcpExposure(projectId: number, exposureId: number): Promise<boolean> {
-  const row = getDatabase().prepare("SELECT * FROM tcp_exposures WHERE id = ? AND project_id = ?")
+  const row = getDatabase().prepare("SELECT * FROM tcp_exposures WHERE id = ? AND instance_id = ?")
     .get(exposureId, projectId) as TcpExposureRow | undefined;
   if (!row) return false;
   if (row.pending_spec) throw new TcpExposureError(409, "This TCP exposure has an update pending.");
   await removeProxyContainer(exposureId);
-  getDatabase().prepare("DELETE FROM tcp_exposures WHERE id = ? AND project_id = ?").run(exposureId, projectId);
+  getDatabase().prepare("DELETE FROM tcp_exposures WHERE id = ? AND instance_id = ?").run(exposureId, projectId);
   return true;
 }
 

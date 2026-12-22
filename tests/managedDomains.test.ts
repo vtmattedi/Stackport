@@ -4,8 +4,8 @@ import type { AddressInfo } from "net";
 import type { Server } from "http";
 import { getDatabase, initializeDatabase } from "../src/config/database";
 import { issueAuthToken } from "../src/modules/identity/sessions";
-import { createProject } from "../src/modules/projects/operations";
-import { rowToProject } from "../src/modules/projects/types";
+import { createProject } from "./helpers/instances";
+import { rowToInstance } from "../src/modules/projects/types";
 import { addProjectDomain, listProjectDomains, ProjectDomainError } from "../src/modules/ingress/domains";
 import {
   addManagedDomain, addManagedProjectDomain, adoptHostnames, getDefaultManagedDomain, getManagedDomain, hostnameFor, listManagedDomains, removeManagedDomain,
@@ -223,7 +223,7 @@ test("the certificate covers both names: www for a bare domain, the bare domain 
 
 test("nginx: canonical apex has www redirecting to it; canonical www has the bare domain redirecting to www, and neither name is served twice", async () => {
   const { generateNginxConfig } = await import("../src/modules/ingress/nginx/configWriter");
-  const render = async (): Promise<string> => generateNginxConfig((getDatabase().prepare("SELECT * FROM projects ORDER BY id").all() as Parameters<typeof rowToProject>[0][]).map(rowToProject));
+  const render = async (): Promise<string> => generateNginxConfig((getDatabase().prepare("SELECT * FROM project_instances ORDER BY id").all() as Parameters<typeof rowToInstance>[0][]).map(rowToInstance));
   const serverNames = (config: string): string[] => [...config.matchAll(/server_name ([^;]+);/g)].map((m) => m[1].trim());
 
   reset();
@@ -294,7 +294,7 @@ test("over HTTP a hostname's base domain and label are checked before its route,
   const domain = ((await (await call("POST", "/domains", { name: "example.com" })).json()) as { domain: { id: number } }).domain;
   const { id: projectId } = createProject({ name: "http-host", sourceType: "upload" });
   const label = async (body: Record<string, unknown>): Promise<{ status: number; error: string }> => {
-    const res = await call("POST", `/projects/${projectId}/domains`, body);
+    const res = await call("POST", `/instances/${projectId}/domains`, body);
     return { status: res.status, error: ((await res.json()) as { error: string }).error };
   };
   assert.match((await label({ managedDomainId: domain.id, label: "a.b" })).error, /Dots are not allowed/);

@@ -33,7 +33,7 @@ export interface ProjectEnvFile {
 
 export interface ProjectEnvFileRow {
   id: number;
-  project_id: number;
+  instance_id: number;
   relative_path: string;
   /** Plain values, from before they were encrypted. New rows hold '[]' here. */
   variables_json: string;
@@ -108,7 +108,7 @@ function rowToEnvFile(row: ProjectEnvFileRow): ProjectEnvFile {
 
   return {
     id: row.id,
-    projectId: row.project_id,
+    projectId: row.instance_id,
     relativePath: row.relative_path,
     variables,
     unreadable: read === null,
@@ -118,10 +118,10 @@ function rowToEnvFile(row: ProjectEnvFileRow): ProjectEnvFile {
 }
 
 /** Shared deployments read the primary project's current values at deploy time. */
-export function projectEnvOwner(projectId: number): number {
-  const row = getDatabase().prepare("SELECT branch_parent_id FROM projects WHERE id = ? AND branch_share_env = 1")
-    .get(projectId) as { branch_parent_id: number | null } | undefined;
-  return row?.branch_parent_id ?? projectId;
+export function projectEnvOwner(instanceId: number): number {
+  const row = getDatabase().prepare(`SELECT p.primary_instance_id AS owner FROM project_instances i JOIN projects p ON p.id = i.project_id
+    WHERE i.id = ? AND i.env_mode = 'shared_primary'`).get(instanceId) as { owner: number | null } | undefined;
+  return row?.owner ?? instanceId;
 }
 
 export class SharedProjectEnvError extends Error {
@@ -134,7 +134,7 @@ function requireOwnEnvFiles(projectId: number): void {
 
 export function listProjectEnvFiles(projectId: number): ProjectEnvFile[] {
   const rows = getDatabase()
-    .prepare("SELECT * FROM project_env_files WHERE project_id = ? ORDER BY relative_path ASC")
+    .prepare("SELECT * FROM project_env_files WHERE instance_id = ? ORDER BY relative_path ASC")
     .all(projectEnvOwner(projectId)) as ProjectEnvFileRow[];
   return rows.map(rowToEnvFile);
 }
@@ -145,7 +145,7 @@ export function createProjectEnvFile(projectId: number, relativePath: string, va
   const sealed = sealEnvVariables(variables);
   const result = getDatabase()
     .prepare(
-      "INSERT INTO project_env_files (project_id, relative_path, variables_json, variables_enc, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)"
+      "INSERT INTO project_env_files (instance_id, relative_path, variables_json, variables_enc, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)"
     )
     .run(projectId, relativePath, sealed.json, sealed.enc, now, now);
   const row = getDatabase()
@@ -158,14 +158,14 @@ export function updateProjectEnvFile(id: number, projectId: number, relativePath
   const db = getDatabase();
   return db.transaction(() => {
     requireOwnEnvFiles(projectId);
-    const existing = db.prepare("SELECT * FROM project_env_files WHERE id = ? AND project_id = ?").get(id, projectId) as ProjectEnvFileRow | undefined;
+    const existing = db.prepare("SELECT * FROM project_env_files WHERE id = ? AND instance_id = ?").get(id, projectId) as ProjectEnvFileRow | undefined;
     if (!existing) return null;
     // Saving over unreadable values would destroy them for good.
     const previous = tryReadEnvVariables(existing);
     if (!previous) throw new EnvFileUnreadableError(existing.relative_path);
     const now = new Date().toISOString();
     const sealed = sealEnvVariables(variables);
-    const row = db.prepare("UPDATE project_env_files SET relative_path = ?, variables_json = ?, variables_enc = ?, updated_at = ? WHERE id = ? AND project_id = ? RETURNING *")
+    const row = db.prepare("UPDATE project_env_files SET relative_path = ?, variables_json = ?, variables_enc = ?, updated_at = ? WHERE id = ? AND instance_id = ? RETURNING *")
       .get(relativePath, sealed.json, sealed.enc, now, id, projectId) as ProjectEnvFileRow;
     if (existing.relative_path !== relativePath) rememberEnvRemoval(projectId, existing.relative_path, previous);
     return rowToEnvFile(row);
@@ -177,7 +177,7 @@ export function patchProjectEnvFile(projectId: number, relativePath: string, cha
   const db = getDatabase();
   db.transaction(() => {
     requireOwnEnvFiles(projectId);
-    const existing = db.prepare("SELECT * FROM project_env_files WHERE project_id = ? AND relative_path = ?")
+    const existing = db.prepare("SELECT * FROM project_env_files WHERE instance_id = ? AND relative_path = ?")
       .get(projectId, relativePath) as ProjectEnvFileRow | undefined;
     if (!existing) {
       if (changes.length > 0) createProjectEnvFile(projectId, relativePath, changes);
@@ -196,7 +196,7 @@ export function deleteProjectEnvFile(id: number, projectId: number): boolean {
   const db = getDatabase();
   return db.transaction(() => {
     requireOwnEnvFiles(projectId);
-    const file = db.prepare("DELETE FROM project_env_files WHERE id = ? AND project_id = ? RETURNING *")
+    const file = db.prepare("DELETE FROM project_env_files WHERE id = ? AND instance_id = ? RETURNING *")
       .get(id, projectId) as ProjectEnvFileRow | undefined;
     if (!file) return false;
     rememberEnvRemoval(projectId, file.relative_path, tryReadEnvVariables(file));
@@ -205,12 +205,12 @@ export function deleteProjectEnvFile(id: number, projectId: number): boolean {
 }
 
 function rememberEnvRemoval(projectId: number, relativePath: string, variables: EnvVariable[] | null): void {
-  getDatabase().prepare("INSERT OR REPLACE INTO project_env_removals (project_id, relative_path, fingerprint) VALUES (?, ?, ?)")
+  getDatabase().prepare("INSERT OR REPLACE INTO project_env_removals (instance_id, relative_path, fingerprint) VALUES (?, ?, ?)")
     .run(projectId, relativePath, variables ? envFileFingerprint(renderEnvFile(variables)) : null);
 }
 
 export function pendingEnvRemovals(projectId: number): { id: number; relativePath: string; fingerprint: string | null }[] {
-  return getDatabase().prepare("SELECT id, relative_path AS relativePath, fingerprint FROM project_env_removals WHERE project_id = ?")
+  return getDatabase().prepare("SELECT id, relative_path AS relativePath, fingerprint FROM project_env_removals WHERE instance_id = ?")
     .all(projectId) as { id: number; relativePath: string; fingerprint: string | null }[];
 }
 

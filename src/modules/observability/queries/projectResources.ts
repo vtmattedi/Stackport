@@ -1,3 +1,4 @@
+import { INSTANCE_NAMES_SQL } from "../../projects/types";
 /* eslint-disable security/detect-object-injection -- array indexes and positions from a Map of known buckets. */
 import { getDatabase } from "../../../config/database";
 import type { ProjectMemoryDenominators } from "../samplers/projects";
@@ -74,7 +75,7 @@ function buildProjectResourceSnapshot(projectId: number, hours = 24) {
   const clamped = clampHours(hours);
 
   const latest = db
-    .prepare("SELECT * FROM project_resource_samples WHERE project_id = ? ORDER BY sampled_at DESC LIMIT 1")
+    .prepare("SELECT * FROM project_resource_samples WHERE instance_id = ? ORDER BY sampled_at DESC LIMIT 1")
     .get(projectId) as SampleRow | undefined;
 
   const history = db.prepare(`
@@ -89,18 +90,18 @@ function buildProjectResourceSnapshot(projectId: number, hours = 24) {
       SUM(net_rx_mb) AS net_rx_sum,
       SUM(net_tx_mb) AS net_tx_sum
     FROM project_resource_samples
-    WHERE project_id = ? AND datetime(sampled_at) >= datetime('now', ?)
+    WHERE instance_id = ? AND datetime(sampled_at) >= datetime('now', ?)
     GROUP BY bucket
     ORDER BY bucket ASC
   `).all(projectId, `-${clamped} hours`) as BucketRow[];
 
   const latestFolderSize = db
-    .prepare("SELECT * FROM project_folder_size_samples WHERE project_id = ? ORDER BY sampled_at DESC LIMIT 1")
+    .prepare("SELECT * FROM project_folder_size_samples WHERE instance_id = ? ORDER BY sampled_at DESC LIMIT 1")
     .get(projectId) as FolderSizeRow | undefined;
 
   const folderSizeHistory = db.prepare(`
     SELECT size_bytes, sampled_at FROM project_folder_size_samples
-    WHERE project_id = ? AND datetime(sampled_at) >= datetime('now', ?)
+    WHERE instance_id = ? AND datetime(sampled_at) >= datetime('now', ?)
     ORDER BY sampled_at ASC
   `).all(projectId, `-${clamped} hours`) as FolderSizeRow[];
 
@@ -147,16 +148,16 @@ export interface ProjectResourceSummaryItem extends ProjectMemoryDenominators {
 export function getProjectResourcesSummary(hours = 24): ProjectResourceSummaryItem[] {
   const db = getDatabase();
   const clamped = clampHours(hours);
-  const projects = db.prepare("SELECT id, name FROM projects ORDER BY name ASC").all() as { id: number; name: string }[];
+  const projects = db.prepare(`${INSTANCE_NAMES_SQL} ORDER BY name ASC`).all() as { id: number; name: string }[];
 
   const latestStmt = db.prepare(
-    "SELECT * FROM project_resource_samples WHERE project_id = ? ORDER BY sampled_at DESC LIMIT 1"
+    "SELECT * FROM project_resource_samples WHERE instance_id = ? ORDER BY sampled_at DESC LIMIT 1"
   );
   const netSumStmt = db.prepare(
-    "SELECT SUM(net_rx_mb) AS net_rx_sum, SUM(net_tx_mb) AS net_tx_sum FROM project_resource_samples WHERE project_id = ? AND datetime(sampled_at) >= datetime('now', ?)"
+    "SELECT SUM(net_rx_mb) AS net_rx_sum, SUM(net_tx_mb) AS net_tx_sum FROM project_resource_samples WHERE instance_id = ? AND datetime(sampled_at) >= datetime('now', ?)"
   );
   const diskStmt = db.prepare(
-    "SELECT size_bytes FROM project_folder_size_samples WHERE project_id = ? ORDER BY sampled_at DESC LIMIT 1"
+    "SELECT size_bytes FROM project_folder_size_samples WHERE instance_id = ? ORDER BY sampled_at DESC LIMIT 1"
   );
 
   return projects.map((project) => {
@@ -229,10 +230,10 @@ function bucketKey(epochSeconds: number, granularity: ResourceGranularity): stri
 function resolveTimeseriesProjects(projectIds: number[] | null): { id: number; name: string }[] {
   const db = getDatabase();
   if (!projectIds || projectIds.length === 0) {
-    return db.prepare("SELECT id, name FROM projects ORDER BY name ASC").all() as { id: number; name: string }[];
+    return db.prepare(`${INSTANCE_NAMES_SQL} ORDER BY name ASC`).all() as { id: number; name: string }[];
   }
   const placeholders = projectIds.map(() => "?").join(",");
-  return db.prepare(`SELECT id, name FROM projects WHERE id IN (${placeholders}) ORDER BY name ASC`).all(...projectIds) as { id: number; name: string }[];
+  return db.prepare(`${INSTANCE_NAMES_SQL} WHERE i.id IN (${placeholders}) ORDER BY name ASC`).all(...projectIds) as { id: number; name: string }[];
 }
 
 // Per-project bucketed series for the Metrics page's stacked area chart. cpu/mem/net
@@ -255,10 +256,10 @@ export function getProjectResourcesTimeseries(
 
   if (metric === "disk") {
     const historyStmt = db.prepare(
-      "SELECT size_bytes, sampled_at FROM project_folder_size_samples WHERE project_id = ? AND datetime(sampled_at) >= datetime('now', ?) ORDER BY sampled_at ASC"
+      "SELECT size_bytes, sampled_at FROM project_folder_size_samples WHERE instance_id = ? AND datetime(sampled_at) >= datetime('now', ?) ORDER BY sampled_at ASC"
     );
     const seedStmt = db.prepare(
-      "SELECT size_bytes FROM project_folder_size_samples WHERE project_id = ? AND datetime(sampled_at) < datetime('now', ?) ORDER BY sampled_at DESC LIMIT 1"
+      "SELECT size_bytes FROM project_folder_size_samples WHERE instance_id = ? AND datetime(sampled_at) < datetime('now', ?) ORDER BY sampled_at DESC LIMIT 1"
     );
 
     const series = projects.map((project) => {
@@ -302,7 +303,7 @@ export function getProjectResourcesTimeseries(
       ${bucketExpr} AS bucket,
       ${columnExpr} AS value
     FROM project_resource_samples
-    WHERE project_id = ? AND datetime(sampled_at) >= datetime('now', ?)
+    WHERE instance_id = ? AND datetime(sampled_at) >= datetime('now', ?)
     GROUP BY bucket
     ORDER BY bucket ASC
   `);

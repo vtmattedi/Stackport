@@ -20,7 +20,8 @@ import {
   XCircle,
 } from "lucide-react";
 import { api, ApiError } from "../../api/client";
-import type { ComposeEnvFileRef, Credential, DeployTrigger, GitHubBranch, ManagedDomain, Project, ProjectEnvFile } from "../../api/types";
+import type { ComposeEnvFileRef, Credential, DeployTrigger, GitHubBranch, ManagedDomain, Instance, ProjectEnvFile, ProjectView } from "../../api/types";
+import { saveInstanceSettings } from "../../lib/saveOrganization";
 import { useSystem } from "../../context/SystemContext";
 import { useRunningActionRecords, waitForActionResult } from "../../context/ActionTracker";
 import { useActionOutput } from "../../hooks/useActionOutput";
@@ -87,7 +88,7 @@ interface WizardState {
   appRepo: { installationId: number; repositoryId: number } | null;
   composeUpload: File | null;
   supportFiles: SupportFile[];
-  project: Project | null;
+  project: Instance | null;
   fetchStatus: StageStatus;
   fetchLog: string;
   branches: GitHubBranch[];
@@ -156,11 +157,11 @@ const INITIAL: WizardState = {
 type Patch = Partial<WizardState> | ((state: WizardState) => Partial<WizardState>);
 type SavedConfiguration = Pick<WizardState, "branch" | "composeFile" | "trigger" | "domainLabel" | "domainBaseId" | "ingress" | "useSsl">;
 
-function draftKey(project: Project) {
+function draftKey(project: Instance) {
   return `project-setup:${project.id}:${project.createdAt}`;
 }
 
-function readDraftConfiguration(project: Project): Partial<SavedConfiguration> {
+function readDraftConfiguration(project: Instance): Partial<SavedConfiguration> {
   try {
     const raw = sessionStorage.getItem(draftKey(project));
     const draft: SavedConfiguration | null = raw ? JSON.parse(raw) : null;
@@ -254,10 +255,10 @@ function Section({ title, icon, aside, children }: { title: string; icon: ReactN
 }
 
 interface NewProjectWizardProps {
-  projects: Project[];
+  projects: ProjectView[];
   credentials: Credential[];
   /** An existing project whose setup was left unfinished; the wizard picks it up where it stopped. */
-  resumeProject?: Project | null;
+  resumeProject?: Instance | null;
   onClose: () => void;
 }
 
@@ -320,7 +321,7 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
 
   const busy = savingOrganization || state.fetchStatus === "running" || state.loadingBranches || Object.values(state.steps).includes("running");
   const isGithub = source === "github";
-  const organization = project && !project.branchParentId ? organizationPatch(project, state.groupName, state.classification) : {};
+  const organization = project ? organizationPatch(project, state.groupName, state.classification) : {};
   const organizationChanged = Object.keys(organization).length > 0;
 
   async function saveOrganization(event: React.FormEvent) {
@@ -329,7 +330,7 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
     setSavingOrganization(true);
     setOrganizationFeedback(null);
     try {
-      const updated = await api.updateProject(project.id, organization);
+      const updated = await saveInstanceSettings(project, organization);
       set({ project: updated, groupName: updated.groupName ?? "", classification: classificationDraft(updated.classification) });
       setOrganizationFeedback({ error: false, message: "Organization saved." });
       refreshProjects();
@@ -395,15 +396,17 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
     try {
       if (!target) {
         const common = { name: state.name.trim(), groupName: state.groupName.trim() || null, classification: classificationValue(state.classification), deferDefaultHostname: true };
-        target = await api.createProject(source === "upload"
+        const created = await api.createProject(source === "upload"
           ? { ...common, sourceType: "upload" }
           : state.authMode === "app" && state.appRepo
             ? { ...common, githubApp: state.appRepo }
             : { ...common, githubRepo: state.repo.trim(), githubCredentialId: state.credentialId ?? undefined });
+        target = created.instances.find((instance) => instance.isPrimary) ?? created.instances[0];
         refreshProjects();
       } else if (isGithub && target.githubAuthMode !== "app" && (target.githubRepo !== state.repo.trim() || target.githubCredentialId !== state.credentialId)) {
         // A failed clone is usually a typo in the repo or the wrong token: let a retry fix both.
-        target = await api.updateProject(target.id, { githubRepo: state.repo.trim(), githubCredentialId: state.credentialId });
+        await api.updateProject(target.projectId, { githubRepo: state.repo.trim(), githubCredentialId: state.credentialId });
+        target = await api.getInstance(target.id);
       }
       if (runIdRef.current !== runId) return;
       set({ project: target });
@@ -421,7 +424,7 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
     await enterConfigure(target.id, source);
   }
 
-  async function fetchFromGithub(target: Project, runId: number): Promise<boolean> {
+  async function fetchFromGithub(target: Instance, runId: number): Promise<boolean> {
     set({ fetchLog: "Cloning repository...\n" });
     const final = await startProjectAction(target.id, "pull");
     if (runIdRef.current !== runId) return false;
@@ -433,7 +436,7 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
     return true;
   }
 
-  async function stageUpload(target: Project, runId: number): Promise<boolean> {
+  async function stageUpload(target: Instance, runId: number): Promise<boolean> {
     set({ fetchLog: "Uploading files...\n" });
     try {
       const supportFiles = state.supportFiles
@@ -463,16 +466,16 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
 
   async function enterConfigure(projectId: number, projectSource: Source) {
     const [fresh, envFiles, branchData, system, webhook] = await Promise.all([
-      api.getProject(projectId),
+      api.getInstance(projectId),
       api.listProjectEnvFiles(projectId).catch(() => [] as ProjectEnvFile[]),
       projectSource === "github"
-        ? api.getProjectBranches(projectId).catch((err: unknown) => ({ branches: [] as GitHubBranch[], autoDeployBranch: null, error: errorMessage(err, "Couldn't list branches") }))
-        : Promise.resolve({ branches: [] as GitHubBranch[], autoDeployBranch: null }),
+        ? api.getProjectBranches(projectId).catch((err: unknown) => ({ branches: [] as GitHubBranch[], desiredBranch: null, error: errorMessage(err, "Couldn't list branches") }))
+        : Promise.resolve({ branches: [] as GitHubBranch[], desiredBranch: null }),
       api.getSystem().catch(() => null),
       projectSource === "github" ? api.getProjectWebhook(projectId).catch(() => null) : Promise.resolve(null),
     ]).catch((err: unknown) => {
       set({ error: errorMessage(err, "Failed to load the project") });
-      return [null, [], { branches: [], autoDeployBranch: null }, null, null] as const;
+      return [null, [], { branches: [], desiredBranch: null }, null, null] as const;
     });
     if (!fresh) return;
     const draft = resumeProject ? readDraftConfiguration(fresh) : {};
@@ -482,7 +485,7 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
     const preferredCompose = draft.composeFile && fresh.availableComposeFiles.includes(draft.composeFile)
       ? draft.composeFile : fresh.composeFile ?? fresh.availableComposeFiles[0] ?? "";
     // Without a branch list (rate limit, token scope) fall back to a typed name; "main" is the common default.
-    const branch = fresh.autoDeployBranch ?? branchData.autoDeployBranch ?? (projectSource === "github" ? "main" : "");
+    const branch = fresh.desiredBranch ?? branchData.desiredBranch ?? (projectSource === "github" ? "main" : "");
     set({
       stage: "configure",
       project: fresh,
@@ -539,7 +542,7 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
       set({ branch: previous, loadingBranches: false, error: `Couldn't check out ${branch}.` });
       return;
     }
-    const fresh = await api.getProject(project.id).catch(() => project);
+    const fresh = await api.getInstance(project.id).catch(() => project);
     const composeFile = fresh.availableComposeFiles.includes(state.composeFile) ? state.composeFile : fresh.composeFile ?? fresh.availableComposeFiles[0] ?? "";
     set({ project: fresh, composeFile, checkedOutBranch: branch, loadingBranches: false });
     void loadEnvRefs(fresh.id, composeFile || undefined);
@@ -607,7 +610,7 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
     notify.success(`${current.name} is deployed.`);
   }
 
-  async function runDeployStep(id: DeployStepId, current: Project): Promise<{ ok: boolean; project?: Project; log?: string; error?: string }> {
+  async function runDeployStep(id: DeployStepId, current: Instance): Promise<{ ok: boolean; project?: Instance; log?: string; error?: string }> {
     switch (id) {
       case "checkout": {
         set((s) => ({ deployLog: `${s.deployLog}$ checkout ${state.branch || "default branch"}\n` }));
@@ -616,8 +619,8 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
       }
       case "settings": {
         let updated = current;
-        const patch = current.branchParentId ? {} : organizationPatch(current, state.groupName, state.classification);
-        if (isGithub || Object.keys(patch).length) updated = await api.updateProject(current.id, { ...patch, ...(isGithub ? { autoDeployBranch: state.branch || null } : {}) });
+        const patch = organizationPatch(current, state.groupName, state.classification);
+        if (isGithub || Object.keys(patch).length) updated = await saveInstanceSettings(current, patch, isGithub ? { desiredBranch: state.branch || null } : {});
         if (state.composeFile && state.composeFile !== updated.composeFile) updated = await api.setProjectComposeFile(current.id, state.composeFile);
         set({ project: updated });
         return { ok: true, project: updated, log: "Settings saved." };
@@ -654,7 +657,7 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
       }
       case "finish": {
         await api.finishProjectImport(current.id);
-        const fresh = await api.getProject(current.id);
+        const fresh = await api.getInstance(current.id);
         if (!isGithub || state.trigger === fresh.deployTrigger) return { ok: true, project: fresh };
         const result = await api.setDeployTrigger(current.id, state.trigger);
         const warning = result.installError ?? result.warning;
@@ -690,7 +693,7 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
     onClose();
   }
 
-  async function discardProject(target: Project, stopFirst: boolean) {
+  async function discardProject(target: Instance, stopFirst: boolean) {
     if (stopFirst) {
       const stopped = await startProjectAction(target.id, "stop");
       if (!stopped?.ok) {
@@ -707,7 +710,7 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
     }
   }
 
-  function clearDraft(target: Project) {
+  function clearDraft(target: Instance) {
     try { sessionStorage.removeItem(draftKey(target)); } catch { /* Browser storage is optional. */ }
   }
 
@@ -720,7 +723,7 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
   function openProject() {
     if (!project) return;
     onClose();
-    navigate(`/projects/${project.id}`);
+    navigate(`/instances/${project.id}`);
   }
 
   // ── Render ────────────────────────────────────────────────────────────────
@@ -969,7 +972,7 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
                 )}
               </Section>
 
-              {!project.branchParentId && <details className={styles.organize} onInvalidCapture={(event) => { event.currentTarget.open = true; }}>
+              <details className={styles.organize} onInvalidCapture={(event) => { event.currentTarget.open = true; }}>
                 <summary>Organization <span className="muted-text">(optional)</span></summary>
                 <form ref={organizationForm} className="grid gap-3 pt-3" onSubmit={(event) => void saveOrganization(event)}>
                   <ProjectOrganizationFields group={state.groupName} onGroupChange={(groupName) => set({ groupName })}
@@ -980,7 +983,7 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
                   {organizationFeedback && <p className={organizationFeedback.error ? "text-sm text-destructive" : "muted-text"}
                     role={organizationFeedback.error ? "alert" : "status"}>{organizationFeedback.message}</p>}
                 </form>
-              </details>}
+              </details>
 
               <Section
                 title="Environment"

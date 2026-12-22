@@ -17,6 +17,7 @@ import { SystemProvider } from "./context/SystemContext";
 const Logs = lazy(() => import("./pages/Logs"));
 const Home = lazy(() => import("./pages/Home"));
 const Projects = lazy(() => import("./pages/Projects"));
+const ProjectPage = lazy(() => import("./pages/ProjectPage"));
 const ProjectDetails = lazy(() => import("./pages/ProjectDetails"));
 const Credentials = lazy(() => import("./pages/Credentials"));
 const System = lazy(() => import("./pages/System"));
@@ -95,7 +96,8 @@ export default function App() {
             <Route path="/logs" element={<Logs />} />
             <Route path="/home" element={<Home />} />
             <Route path="/projects" element={<Projects />} />
-            <Route path="/projects/:id/:tab?" element={<ProjectDetails />} />
+            <Route path="/projects/:id/:tab?" element={<ProjectPage />} />
+            <Route path="/instances/:id/:tab?" element={<ProjectDetails />} />
             <Route path="/fleet" element={<FleetPage />} />
             <Route path="/peers/:peerId" element={<PeerLayout />}>
               <Route index element={<PeerProjects />} />

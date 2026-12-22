@@ -1,3 +1,4 @@
+import { legacyProjectInsert } from "./helpers/instances";
 import { after, afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -26,7 +27,7 @@ afterEach(() => closeDatabase());
 after(() => closeDatabase());
 
 function project(name: string): number {
-  return Number(db.prepare("INSERT INTO projects (name, source_type) VALUES (?, 'github')").run(name).lastInsertRowid);
+  return Number(legacyProjectInsert(db, "INSERT INTO projects (name, source_type) VALUES (?, 'github')").run(name).lastInsertRowid);
 }
 const withPassphrase = () => saveBackupSettings(db, backupSettingsInput.parse({ passphrase }), Date.now());
 const daily = { enabled: true, timeUtc: "04:30", weekday: null, keepCount: 2 };
@@ -62,7 +63,7 @@ test("a due project schedule queues one run at a time, advances its slot, and wa
 
   const run = queueDueProjectBackup(db, due + 1);
   assert.ok(run);
-  assert.equal(run.project_id, first);
+  assert.equal(run.instance_id, first);
   assert.equal(run.scheduled_for, due);
   assert.equal(run.upload_state, "disabled", "no offsite destination is configured");
   assert.equal(projectBackupSchedule(db, first).nextRun, due + 86_400_000);
@@ -70,7 +71,7 @@ test("a due project schedule queues one run at a time, advances its slot, and wa
   assert.throws(() => queueProjectBackupNow(db, second, due + 2), /Another project backup/);
 
   db.prepare("UPDATE project_backup_runs SET archive_state = 'done' WHERE id = ?").run(run.id);
-  assert.equal(queueDueProjectBackup(db, due + 3)?.project_id, second, "the other due project follows");
+  assert.equal(queueDueProjectBackup(db, due + 3)?.instance_id, second, "the other due project follows");
 });
 
 test("changing a schedule cancels its queued automatic run, and deleting the project keeps its runs", () => {

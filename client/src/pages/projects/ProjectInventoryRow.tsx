@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import { GitBranch, Loader, RefreshCw, Settings2, Star, Upload } from "lucide-react";
-import type { Credential, Project } from "../../api/types";
+import type { Credential, Instance } from "../../api/types";
+import type { ProjectInventoryItem } from "../../lib/projectInventory";
 import { Button } from "../../components/ui/button";
 import { Checkbox } from "../../components/ui/checkbox";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../components/ui/tooltip";
@@ -8,7 +9,7 @@ import { TimeAgo } from "../../components/TimeAgo";
 import { ProjectOrganizationMeta } from "../../components/ProjectOrganizationMeta";
 import type { HomeProject } from "../../lib/homeStatus";
 import type { GroupBy } from "../../lib/projectOrganization";
-import { explainProjectStatus, projectStatusLabel, type ProjectStatusKind } from "../../lib/projectStatus";
+import { aggregateStatus, explainProjectStatus, projectStatusLabel, type ProjectStatusKind } from "../../lib/projectStatus";
 import { cn } from "../../lib/utils";
 import styles from "../Projects.module.scss";
 
@@ -35,7 +36,7 @@ function StatusPill({ status, reason }: { status: ProjectStatusKind; reason: str
   );
 }
 
-function githubTokenLabel(project: Project, githubCredentials: Credential[]): string {
+function githubTokenLabel(project: Pick<ProjectInventoryItem, "githubCredentialId">, githubCredentials: Credential[]): string {
   if (project.githubCredentialId) {
     const credential = githubCredentials.find((item) => item.id === project.githubCredentialId);
     return credential ? `GitHub token: ${credential.alias}` : `GitHub token: #${project.githubCredentialId}`;
@@ -44,64 +45,78 @@ function githubTokenLabel(project: Project, githubCredentials: Credential[]): st
   return defaultCredential ? `GitHub token: ${defaultCredential.alias} (default)` : "No GitHub token selected";
 }
 
-export function ProjectInventoryRow({ project: p, observed, groupBy, githubCredentials, favoriteBusy, deployBusy, onFavorite, onDeploy, onResume, selection }: {
-  project: Project;
-  observed?: HomeProject;
+export function ProjectInventoryRow({ project: item, observed, groupBy, githubCredentials, favoriteBusy, deployBusy, onFavorite, onDeploy, onResume, selection }: {
+  project: ProjectInventoryItem;
+  /** Observed state of each instance, by instance ID. */
+  observed: ReadonlyMap<number, HomeProject>;
   groupBy: GroupBy;
   githubCredentials: Credential[];
   favoriteBusy: boolean;
   deployBusy: boolean;
-  onFavorite: (project: Project) => void;
-  onDeploy: (project: Project) => void;
-  onResume: (project: Project) => void;
+  onFavorite: (project: ProjectInventoryItem) => void;
+  onDeploy: (instance: Instance) => void;
+  onResume: (instance: Instance) => void;
   selection?: { checked: boolean; onChange: (value: boolean) => void };
 }) {
-  const tokenLabel = githubTokenLabel(p, githubCredentials);
-  const pStatus = observed?.displayState ?? "unknown";
-  const pStatusReason = explainProjectStatus(observed);
-  const isGithub = p.sourceType !== "upload" && !!p.githubRepo;
-  const canDeploy = isGithub || p.sourceType === "upload";
+  const p = item.primary;
+  const statuses = item.instances.map((instance) => observed.get(instance.id)?.displayState ?? "unknown");
+  const pStatus = aggregateStatus(statuses);
+  const primaryObserved = p ? observed.get(p.id) : undefined;
+  const pStatusReason = item.instances.length > 1
+    ? `${item.instances.length} instances. ${item.instances.map((instance) => `${instance.instanceName}: ${projectStatusLabel(observed.get(instance.id)?.displayState ?? "unknown")}`).join(" · ")}`
+    : explainProjectStatus(primaryObserved);
+  const tokenLabel = githubTokenLabel(item, githubCredentials);
+  const isGithub = item.sourceType !== "upload" && !!item.githubRepo;
+  const canDeploy = !!p && (isGithub || item.sourceType === "upload");
   return (
     <tr className={cn(styles.projectRow, selection?.checked && styles.selectedRow)}>
       <td data-label="Project">
         <div className={styles.nameCell}>
           {selection && <label className={styles.selectProject}>
-            <Checkbox aria-label={`Select ${p.name}`} checked={selection.checked} onCheckedChange={(value) => selection.onChange(value === true)} />
+            <Checkbox aria-label={`Select ${item.name}`} checked={selection.checked} onCheckedChange={(value) => selection.onChange(value === true)} />
           </label>}
           <Button
             type="button"
             size="icon-sm"
             variant="ghost"
             className="touch-icon"
-            aria-label={p.favorite ? `Unfavorite ${p.name}` : `Favorite ${p.name}`}
-            aria-pressed={p.favorite}
+            aria-label={item.favorite ? `Unfavorite ${item.name}` : `Favorite ${item.name}`}
+            aria-pressed={item.favorite}
             disabled={favoriteBusy}
-            onClick={(e) => { e.preventDefault(); e.stopPropagation(); onFavorite(p); }}
+            onClick={(e) => { e.preventDefault(); e.stopPropagation(); onFavorite(item); }}
           >
             <Star
               size={14}
-              fill={p.favorite ? "currentColor" : "none"}
-              style={p.favorite ? { color: "var(--brand)" } : undefined}
+              fill={item.favorite ? "currentColor" : "none"}
+              style={item.favorite ? { color: "var(--brand)" } : undefined}
             />
           </Button>
           <div className={styles.nameStack}>
-            <Link className={cn("ext-link", styles.projectName)} to={`/projects/${p.id}`}>{p.name}</Link>
+            <Link className={cn("ext-link", styles.projectName)} to={`/projects/${item.id}`}>{item.name}</Link>
             <span className={styles.subLine}>
-              {p.githubRepo ? (
+              {item.githubRepo ? (
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <span className={styles.repo} tabIndex={0} aria-label={`${p.githubRepo}, ${tokenLabel}`}>
+                    <span className={styles.repo} tabIndex={0} aria-label={`${item.githubRepo}, ${tokenLabel}`}>
                       <GitBranch size={11} />
-                      <span className="mono">{p.githubRepo}</span>
+                      <span className="mono">{item.githubRepo}</span>
                     </span>
                   </TooltipTrigger>
                   <TooltipContent side="top">{tokenLabel}</TooltipContent>
                 </Tooltip>
-              ) : p.sourceType === "upload" ? (
+              ) : item.sourceType === "upload" ? (
                 <span className={styles.repo}><Upload size={11} />Uploaded files</span>
               ) : <span>No source set</span>}
+              <span>{item.instances.length} {item.instances.length === 1 ? "instance" : "instances"}</span>
             </span>
-            <ProjectOrganizationMeta group={p.groupName} classification={p.classification} groupBy={groupBy} />
+            <ProjectOrganizationMeta group={item.groupName} classification={item.classification} groupBy={groupBy} />
+            {item.secondary.length > 0 && <span className={styles.subLine}>
+              {item.secondary.map((instance) => (
+                <Link key={instance.id} className="ext-link" to={`/instances/${instance.id}`} title={`${projectStatusLabel(observed.get(instance.id)?.displayState ?? "unknown")}${instance.desiredBranch ? ` · ${instance.desiredBranch}` : ""}`}>
+                  {instance.instanceName}{instance.paused ? " (paused)" : ""}
+                </Link>
+              ))}
+            </span>}
           </div>
         </div>
       </td>
@@ -109,7 +124,7 @@ export function ProjectInventoryRow({ project: p, observed, groupBy, githubCrede
         <StatusPill status={pStatus} reason={pStatusReason} />
       </td>
       <td data-label="Deployed">
-        {p.lastCommitSha ? (
+        {p?.lastCommitSha ? (
           <div className={styles.commitCell}>
             <span>
               <span className="mono">{p.lastCommitSha.slice(0, 7)}</span>
@@ -117,41 +132,41 @@ export function ProjectInventoryRow({ project: p, observed, groupBy, githubCrede
             </span>
             {p.lastCommitAt && <span className={styles.subLine}><TimeAgo ts={p.lastCommitAt} />{p.lastCommitAuthor ? ` · ${p.lastCommitAuthor}` : ""}</span>}
           </div>
-        ) : <span className="muted-text">{p.sourceType === "upload" ? "Uploaded" : "Not deployed yet"}</span>}
+        ) : <span className="muted-text">{item.sourceType === "upload" ? "Uploaded" : "Not deployed yet"}</span>}
       </td>
       <td data-label="Domain">
-        {(p.domains?.length ?? 0) > 0 ? (
+        {item.domains.length > 0 ? (
           <span className="url-row">
             <a
               className="ext-link mono"
-              href={`${p.domains![0].useSsl ? "https" : "http"}://${p.domains![0].domain}`}
+              href={`${(p?.domains?.[0] ?? item.domains[0]).useSsl ? "https" : "http"}://${(p?.domains?.[0] ?? item.domains[0]).domain}`}
               target="_blank"
               rel="noreferrer"
             >
-              {p.domains![0].domain}
+              {(p?.domains?.[0] ?? item.domains[0]).domain}
             </a>
-            {p.domains!.length > 1 && (
-              <span className="muted-text" style={{ fontSize: "0.85em" }}>+{p.domains!.length - 1} more</span>
+            {item.domains.length > 1 && (
+              <span className="muted-text" style={{ fontSize: "0.85em" }}>+{item.domains.length - 1} more</span>
             )}
           </span>
         ) : <span className="muted-text">No domain</span>}
       </td>
       <td className={styles.actionsCell}>
-        {(p.importPending || (pStatus === "not-deployed" && (p.domains?.length ?? 0) === 0)) && (
+        {p && (item.importPending || (primaryObserved?.displayState === "not-deployed" && item.domains.length === 0)) && (
           <Button type="button" variant="outline" size="xs" onClick={() => onResume(p)} title="Pick up the setup wizard where it stopped">
             <Settings2 size={12} />
             Finish setup
           </Button>
         )}
-        {canDeploy && (
+        {p && canDeploy && (
           <Button
             type="button"
             variant="outline"
             size="xs"
             onClick={() => onDeploy(p)}
-            disabled={p.paused || deployBusy || (isGithub && !p.autoDeployBranch)}
-            title={p.paused ? "Resume the project to deploy it"
-              : isGithub ? p.autoDeployBranch ? `Deploy ${p.autoDeployBranch} from GitHub` : "Choose a branch on the project page"
+            disabled={p.paused || deployBusy || (isGithub && !p.desiredBranch)}
+            title={p.paused ? "Resume the instance to deploy it"
+              : isGithub ? p.desiredBranch ? `Deploy ${p.desiredBranch} from GitHub` : "Choose a branch on the instance page"
               : "Deploy from the uploaded files"}
           >
             {deployBusy ? <Loader size={12} className="spin" /> : <RefreshCw size={12} />}

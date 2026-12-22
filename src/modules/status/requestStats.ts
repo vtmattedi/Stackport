@@ -74,8 +74,8 @@ export function summarizeRequests(requests: LoggedRequest[], hostToProject: Map<
 }
 
 function hostnameOwners(): Map<string, number> {
-  const rows = getDatabase().prepare("SELECT lower(domain) AS domain, project_id FROM project_domains").all() as { domain: string; project_id: number }[];
-  return new Map(rows.map((row) => [row.domain, row.project_id]));
+  const rows = getDatabase().prepare("SELECT lower(domain) AS domain, instance_id FROM project_domains").all() as { domain: string; instance_id: number }[];
+  return new Map(rows.map((row) => [row.domain, row.instance_id]));
 }
 
 function readAccessLog(): Promise<string | null> {

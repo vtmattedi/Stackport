@@ -71,7 +71,7 @@ export function CommandPalette() {
   const inputRef = useRef<HTMLInputElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const navigate = useNavigate();
-  const { projects } = useSystem();
+  const { projects, instances } = useSystem();
   const deployWithPreview = useDeployWithPreview();
 
   useEffect(() => {
@@ -100,23 +100,30 @@ export function CommandPalette() {
   const commands = useMemo<Command[]>(() => {
     const go = (to: string) => () => navigate(to);
     const list: Command[] = [];
-    for (const project of projects ?? []) {
-      const keywords = [project.githubRepo, project.groupName].filter(Boolean).join(" ");
+    for (const owner of projects ?? []) {
       list.push({
-        id: `project-${project.id}`, group: "Projects", label: project.name, hint: project.githubRepo ?? "upload",
-        icon: FolderDot, keywords, aliases: project.githubRepo ? [project.githubRepo] : undefined, run: go(`/projects/${project.id}/overview`),
+        id: `project-${owner.id}`, group: "Projects", label: owner.name,
+        hint: `${owner.instanceCount} ${owner.instanceCount === 1 ? "instance" : "instances"}${owner.githubRepo ? ` · ${owner.githubRepo}` : ""}`,
+        icon: FolderDot, keywords: [owner.githubRepo, owner.groupName].filter(Boolean).join(" "), aliases: owner.githubRepo ? [owner.githubRepo] : undefined, run: go(`/projects/${owner.id}`),
+      });
+    }
+    for (const project of instances ?? []) {
+      const keywords = [project.githubRepo, project.groupName, project.desiredBranch].filter(Boolean).join(" ");
+      if (!project.isPrimary) list.push({
+        id: `instance-${project.id}`, group: "Projects", label: project.name, hint: project.desiredBranch ?? "upload",
+        icon: FolderDot, keywords, aliases: project.githubRepo ? [project.githubRepo] : undefined, run: go(`/instances/${project.id}/overview`),
       });
       for (const { tab, label, icon } of PROJECT_TABS) {
         list.push({
           id: `project-${project.id}-${tab}`, group: "Project sections", label, hint: project.name,
-          icon, aliases: [`${project.name} ${label}`, ...(tab === "domains" ? ["domains", `${project.name} domains`] : [])], keywords, run: go(`/projects/${project.id}/${tab}`),
+          icon, aliases: [`${project.name} ${label}`, ...(tab === "domains" ? ["domains", `${project.name} domains`] : [])], keywords, run: go(`/instances/${project.id}/${tab}`),
         });
       }
-      if (project.githubRepo && !project.paused && project.autoDeployBranch) {
+      if (project.githubRepo && !project.paused && project.desiredBranch) {
         list.push({
-          id: `deploy-${project.id}`, group: "Actions", label: `Deploy ${project.name}`, hint: project.autoDeployBranch,
+          id: `deploy-${project.id}`, group: "Actions", label: `Deploy ${project.name}`, hint: project.desiredBranch,
           icon: Rocket, keywords, run: () => {
-            navigate(`/projects/${project.id}/deploys`);
+            navigate(`/instances/${project.id}/deploys`);
             void deployWithPreview(project);
           },
         });
@@ -138,7 +145,7 @@ export function CommandPalette() {
       })),
     );
     return list;
-  }, [projects, navigate, deployWithPreview]);
+  }, [projects, instances, navigate, deployWithPreview]);
 
   const q = normalize(query);
   const sections = useMemo(() => {

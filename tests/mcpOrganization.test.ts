@@ -50,13 +50,13 @@ async function connect(options: { token?: ApiToken } = {}) {
 
 test("the first call previews and changes nothing; the confirmed call applies exactly what was shown", async () => {
   const h = await connect();
-  const args = { projectId: 1, environment: "staging", addTags: ["eu"], removeTags: ["billing"] };
+  const args = { projectId: 1, purpose: "Client", addTags: ["eu"], removeTags: ["billing"] };
   const preview = await h.call(args);
   assert.equal(preview.body?.requiresConfirmation, true);
   assert.deepEqual(h.applied, []);
   const done = await h.call({ ...args, confirmationId: preview.body?.confirmationId });
   assert.equal(done.body?.done, true);
-  assert.deepEqual(h.applied, [{ projectId: 1, change: { environment: "staging", addTags: ["eu"], removeTags: ["billing"] } }]);
+  assert.deepEqual(h.applied, [{ projectId: 1, change: { purpose: "Client", addTags: ["eu"], removeTags: ["billing"] } }]);
   await h.close();
 });
 
@@ -86,9 +86,8 @@ test("a token limited to a group cannot move projects between groups or touch ot
   await h.close();
 });
 
-test("a branch deployment points to its primary project, and unknown projects and bad names are refused", async () => {
+test("unknown projects and bad names are refused", async () => {
   const h = await connect();
-  assert.match((await h.call({ projectId: 3, addTags: ["x"] })).text, /inherits its organization from project 1/);
   assert.match((await h.call({ projectId: 99, addTags: ["x"] })).text, /No project with id 99/);
   assert.equal((await h.call({ projectId: 1, addTags: ["a,b"] })).isError, true);
   assert.match((await h.call({ projectId: 1, addTags: Array.from({ length: 20 }, (_, i) => `t${i}`) })).text, /more than 20 tags/);

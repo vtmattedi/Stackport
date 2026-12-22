@@ -36,21 +36,21 @@ const count = (db: Database.Database, name: string): number => (db.prepare("SELE
 
 test("the allow-list: what a peer can reach, and what it cannot", () => {
   assert.equal(matchRule("POST", "/projects")?.grant, "projects:write");
-  assert.equal(matchRule("POST", "/projects/12/deploy")?.grant, "projects:write");
-  assert.equal(matchRule("GET", "/projects/12/domains")?.grant, "projects:read");
+  assert.equal(matchRule("POST", "/instances/12/deploy")?.grant, "projects:write");
+  assert.equal(matchRule("GET", "/instances/12/domains")?.grant, "projects:read");
   assert.equal(matchRule("GET", "/actions/running")?.grant, "projects:read");
-  assert.equal(matchRule("GET", "/projects/12/env-files")?.grant, "projects:env");
-  assert.equal(matchRule("PUT", "/projects/12/env-files/3")?.grant, "projects:env");
+  assert.equal(matchRule("GET", "/instances/12/env-files")?.grant, "projects:env");
+  assert.equal(matchRule("PUT", "/instances/12/env-files/3")?.grant, "projects:env");
   assert.equal(matchRule("DELETE", "/projects/12")?.grant, "projects:destroy");
-  assert.equal(matchRule("POST", "/projects/12/stop-purge")?.grant, "projects:destroy");
-  assert.equal(matchRule("POST", "/projects/12/containers/web/drop-volumes")?.grant, "projects:destroy");
+  assert.equal(matchRule("POST", "/instances/12/stop-purge")?.grant, "projects:destroy");
+  assert.equal(matchRule("POST", "/instances/12/containers/web/drop-volumes")?.grant, "projects:destroy");
   // Not on the list at all, whatever the application router has:
   for (const [method, path] of [
-    ["POST", "/projects/12/upload"],
+    ["POST", "/instances/12/upload"],
     ["GET", "/peers"], ["DELETE", "/peers/controllers/1"], ["POST", "/admin/password"], ["GET", "/system/update"], ["POST", "/credentials"], ["GET", "/encryption"], ["POST", "/domains"], ["POST", "/api-tokens"],
-    ["GET", "/projects/12/../../peers"], ["POST", "/projects/abc/deploy"], ["GET", "/projects/12/webhook"],
+    ["GET", "/instances/12/../../peers"], ["POST", "/instances/abc/deploy"], ["GET", "/instances/12/webhook"],
     // the controls that keep a Compose file away from the host are not project configuration
-    ["PUT", "/projects/12/compose-policy-enforcement"], ["PUT", "/projects/12/hardening"], ["PUT", "/projects/12/ingress-isolation"],
+    ["PUT", "/instances/12/compose-policy-enforcement"], ["PUT", "/instances/12/hardening"], ["PUT", "/instances/12/ingress-isolation"],
   ] as const) assert.equal(matchRule(method, path), null, `${method} ${path}`);
 });
 
@@ -70,11 +70,11 @@ test("create, configure and operate a project on the peer: the peer's own servic
     assert.equal(patched.status, 200);
     assert.equal(count(b.db, "remote-renamed"), 1);
 
-    const paused = await remoteCall(target.id, { method: "POST", path: `/projects/${project.id}/pause`, body: {}, operationId: opId() }, a);
+    const paused = await remoteCall(target.id, { method: "POST", path: `/instances/${project.id}/pause`, body: {}, operationId: opId() }, a);
     assert.equal(paused.status < 300, true);
-    assert.equal((b.db.prepare("SELECT paused FROM projects WHERE id = ?").get(project.id) as { paused: number }).paused, 1);
+    assert.equal((b.db.prepare("SELECT paused FROM project_instances WHERE id = ?").get(project.id) as { paused: number }).paused, 1);
 
-    const domains = await remoteCall(target.id, { method: "GET", path: `/projects/${project.id}/domains` }, a);
+    const domains = await remoteCall(target.id, { method: "GET", path: `/instances/${project.id}/domains` }, a);
     assert.equal(domains.status, 200);
     assert.ok(Array.isArray(domains.body));
 
@@ -136,9 +136,9 @@ test("a controller is held to its grants, and routes outside the allow-list do n
       assert.equal(answer.status, 404, `${method} ${path}`);
     }
     // Write is not env, and not destroy: each is its own grant.
-    assert.equal((await remoteCall(pairWriter.id, { method: "GET", path: "/projects/1/env-files" }, writer)).status, 403);
+    assert.equal((await remoteCall(pairWriter.id, { method: "GET", path: "/instances/1/env-files" }, writer)).status, 403);
     assert.equal((await remoteCall(pairWriter.id, { method: "DELETE", path: "/projects/1", body: {}, operationId: opId() }, writer)).status, 403);
-    assert.equal((await remoteCall(pairWriter.id, { method: "POST", path: "/projects/1/stop-purge", body: {}, operationId: opId() }, writer)).status, 403);
+    assert.equal((await remoteCall(pairWriter.id, { method: "POST", path: "/instances/1/stop-purge", body: {}, operationId: opId() }, writer)).status, 403);
     const credentials = await remoteCall(pairWriter.id, { method: "GET", path: "/credentials" }, writer);
     assert.equal(credentials.status, 200);
     assert.ok(!JSON.stringify(credentials.body).includes("secret_enc"), "aliases and types only");
@@ -163,7 +163,7 @@ test("the application's own API is not open to a request that merely claims to b
 test("an unknown peer error surfaces as a PeerError, not as the peer's data", async () => {
   const a = controller("Alpha");
   try {
-    await assert.rejects(remoteCall(99, { method: "GET", path: "/projects/1/domains" }, a), (e: PeerError) => e.status === 404);
+    await assert.rejects(remoteCall(99, { method: "GET", path: "/instances/1/domains" }, a), (e: PeerError) => e.status === 404);
   } finally { a.close(); }
 });
 
@@ -180,13 +180,13 @@ test("a peer cannot inject raw nginx directives, and sees only the actions start
       assert.equal(refused.status, 403, field);
       assert.equal((refused.body as { code: string }).code, "forbidden-field");
     }
-    assert.equal((b.db.prepare("SELECT nginx_extra_config FROM projects WHERE id = ?").get(projectId) as { nginx_extra_config: string | null }).nginx_extra_config, null);
+    assert.equal((b.db.prepare("SELECT nginx_extra_config FROM project_instances WHERE id = ?").get(projectId) as { nginx_extra_config: string | null }).nginx_extra_config, null);
 
     // A project's action is readable; a host-level one (an update, a backup) does not exist for a peer.
     const projectAction = "11111111-1111-4111-8111-111111111111";
     const hostAction = "22222222-2222-4222-8222-222222222222";
-    b.db.prepare("INSERT INTO actions (id, key, kind, project_id, status, started_at) VALUES (?, 'k1', 'deploy', ?, 'success', ?)").run(projectAction, projectId, new Date().toISOString());
-    b.db.prepare("INSERT INTO actions (id, key, kind, project_id, status, started_at) VALUES (?, 'k2', 'system-update', NULL, 'success', ?)").run(hostAction, new Date().toISOString());
+    b.db.prepare("INSERT INTO actions (id, key, kind, instance_id, status, started_at) VALUES (?, 'k1', 'deploy', ?, 'success', ?)").run(projectAction, projectId, new Date().toISOString());
+    b.db.prepare("INSERT INTO actions (id, key, kind, instance_id, status, started_at) VALUES (?, 'k2', 'system-update', NULL, 'success', ?)").run(hostAction, new Date().toISOString());
     assert.equal((await remoteCall(target.id, { method: "GET", path: `/actions/${projectAction}` }, a)).status, 200);
     assert.equal((await remoteCall(target.id, { method: "GET", path: `/actions/${hostAction}` }, a)).status, 404);
     assert.equal((await remoteCall(target.id, { method: "GET", path: `/actions/${hostAction}/log` }, a)).status, 404);
@@ -208,39 +208,39 @@ test("env files: masked for projects:env, clear only with projects:secrets, kept
 
     // create (write-only values): the answer is masked
     const createOp = opId();
-    const file = await remoteCall(envTarget.id, { method: "POST", path: `/projects/${projectId}/env-files`, body: { relativePath: ".env", variables: [{ key: "DB_PASSWORD", value: "s3cret-value" }, { key: "MODE", value: "prod" }] }, operationId: createOp }, envOnly);
+    const file = await remoteCall(envTarget.id, { method: "POST", path: `/instances/${projectId}/env-files`, body: { relativePath: ".env", variables: [{ key: "DB_PASSWORD", value: "s3cret-value" }, { key: "MODE", value: "prod" }] }, operationId: createOp }, envOnly);
     assert.equal(file.status, 201);
     const created1 = file.body as { id: number; variables: { key: string; value: string; masked?: boolean }[] };
     assert.deepEqual(created1.variables.map((v) => [v.key, v.value, v.masked]), [["DB_PASSWORD", "", true], ["MODE", "", true]]);
     assert.ok(!JSON.stringify(file.body).includes("s3cret-value"));
 
     // the same write replayed returns the masked first answer; the table never held a value
-    const replay = await remoteCall(envTarget.id, { method: "POST", path: `/projects/${projectId}/env-files`, body: { relativePath: ".env", variables: [{ key: "DB_PASSWORD", value: "s3cret-value" }, { key: "MODE", value: "prod" }] }, operationId: createOp }, envOnly);
+    const replay = await remoteCall(envTarget.id, { method: "POST", path: `/instances/${projectId}/env-files`, body: { relativePath: ".env", variables: [{ key: "DB_PASSWORD", value: "s3cret-value" }, { key: "MODE", value: "prod" }] }, operationId: createOp }, envOnly);
     assert.equal(replay.replayed, true);
     const stored = (b.db.prepare("SELECT body FROM peer_operations").all() as { body: string | null }[]).map((row) => row.body ?? "").join("\n");
     assert.ok(!stored.includes("s3cret-value"), "no value in peer_operations");
 
     // read: masked
-    const listed = await remoteCall(envTarget.id, { method: "GET", path: `/projects/${projectId}/env-files` }, envOnly);
+    const listed = await remoteCall(envTarget.id, { method: "GET", path: `/instances/${projectId}/env-files` }, envOnly);
     assert.ok(!JSON.stringify(listed.body).includes("s3cret-value"));
     assert.equal((listed.body as { variables: { masked: boolean }[] }[])[0].variables[0].masked, true);
 
     // edit without knowing the values: keep one, change one, add one
-    const updated = await remoteCall(envTarget.id, { method: "PUT", path: `/projects/${projectId}/env-files/${created1.id}`, body: { relativePath: ".env", variables: [{ key: "DB_PASSWORD", keep: true }, { key: "MODE", value: "staging" }, { key: "EXTRA", value: "1" }] }, operationId: opId() }, envOnly);
+    const updated = await remoteCall(envTarget.id, { method: "PUT", path: `/instances/${projectId}/env-files/${created1.id}`, body: { relativePath: ".env", variables: [{ key: "DB_PASSWORD", keep: true }, { key: "MODE", value: "staging" }, { key: "EXTRA", value: "1" }] }, operationId: opId() }, envOnly);
     assert.equal(updated.status, 200);
     assert.ok(!JSON.stringify(updated.body).includes("staging") && !JSON.stringify(updated.body).includes("s3cret-value"), "the update's answer is masked too");
     assert.deepEqual(Object.keys((updated.body as Record<string, unknown>)).sort(), ["createdAt", "id", "projectId", "relativePath", "unreadable", "updatedAt", "variables"], "an allowlisted shape, not the row");
     const row = b.db.prepare("SELECT * FROM project_env_files WHERE id = ?").get(created1.id) as Parameters<typeof readEnvVariables>[0];
     assert.deepEqual(Object.fromEntries(readEnvVariables(row).map((v) => [v.key, v.value])), { DB_PASSWORD: "s3cret-value", MODE: "staging", EXTRA: "1" }, "the kept value is the peer's own");
-    const unknownKey = await remoteCall(envTarget.id, { method: "PUT", path: `/projects/${projectId}/env-files/${created1.id}`, body: { relativePath: ".env", variables: [{ key: "NOPE", keep: true }] }, operationId: opId() }, envOnly);
+    const unknownKey = await remoteCall(envTarget.id, { method: "PUT", path: `/instances/${projectId}/env-files/${created1.id}`, body: { relativePath: ".env", variables: [{ key: "NOPE", keep: true }] }, operationId: opId() }, envOnly);
     assert.equal(unknownKey.status, 400);
 
     // keeping everything is a round trip that changes nothing
-    const keepAll = await remoteCall(envTarget.id, { method: "PUT", path: `/projects/${projectId}/env-files/${created1.id}`, body: { relativePath: ".env", variables: ["DB_PASSWORD", "MODE", "EXTRA"].map((key) => ({ key, keep: true })) }, operationId: opId() }, envOnly);
+    const keepAll = await remoteCall(envTarget.id, { method: "PUT", path: `/instances/${projectId}/env-files/${created1.id}`, body: { relativePath: ".env", variables: ["DB_PASSWORD", "MODE", "EXTRA"].map((key) => ({ key, keep: true })) }, operationId: opId() }, envOnly);
     assert.equal(keepAll.status, 200);
     assert.deepEqual(Object.fromEntries(readEnvVariables(b.db.prepare("SELECT * FROM project_env_files WHERE id = ?").get(created1.id) as Parameters<typeof readEnvVariables>[0]).map((v) => [v.key, v.value])), { DB_PASSWORD: "s3cret-value", MODE: "staging", EXTRA: "1" });
     // an empty value is a value, not "keep"
-    const blank = await remoteCall(envTarget.id, { method: "PUT", path: `/projects/${projectId}/env-files/${created1.id}`, body: { relativePath: ".env", variables: [{ key: "DB_PASSWORD", keep: true }, { key: "MODE", value: "" }, { key: "EXTRA", keep: true }] }, operationId: opId() }, envOnly);
+    const blank = await remoteCall(envTarget.id, { method: "PUT", path: `/instances/${projectId}/env-files/${created1.id}`, body: { relativePath: ".env", variables: [{ key: "DB_PASSWORD", keep: true }, { key: "MODE", value: "" }, { key: "EXTRA", keep: true }] }, operationId: opId() }, envOnly);
     assert.equal(blank.status, 200);
     assert.equal(readEnvVariables(b.db.prepare("SELECT * FROM project_env_files WHERE id = ?").get(created1.id) as Parameters<typeof readEnvVariables>[0]).find((v) => v.key === "MODE")?.value, "");
     const everything = (b.db.prepare("SELECT body FROM peer_operations").all() as { body: string | null }[]).map((row) => row.body ?? "").join("\n");
@@ -248,10 +248,10 @@ test("env files: masked for projects:env, clear only with projects:secrets, kept
 
     // secrets: the values; the audit trail says so only when a value really left
     const before = getAuditEntries(500).filter((entry) => entry.action === "peer.secrets-read").length;
-    const failed = await remoteCall(secretsTarget.id, { method: "PUT", path: `/projects/${projectId}/env-files/${created1.id}`, body: { relativePath: ".env", variables: [{ key: "NOPE", keep: true }] }, operationId: opId() }, secretsToo);
+    const failed = await remoteCall(secretsTarget.id, { method: "PUT", path: `/instances/${projectId}/env-files/${created1.id}`, body: { relativePath: ".env", variables: [{ key: "NOPE", keep: true }] }, operationId: opId() }, secretsToo);
     assert.equal(failed.status, 400);
     assert.equal(getAuditEntries(500).filter((entry) => entry.action === "peer.secrets-read").length, before, "an error answer reveals nothing and is not logged as a reveal");
-    const revealed = await remoteCall(secretsTarget.id, { method: "GET", path: `/projects/${projectId}/env-files` }, secretsToo);
+    const revealed = await remoteCall(secretsTarget.id, { method: "GET", path: `/instances/${projectId}/env-files` }, secretsToo);
     assert.equal(JSON.stringify(revealed.body).includes("s3cret-value"), true);
     assert.equal(getAuditEntries(500).filter((entry) => entry.action === "peer.secrets-read").length, before + 1);
   } finally { envOnly.close(); secretsToo.close(); writer.close(); await b.stop(); }

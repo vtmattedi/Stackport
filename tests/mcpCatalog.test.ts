@@ -23,20 +23,21 @@ after(() => { server.close(); });
 test("the catalog lists every tool with the scope it needs, and write tools are destructive and two-step", async () => {
   const tools = await listMcpTools();
   const by = Object.fromEntries(tools.map((t) => [t.name, t]));
-  for (const name of ["stackport_status", "stackport_list_projects", "stackport_get_project", "stackport_list_managed_domains", "stackport_list_github_repositories"]) {
+  for (const name of ["stackport_status", "stackport_list_projects", "stackport_get_instance", "stackport_list_managed_domains", "stackport_list_github_repositories"]) {
     assert.equal(by[name]?.scope, "read", `${name} is available to a read token`);
     assert.equal(by[name].destructive, false);
     assert.equal(by[name].twoStep, false);
   }
   const write = tools.filter((t) => t.scope === "write").map((t) => t.name).sort();
   assert.deepEqual(write, [
-    "stackport_add_project_domain", "stackport_create_branch_deployment", "stackport_create_project_from_repository",
-    "stackport_delete_project_env_file", "stackport_deploy_project", "stackport_generate_project_env_value",
-    "stackport_pull_project", "stackport_remove_project_domain", "stackport_rename_project", "stackport_restart_project", "stackport_rollback_project", "stackport_set_network_group",
-    "stackport_set_project_branch", "stackport_set_project_compose_file", "stackport_set_project_domain_route",
-    "stackport_set_project_env_file", "stackport_set_project_hostname", "stackport_set_project_organization", "stackport_stop_project",
+    "stackport_add_instance_domain", "stackport_create_instance", "stackport_create_project_from_repository",
+    "stackport_delete_instance", "stackport_delete_instance_env_file", "stackport_delete_project", "stackport_deploy_instance", "stackport_generate_instance_env_value",
+    "stackport_pull_instance", "stackport_remove_instance_domain", "stackport_rename_project", "stackport_restart_instance", "stackport_rollback_instance",
+    "stackport_set_instance_branch", "stackport_set_instance_compose_file", "stackport_set_instance_domain_route",
+    "stackport_set_instance_env_file", "stackport_set_instance_hostname", "stackport_set_network_group", "stackport_set_project_organization", "stackport_stop_instance",
+    "stackport_update_instance",
   ]);
-  assert.equal(by["stackport_get_project_action_log"].scope, "action_logs");
+  assert.equal(by["stackport_get_instance_action_log"].scope, "action_logs");
   assert.equal(by["stackport_dns_records"].scope, "dns_read");
   assert.equal(by["stackport_dns_change"].scope, "dns_write");
   assert.equal(by["stackport_dns_change"].twoStep, false, "DNS requests are approved in the dashboard");
@@ -46,7 +47,7 @@ test("the catalog lists every tool with the scope it needs, and write tools are 
     assert.equal(t.twoStep, true, `${t.name} takes two calls`);
     assert.ok(!t.parameters.some((p) => p.name === "confirmationId"), "the confirmation id is explained by twoStep, not listed");
   }
-  assert.deepEqual(by["stackport_get_project"].parameters.map((p) => [p.name, p.type, p.required]), [["projectId", "integer", true]]);
+  assert.deepEqual(by["stackport_get_instance"].parameters.map((p) => [p.name, p.type, p.required]), [["instanceId", "integer", true]]);
 });
 
 test("the catalog is for the admin session only", async () => {

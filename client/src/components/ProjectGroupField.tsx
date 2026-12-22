@@ -2,10 +2,10 @@ import { useId, useState } from "react";
 import { AppSelect } from "./AppSelect";
 import { Field } from "./ui/field";
 import { Input } from "./ui/input";
-import type { Project } from "../api/types";
+import type { Instance } from "../api/types";
 
 export function ProjectGroupField({value, onValueChange, projects, disabled}: {
-  value: string; onValueChange: (value: string) => void; projects: Project[]; disabled?: boolean;
+  value: string; onValueChange: (value: string) => void; projects: readonly Pick<Instance, "groupName">[]; disabled?: boolean;
 }) {
   const [creating, setCreating] = useState(false);
   const id = useId();

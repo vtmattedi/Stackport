@@ -4,7 +4,7 @@ import { test } from "node:test";
 import app from "../src/app";
 import { getDatabase, initializeDatabase } from "../src/config/database";
 import { issueAuthToken } from "../src/modules/identity/sessions";
-import { createProject } from "../src/modules/projects/operations";
+import { createProject } from "./helpers/instances";
 import { encryptSecret } from "../src/shared/crypto";
 
 test("vault inventory reports recorded links without secrets and guards linked provider credentials", async (context) => {
@@ -19,8 +19,8 @@ test("vault inventory reports recorded links without secrets and guards linked p
   const implicit = createProject({ name: "Default token fixture", sourceType: "github", githubRepo: "fixture/default-token" });
   const appProject = createProject({ name: "App fixture", sourceType: "github", githubRepo: "fixture/app" });
   createProject({ name: "Upload fixture", sourceType: "upload" });
-  db.prepare("UPDATE projects SET credential_id = ?, github_credential_id = ? WHERE id = ?").run(github, github, project.id);
-  db.prepare("UPDATE projects SET github_auth_mode = 'app' WHERE id = ?").run(appProject.id);
+  db.prepare("UPDATE projects SET credential_id = ?, github_credential_id = ? WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)").run(github, github, project.id);
+  db.prepare("UPDATE projects SET github_auth_mode = 'app' WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)").run(appProject.id);
   db.prepare("UPDATE credentials SET is_default = 1, username = 'fixture-account' WHERE id = ?").run(github);
   db.prepare("INSERT OR REPLACE INTO hostinger_settings (id, credential_id) VALUES (1, ?)").run(hostinger);
   db.prepare("UPDATE scheduled_backup_settings SET b2_credential_id = ? WHERE id = 1").run(storage);

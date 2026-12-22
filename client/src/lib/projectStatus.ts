@@ -1,19 +1,15 @@
-import type { ComposeStack, Project } from "../api/types";
+import type { ComposeStack, Instance } from "../api/types";
 import type { HomeProject } from "./homeStatus";
 
 export type ProjectStatusKind = "not-deployed" | "down" | "problem" | "ready" | "paused" | "unknown";
 
-function slugify(value: string): string {
-  const slug = value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-  return slug || "project";
-}
-
-export function expectedComposeProjectName(project: Pick<Project, "id" | "name">): string {
-  return `${project.id}-${slugify(project.name)}`;
+/** The Compose project name is stored with the instance and never recomputed from a name. */
+export function expectedComposeProjectName(project: Pick<Instance, "composeName">): string {
+  return project.composeName;
 }
 
 export function findProjectStack(
-  project: Pick<Project, "id" | "name">,
+  project: Pick<Instance, "composeName">,
   stacks: ComposeStack[],
 ): ComposeStack | null {
   const expectedName = expectedComposeProjectName(project);
@@ -51,4 +47,13 @@ export function projectStatusLabel(status: ProjectStatusKind): string {
     case "paused": return "Paused";
     case "unknown": return "Unconfirmed";
   }
+}
+
+const STATUS_SEVERITY: ProjectStatusKind[] = ["down", "problem", "not-deployed", "unknown", "ready"];
+
+/** What a project shows when it has several instances: the worst state among its running ones, or paused when every instance is paused. */
+export function aggregateStatus(statuses: ProjectStatusKind[]): ProjectStatusKind {
+  const running: ProjectStatusKind[] = statuses.filter((status) => status !== "paused");
+  if (running.length === 0) return statuses.length ? "paused" : "unknown";
+  return STATUS_SEVERITY.find((status) => running.includes(status)) ?? "unknown";
 }
