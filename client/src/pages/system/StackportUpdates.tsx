@@ -36,6 +36,7 @@ export default function StackportUpdates() {
   const [updating, setUpdating] = useState(false);
   const [updateError, setUpdateError] = useState("");
   const [selectedTag, setSelectedTag] = useState("");
+  const [olderTag, setOlderTag] = useState("");
   const [reconnecting, setReconnecting] = useState(false);
   const mounted = useRef(true);
 
@@ -77,9 +78,15 @@ export default function StackportUpdates() {
     setUpdateError("The update is still unconfirmed. Reload this page to check its status.");
   }
 
-  async function runSelfUpdate() {
-    if (!checkSucceeded || !target) return;
-    if (!await confirm({
+  async function runSelfUpdate(downgrade = false) {
+    const chosen = downgrade ? olderTarget : target;
+    if (!checkSucceeded || !chosen) return;
+    if (downgrade && !await confirm({
+      title: `Go back to ${chosen.tag}?`,
+      description: `Installed version is ${installed}. Stackport will back up its database, then install the older release. Releases from v1.12.0 on only add to the database, so ${chosen.tag} can still read it, but settings introduced by newer versions are ignored until you update again. The dashboard may briefly disconnect. A failed health check restores the current version.`,
+      confirmLabel: "Install older version",
+    })) return;
+    if (!downgrade && !await confirm({
       title: `Install ${targetLabel}?`,
       description: `Installed version is ${installed}. Stackport will back up its database before switching. The dashboard may briefly disconnect. A failed health check triggers recovery of the previous version.`,
       confirmLabel: "Install update",
@@ -87,7 +94,7 @@ export default function StackportUpdates() {
     setUpdating(true);
     setUpdateError("");
     try {
-      const status = await api.runSelfUpdate(target);
+      const status = await api.runSelfUpdate(downgrade ? { ...chosen, downgrade: true } : chosen);
       if (!mounted.current) return;
       setActivity(status);
       await monitorUpdate(status.id);
@@ -103,6 +110,9 @@ export default function StackportUpdates() {
   const checkSucceeded = !check.isError && comparison?.ok === true;
   const releases = checkSucceeded ? comparison.releases : [];
   const selected = releases.find((release) => release.tag === selectedTag) ?? releases[0];
+  const older = checkSucceeded ? comparison.downgrades ?? [] : [];
+  const olderSelected = older.find((release) => release.tag === olderTag) ?? older[0];
+  const olderTarget = olderSelected ? { sha: olderSelected.sha, tag: olderSelected.tag } : null;
   const branchTarget = checkSucceeded && comparison.mode === "branch" ? comparison.available[0] : null;
   const target = selected ? { sha: selected.sha, tag: selected.tag } : branchTarget ? { sha: branchTarget.sha } : null;
   const targetLabel = selected?.tag ?? branchTarget?.shortSha;
@@ -146,7 +156,7 @@ export default function StackportUpdates() {
           {commit?.date && <span>{formatShortDateTime(commit.date)}</span>}
         </div>
       </div>
-      {withdrawn && <div role="alert" className="alert alert-error">The installed release has been withdrawn. Install an available replacement when ready.</div>}
+      {withdrawn && <div role="alert" className="alert alert-error">The installed release has been withdrawn and is not suited for use. Update to a newer release, or go back to an older one under "Install an older version".</div>}
       <div role="status" className="min-w-0">
         <strong className="text-sm">{updateStatus}</strong>
         {lastChecked && <Hint>Last check {formatShortDateTime(lastChecked)}</Hint>}
@@ -194,6 +204,23 @@ export default function StackportUpdates() {
         <Disclosure key={activity.id} title={`${ACTIVITY_LABEL[activity.status]}${activity.target ? ` · ${activity.target}` : ""}`} defaultOpen={activity.status === "running"}
           meta={activity.startedAt && formatShortDateTime(activity.startedAt)}>
           {activity.output ? <pre className={styles.updateOutput}>{activity.output}</pre> : <Hint>No output yet.</Hint>}
+        </Disclosure>
+      )}
+      {older.length > 0 && !updating && (
+        <Disclosure title="Install an older version">
+          <Stack gap={2}>
+            <Hint>Go back to an earlier published release, for example when the installed one is withdrawn or causing problems. Only v1.12.0 and later are offered, because older releases cannot read this database.</Hint>
+            <label htmlFor="stackport-older-release-select">Older version</label>
+            <select id="stackport-older-release-select" value={olderSelected?.tag ?? ""} onChange={(event) => setOlderTag(event.target.value)}>
+              {older.map((release) => <option key={release.tag} value={release.tag}>{release.tag}</option>)}
+            </select>
+            {olderSelected && <Hint>Published {olderSelected.publishedAt}</Hint>}
+            <div className="row-actions">
+              <button className="btn btn-ghost" type="button" onClick={() => void runSelfUpdate(true)} disabled={updating || check.isFetching || !olderTarget}>
+                {olderTarget ? `Review downgrade to ${olderTarget.tag}` : "Review downgrade"}
+              </button>
+            </div>
+          </Stack>
         </Disclosure>
       )}
       <Disclosure title="Restore the previous version">

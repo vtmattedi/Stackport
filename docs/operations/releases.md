@@ -22,4 +22,12 @@ A fresh install on the official stable channel selects the newest available rele
 
 To remove a dangerous release from the picker and automatic target selection, run **Withdraw Stackport release** in GitHub Actions with its tag and a reason. This records the withdrawal in the catalog and marks the GitHub Release as a prerelease. The original tag, release notes and commit history remain accessible. The picker displays a warning if the withdrawn version is already installed. Publish a safe successor promptly when a withdrawn release is still the legacy `stable` tip, since older clients follow that branch until they receive catalog support.
 
+## Install an older version
+
+Releases from **v1.12.0** on can be installed over a newer one. Migration 046 (v1.12.0) is the last that rewrote the database schema, and every later migration only adds, so any release from v1.12.0 on can read a database a newer one migrated. Older releases cannot, so they are never offered.
+
+In **Host → Maintenance**, open **Install an older version**, choose a published, non-withdrawn release older than the installed one, and review the downgrade. Command-line operators run `sudo stackport update --version v1.12.0 --allow-downgrade`. The flag is required, a version is required with it, and the target must be an ancestor of the installed commit. The host takes the usual database backup first, stages and verifies the target, and restores the installed version if the older one fails its health checks. Settings that only a newer version understands are ignored until you update again.
+
+If the installed release is withdrawn, update to a newer release or go back to an older one.
+
 For recovery, `sudo stackport rollback` restores the local previous version. If it cannot use the current database, the updater can restore the snapshot taken before the version change. That can discard database changes made after the snapshot.

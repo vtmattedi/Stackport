@@ -325,6 +325,7 @@ router.get("/update/status", requireAuth, async (_req: Request, res: Response): 
 
 router.post("/update", requireAuth, async (req: Request, res: Response): Promise<void> => {
   const { sha, tag } = req.body ?? {};
+  const downgrade = req.body?.downgrade === true;
   if (typeof sha !== "string" || !COMMIT_SHA.test(sha) || (tag !== undefined && (typeof tag !== "string" || !RELEASE_TAG.test(tag)))) {
     res.status(400).json({ error: "Review an available Stackport update first." });
     return;
@@ -332,14 +333,14 @@ router.post("/update", requireAuth, async (req: Request, res: Response): Promise
   try {
     const check = await checkForUpdates(gitCredentialHeader(getAppUpdateCredentialId()));
     const available = check.mode === "release"
-      ? check.releases.some((release) => release.tag === tag && release.sha === sha)
+      ? (downgrade ? check.downgrades : check.releases).some((release) => release.tag === tag && release.sha === sha)
       : tag === undefined && check.available[0]?.sha === sha;
     if (!check.ok || !available) {
       res.status(409).json({ error: check.error ?? "The reviewed target is no longer available. Check for updates again." });
       return;
     }
-    const result = await startSelfUpdate({ sha, tag });
-    auditLog(req.user ?? "unknown", "system.self-update-start", "stackport", "ok", {id: result.id, sha, tag});
+    const result = await startSelfUpdate({ sha, tag, downgrade });
+    auditLog(req.user ?? "unknown", downgrade ? "system.self-downgrade-start" : "system.self-update-start", "stackport", "ok", {id: result.id, sha, tag});
     res.json(result);
   } catch (error) {
     const busy = error instanceof SelfUpdateBusyError;

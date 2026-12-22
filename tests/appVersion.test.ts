@@ -94,3 +94,21 @@ test("only listed forward releases appear and withdrawn installations are identi
   assert.equal(withdrawn.installedRelease?.withdrawn, true);
   assert.deepEqual(withdrawn.releases, []);
 });
+
+test("older available releases are offered as downgrades only from v1.12.0, never withdrawn ones", async () => {
+  fs.writeFileSync(path.join(origin, "releases.tsv"), [
+    "stackport-releases-v1",
+    `v1.11.0\t${sha.a}\t2026-12-01\tavailable`,
+    `v1.12.0\t${sha.b}\t2026-12-02\tavailable`,
+    `v1.12.1\t${sha.c}\t2026-12-03\tavailable`,
+    `v1.12.2\t${sha.d}\t2026-12-04\twithdrawn`,
+    "",
+  ].join("\n"));
+  git("add", "releases.tsv");
+  git("commit", "-m", "downgrade catalog");
+  process.env["STACKPORT_COMMIT"] = sha.d;
+  const result = await checkForUpdates(null);
+  assert.equal(result.ok, true, result.error ?? "");
+  assert.deepEqual(result.downgrades.map(({ tag }) => tag), ["v1.12.1", "v1.12.0"]);
+  assert.deepEqual(result.releases, []);
+});

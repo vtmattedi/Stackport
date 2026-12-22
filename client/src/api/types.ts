@@ -1096,6 +1096,8 @@ export interface AppUpdateCheck {
   checkedAt: string;
   mode: "release" | "branch";
   releases: StackportRelease[];
+  /** Older available releases the server may go back to. */
+  downgrades: StackportRelease[];
   installedRelease: StackportRelease | null;
   releaseUrl: string | null;
 }

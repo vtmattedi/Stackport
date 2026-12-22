@@ -599,7 +599,7 @@ export const api = {
   getSystem: () => request<SystemData>("/system"),
   getVersion: () => request<AppVersionInfo>("/system/version"),
   getSelfUpdateStatus: () => request<SelfUpdateStatus | null>("/system/update/status"),
-  runSelfUpdate: (target: { sha: string; tag?: string }) =>
+  runSelfUpdate: (target: { sha: string; tag?: string; downgrade?: boolean }) =>
     request<SelfUpdateStatus>("/system/update", { method: "POST", body: JSON.stringify(target) }),
   checkAppUpdate: () => request<AppUpdateCheck>("/system/update/check"),
   getUpdateConfig: () => request<SystemUpdateConfig>("/system/update-config"),
