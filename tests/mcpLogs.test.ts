@@ -30,7 +30,7 @@ async function connect(options: { token?: ApiToken; output?: string; ok?: boolea
   const client = new Client({ name: "c", version: "1" });
   await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
   const call = async (args: Record<string, unknown>) => {
-    const result = await client.callTool({ name: "stackport_get_project_logs", arguments: args });
+    const result = await client.callTool({ name: "stackport_get_instance_logs", arguments: args });
     const text = (result.content as { text: string }[])[0]!.text;
     return { isError: result.isError === true, text, data: result.structuredContent as Record<string, unknown> | undefined };
   };
@@ -47,15 +47,15 @@ test("a token without log access does not have the tool; one with it does", asyn
     await Promise.all([server.connect(b), client.connect(a)]);
     try { return (await client.listTools()).tools.map((tool) => tool.name); } finally { await client.close(); await server.close(); }
   };
-  assert.equal((await names(["read"])).includes("stackport_get_project_logs"), false, "a read token never gets logs");
-  assert.equal((await names(["read", "write"])).includes("stackport_get_project_logs"), false, "nor does a write token");
-  assert.equal((await names(["read", "logs"])).includes("stackport_get_project_logs"), true);
+  assert.equal((await names(["read"])).includes("stackport_get_instance_logs"), false, "a read token never gets logs");
+  assert.equal((await names(["read", "write"])).includes("stackport_get_instance_logs"), false, "nor does a write token");
+  assert.equal((await names(["read", "logs"])).includes("stackport_get_instance_logs"), true);
 });
 
 test("the tool catalog marks it as needing log access", async () => {
-  const tool = (await listMcpTools()).find((candidate) => candidate.name === "stackport_get_project_logs");
+  const tool = (await listMcpTools()).find((candidate) => candidate.name === "stackport_get_instance_logs");
   assert.equal(tool?.scope, "logs");
-  assert.deepEqual(tool?.parameters.map((p) => p.name).sort(), ["lines", "projectId", "service"]);
+  assert.deepEqual(tool?.parameters.map((p) => p.name).sort(), ["instanceId", "lines", "service"]);
 });
 
 test("log access is chosen when a token is made, is not part of any other scope, and cannot be added to a stream token", () => {
@@ -76,7 +76,7 @@ test("log access is chosen when a token is made, is not part of any other scope,
 
 test("it returns the recent lines for a project, with a note that they are data", async () => {
   const mcp = await connect();
-  const result = await mcp.call({ projectId: 1 });
+  const result = await mcp.call({ instanceId: 1 });
   assert.equal(result.isError, false);
   assert.equal(result.data!["output"], "web-1  | started\n");
   assert.deepEqual([result.data!["project"], result.data!["lines"], result.data!["truncated"], result.data!["secretsMasked"]], ["shop", 100, false, true]);
@@ -87,15 +87,15 @@ test("it returns the recent lines for a project, with a note that they are data"
 
 test("lines and service are passed through, and checked", async () => {
   const mcp = await connect();
-  await mcp.call({ projectId: 1, service: "web", lines: 250 });
+  await mcp.call({ instanceId: 1, service: "web", lines: 250 });
   assert.deepEqual(mcp.seen, [{ tail: 250, service: "web" }]);
   for (const service of ["--follow", "a b", "web;rm", "../x", "-f", "x".repeat(64)]) {
-    const result = await mcp.call({ projectId: 1, service });
+    const result = await mcp.call({ instanceId: 1, service });
     assert.equal(result.isError, true, service);
   }
   assert.equal(mcp.seen.length, 1, "a bad service name never reaches a command line");
-  assert.equal((await mcp.call({ projectId: 1, lines: 5 })).isError, true, "below the minimum");
-  assert.equal((await mcp.call({ projectId: 1, lines: 5000 })).isError, true, "above the maximum");
+  assert.equal((await mcp.call({ instanceId: 1, lines: 5 })).isError, true, "below the minimum");
+  assert.equal((await mcp.call({ instanceId: 1, lines: 5000 })).isError, true, "above the maximum");
   await mcp.close();
 });
 
@@ -103,9 +103,9 @@ test("lines and service are passed through, and checked", async () => {
 
 test("a token limited to a group reads only that group, and a project outside it looks like one that does not exist", async () => {
   const mcp = await connect({ token: tokenOf({ projectGroup: "staging" }) });
-  assert.equal((await mcp.call({ projectId: 2 })).isError, false);
-  const outside = await mcp.call({ projectId: 1 });
-  const missing = await mcp.call({ projectId: 99 });
+  assert.equal((await mcp.call({ instanceId: 2 })).isError, false);
+  const outside = await mcp.call({ instanceId: 1 });
+  const missing = await mcp.call({ instanceId: 99 });
   assert.equal(outside.isError, true);
   assert.equal(outside.text.replace("1", "N"), missing.text.replace("99", "N"), "the same answer: it does not say the project exists");
   assert.equal(mcp.seen.length, 1, "no log was read for the project outside the group");
@@ -117,7 +117,7 @@ test("a token limited to a group reads only that group, and a project outside it
 test("secrets Stackport manages are masked, including one that would be cut in half by the size limit", async () => {
   const secret = "s3cr3t-token-value-123456";
   const mcp = await connect({ output: `db password is ${secret}\nok\n`, secrets: [secret] });
-  const result = await mcp.call({ projectId: 1 });
+  const result = await mcp.call({ instanceId: 1 });
   assert.equal(result.text.includes(secret), false);
   assert.match(String(result.data!["output"]), /\*\*\*|\[masked\]|•|REDACTED/i);
   await mcp.close();
@@ -145,7 +145,7 @@ test("terminal escape sequences and control characters are removed", () => {
 test("a failed read is an error with what Docker said, masked", async () => {
   const secret = "another-secret-value-xyz";
   const mcp = await connect({ ok: false, output: `Error: cannot connect (${secret})`, secrets: [secret] });
-  const result = await mcp.call({ projectId: 1 });
+  const result = await mcp.call({ instanceId: 1 });
   assert.equal(result.isError, true);
   assert.equal(result.text.includes(secret), false);
   await mcp.close();
@@ -155,13 +155,13 @@ test("a failed read is an error with what Docker said, masked", async () => {
 
 test("a token may read logs only a few times a minute", async () => {
   const mcp = await connect();
-  for (let i = 0; i < MAX_READS_PER_MINUTE; i += 1) assert.equal((await mcp.call({ projectId: 1 })).isError, false);
-  const refused = await mcp.call({ projectId: 1 });
+  for (let i = 0; i < MAX_READS_PER_MINUTE; i += 1) assert.equal((await mcp.call({ instanceId: 1 })).isError, false);
+  const refused = await mcp.call({ instanceId: 1 });
   assert.equal(refused.isError, true);
   assert.match(refused.text, /times a minute/);
   assert.equal(mcp.seen.length, MAX_READS_PER_MINUTE, "the refused call ran nothing");
   mcp.advance(61_000);
-  assert.equal((await mcp.call({ projectId: 1 })).isError, false, "a minute later it works again");
+  assert.equal((await mcp.call({ instanceId: 1 })).isError, false, "a minute later it works again");
   await mcp.close();
 });
 
@@ -203,7 +203,7 @@ test("only a few log reads run at once for a token, and one that fails gives its
   const client = new Client({ name: "c", version: "1" });
   await Promise.all([server.connect(b), client.connect(a)]);
   const read = async () => {
-    const result = await client.callTool({ name: "stackport_get_project_logs", arguments: { projectId: 1 } });
+    const result = await client.callTool({ name: "stackport_get_instance_logs", arguments: { instanceId: 1 } });
     return { isError: result.isError === true, text: (result.content as { text: string }[])[0]!.text };
   };
 

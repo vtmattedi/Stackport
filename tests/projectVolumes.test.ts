@@ -1,3 +1,4 @@
+import { legacyProjectInsert } from "./helpers/instances";
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "crypto";
@@ -46,7 +47,7 @@ function seed(): { dir: string; roots: { containerDataRoot: string; hostDataRoot
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stackport-project-volumes-"));
   made.push(dir);
   const roots = { containerDataRoot: path.join(dir, "data"), hostDataRoot: path.join(dir, "data") };
-  const projectId = Number(db.prepare("INSERT INTO projects (name, source_type) VALUES ('Shop','github')").run().lastInsertRowid);
+  const projectId = Number(legacyProjectInsert(db, "INSERT INTO projects (name, source_type) VALUES ('Shop','github')").run().lastInsertRowid);
   fs.mkdirSync(path.join(roots.containerDataRoot, "volumes", String(projectId)), { recursive: true });
   return { dir, roots, deployRoot: path.join(dir, "data", "repos"), projectId };
 }
@@ -119,7 +120,7 @@ test("the real helper carries a database-style volume with its owner, and verifi
   const name = `Shop ${suffix}`;
   const slug = `shop-${suffix}`;
   const source = `1-${slug}_pgdata`;
-  db.prepare("UPDATE projects SET name = ? WHERE id = ?").run(name, s.projectId);
+  db.prepare("UPDATE projects SET name = ? WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)").run(name, s.projectId);
   const created: string[] = [];
   try {
     docker("volume", "create", "--label", `com.docker.compose.project=1-${slug}`, "--label", "com.docker.compose.volume=pgdata", source);

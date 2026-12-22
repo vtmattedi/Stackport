@@ -4,7 +4,7 @@ import * as fs from "fs/promises";
 import * as path from "path";
 import { promisify } from "util";
 import { clearEnvRemovals, envFileFingerprint, listProjectEnvFiles, normalizeEnvRelativePath, pendingEnvRemovals, renderEnvFile, type ProjectEnvFile } from "../projects/envFiles";
-import type { Project } from "../projects/types";
+import type { InstanceContext } from "../projects/types";
 import { deployRoot } from "../projects/workspace";
 import { resolveContainedPath } from "../../shared/safePath";
 
@@ -30,7 +30,7 @@ async function readEnvInventory(journal: string): Promise<string[]> {
 }
 
 async function planEnvRemovals(
-  project: Project, repoPath: string, desired: Set<string>, previous: string[], pending: ReturnType<typeof pendingEnvRemovals>,
+  project: InstanceContext, repoPath: string, desired: Set<string>, previous: string[], pending: ReturnType<typeof pendingEnvRemovals>,
 ): Promise<EnvRemoval[]> {
   const managed = new Set(previous);
   const candidates = new Map(pending.map(({ relativePath, fingerprint }) => [relativePath, fingerprint]));
@@ -54,7 +54,7 @@ async function planEnvRemovals(
 }
 
 /** The same pending env changes deploy will apply, without modifying the checkout or its inventory. */
-export async function getDeploymentEnvChanges(project: Project, repoPath: string): Promise<{ files: ProjectEnvFile[]; removals: EnvRemoval[] }> {
+export async function getDeploymentEnvChanges(project: InstanceContext, repoPath: string): Promise<{ files: ProjectEnvFile[]; removals: EnvRemoval[] }> {
   const previous = await readEnvInventory(envInventoryPath(project.id));
   const files = listProjectEnvFiles(project.id);
   const pending = pendingEnvRemovals(project.id);
@@ -87,7 +87,7 @@ export async function writeEnvFiles(repoPath: string, envFiles: ProjectEnvFile[]
 }
 
 /** Reconcile previously materialized managed files before running Compose. */
-export async function writeDeploymentEnv(project: Project, repoPath: string, envFiles = listProjectEnvFiles(project.id)): Promise<string[]> {
+export async function writeDeploymentEnv(project: InstanceContext, repoPath: string, envFiles = listProjectEnvFiles(project.id)): Promise<string[]> {
   const journal = envInventoryPath(project.id);
   const previous = await readEnvInventory(journal);
   const desired = new Set(envFiles.map((file) => file.relativePath));

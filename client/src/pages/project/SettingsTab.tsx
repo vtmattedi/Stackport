@@ -1,13 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { FileText, FolderDot, GitBranch, HeartPulse, KeyRound, Loader, Network, RefreshCw, Save } from "lucide-react";
-import { Link, useLocation } from "react-router-dom";
+import { useState, type ReactNode } from "react";
+import { FileText, FolderDot, GitBranch, HeartPulse, KeyRound, Loader, Network, RefreshCw, Save, ShieldAlert } from "lucide-react";
+import { Link } from "react-router-dom";
 import { ActionSelect, AppSelect } from "../../components/AppSelect";
 import { ComposeFileDialog } from "../../components/ComposeFileDialog";
 import { DeployTriggerControl } from "../../components/DeployTriggerControl";
 import { ExpandableCard } from "../../components/ExpandableCard";
-import { GitHubTokenSelect } from "../../components/GitHubTokenSelect";
 import { NumberInput } from "../../components/NumberInput";
-import { ProjectOrganizationFields } from "../../components/ProjectClassificationFields";
 import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
 import { CheckRow, Field } from "../../components/ui/field";
@@ -16,16 +14,13 @@ import { Switch } from "../../components/ui/switch";
 import { Textarea } from "../../components/ui/textarea";
 import { Hint } from "../../components/ui/text";
 import { api } from "../../api/client";
-import type { Credential, GitHubBranch, Project, ProjectDomain } from "../../api/types";
+import type { GitHubBranch, Instance, ProjectDomain } from "../../api/types";
 import { useSystemActions, useSystemSelector } from "../../context/SystemContext";
+import { GithubDeployOnField } from "./GithubDeployOnField";
 import { formatShortDateTime } from "../../lib/format";
-import { classificationDraft, organizationPatch } from "../../lib/projectClassification";
 import styles from "../ProjectDetails.module.scss";
 import { DetailRow } from "./shared";
-import { HardeningCard } from "./HardeningCard";
-import { PolicyCard } from "./PolicyCard";
 import { IsolationCard } from "./IsolationCard";
-import { GithubAuthCard } from "./GithubAuthCard";
 import { NetworkGroupCard } from "./NetworkGroupCard";
 import { MoveCard } from "./MoveCard";
 
@@ -39,7 +34,7 @@ const INTERVALS = [
   { label: "1 hr", value: "3600" },
 ];
 
-type Section = "source" | "health" | "proxy" | "metadata" | "name";
+type Section = "source" | "health" | "proxy" | "name";
 type Feedback = { error: boolean; message: string };
 
 function ConfigForm({ section, label, changed, saving, feedback, save, children }: {
@@ -74,11 +69,10 @@ function ConfigForm({ section, label, changed, saving, feedback, save, children 
 }
 
 /** Each form stores only the fields being edited so server updates to other sections stay visible. */
-export function SettingsTab({ project, setProject, domains, credentials, branches, loadingBranches, branchError, loadBranches, hidden }: {
-  project: Project;
-  setProject: (next: Project) => void;
+export function SettingsTab({ project, setProject, domains, branches, loadingBranches, branchError, loadBranches, hidden }: {
+  project: Instance;
+  setProject: (next: Instance) => void;
   domains: ProjectDomain[];
-  credentials: Credential[];
   branches: GitHubBranch[];
   loadingBranches: boolean;
   branchError: string;
@@ -86,51 +80,39 @@ export function SettingsTab({ project, setProject, domains, credentials, branche
   hidden: boolean;
 }) {
   const { refreshProjects } = useSystemActions();
-  const allProjects = useSystemSelector((snap) => snap.projects);
-  const [source, setSource] = useState<Partial<Pick<Project, "githubRepo" | "githubCredentialId" | "autoDeployBranch" | "composeFile">>>({});
-  const [health, setHealth] = useState<Partial<Pick<Project, "healthCheckEndpoint" | "healthCheckDomainId" | "healthCheckIntervalS" | "deployHealthGraceS" | "autoRollbackUnhealthy">>>({});
-  const [proxy, setProxy] = useState<Partial<Pick<Project, "nginxExtraConfig" | "nginxExtraBlocks">>>({});
+  const projectView = useSystemSelector((snap) => snap.projects?.find((item) => item.id === project.projectId) ?? null);
+  const allInstances = useSystemSelector((snap) => snap.instances);
+  const environments = [...new Set((allInstances ?? []).flatMap((item) => item.classification?.environment ?? []))].sort();
+  const [source, setSource] = useState<Partial<Pick<Instance, "desiredBranch" | "composeFile">>>({});
+  const [health, setHealth] = useState<Partial<Pick<Instance, "healthCheckEndpoint" | "healthCheckDomainId" | "healthCheckIntervalS" | "deployHealthGraceS" | "autoRollbackUnhealthy">>>({});
+  const [proxy, setProxy] = useState<Partial<Pick<Instance, "nginxExtraConfig" | "nginxExtraBlocks">>>({});
   const [name, setName] = useState<string | undefined>();
-  const [group, setGroup] = useState<string | undefined>();
-  const [classification, setClassification] = useState<ReturnType<typeof classificationDraft>>();
+  const [environment, setEnvironment] = useState<string | undefined>();
   const [composeFileDialogOpen, setComposeFileDialogOpen] = useState(false);
   const [saving, setSaving] = useState<Section | null>(null);
   const [feedback, setFeedback] = useState<Partial<Record<Section, Feedback>>>({});
-  const { hash } = useLocation();
-  const protections = useRef<HTMLElement>(null);
-  const organization = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (!hidden && hash === "#project-protections") protections.current?.focus();
-    if (!hidden && hash === "#project-organization") organization.current?.focus();
-  }, [hidden, hash]);
 
-  const branch = project.branchParentId != null;
   const github = project.sourceType === "github";
   const sourceValues = { ...project, ...source };
   const healthValues = { ...project, ...health };
   const proxyValues = { ...project, ...proxy };
-  const nameValue = name ?? project.name;
-  const nameChanged = nameValue.trim() !== project.name && nameValue.trim() !== "";
-  const groupValue = group ?? project.groupName ?? "";
-  const labels = classification ?? classificationDraft(project.classification);
+  const nameValue = name ?? project.instanceName;
+  const environmentValue = environment ?? project.classification?.environment ?? "";
+  const nameChanged = (nameValue.trim() !== project.instanceName && nameValue.trim() !== "") ||
+    environmentValue.trim() !== (project.classification?.environment ?? "");
   const composeFile = sourceValues.composeFile ?? "";
   const composeFiles = [...new Set([...project.availableComposeFiles, ...(project.composeFile ? [project.composeFile] : [])])];
-  const deployBranches = [...new Set([...branches.map(({ name }) => name), ...(sourceValues.autoDeployBranch ? [sourceValues.autoDeployBranch] : [])])];
+  const deployBranches = [...new Set([...branches.map(({ name }) => name), ...(sourceValues.desiredBranch ? [sourceValues.desiredBranch] : [])])];
 
-  const sourceChanged = sourceValues.composeFile !== project.composeFile || (!branch && github && (
-    sourceValues.autoDeployBranch !== project.autoDeployBranch ||
-    (sourceValues.githubRepo ?? "").trim() !== (project.githubRepo ?? "") || sourceValues.githubCredentialId !== project.githubCredentialId
-  ));
+  const sourceChanged = sourceValues.composeFile !== project.composeFile || (github && sourceValues.desiredBranch !== project.desiredBranch);
   const healthChanged = healthValues.healthCheckEndpoint !== project.healthCheckEndpoint ||
     healthValues.healthCheckDomainId !== project.healthCheckDomainId ||
     healthValues.healthCheckIntervalS !== project.healthCheckIntervalS ||
     healthValues.deployHealthGraceS !== project.deployHealthGraceS ||
     healthValues.autoRollbackUnhealthy !== project.autoRollbackUnhealthy;
   const proxyChanged = proxyValues.nginxExtraConfig !== project.nginxExtraConfig || proxyValues.nginxExtraBlocks !== project.nginxExtraBlocks;
-  const metadata = organizationPatch(project, groupValue, labels);
-  const metadataChanged = Object.keys(metadata).length > 0;
 
-  async function save(section: Section, update: () => Promise<Project>) {
+  async function save(section: Section, update: () => Promise<Instance>) {
     setSaving(section);
     setFeedback((current) => ({ ...current, [section]: undefined }));
     try {
@@ -149,11 +131,8 @@ export function SettingsTab({ project, setProject, domains, credentials, branche
     return save("source", async () => {
       const { composeFile, ...patch } = source;
       let next = project;
-      if (!branch && github && Object.keys(patch).length > 0) {
-        next = await api.updateProject(project.id, {
-          ...patch,
-          ...(patch.githubRepo !== undefined ? { githubRepo: patch.githubRepo?.trim() || null } : {}),
-        });
+      if (github && Object.keys(patch).length > 0) {
+        next = await api.updateInstance(project.id, patch);
         setProject(next);
         setSource(composeFile === undefined ? {} : { composeFile });
       }
@@ -167,27 +146,21 @@ export function SettingsTab({ project, setProject, domains, credentials, branche
     <div style={{ display: hidden ? "none" : "contents" }}>
       <ExpandableCard icon={<GitBranch size={14} />} title="Source and deployment" storageKey="project.source" defaultOpen>
         <ConfigForm section="source" label="source settings" changed={sourceChanged} saving={saving} feedback={feedback.source} save={saveSource}>
-          {github && (branch ? <div className="col-span-full">
-            <DetailRow label="Deployment branch" value={<span className="mono wrap-anywhere">{project.autoDeployBranch}</span>} />
-            <Hint>Repository access comes from the <Link className="ext-link" to={`/projects/${project.branchParentId}/settings`}>primary deployment</Link>.</Hint>
-          </div> : <>
-            <Field label="GitHub repository" htmlFor="project-repository" hint="Use owner/repo or a GitHub URL.">
-              <Input id="project-repository" value={sourceValues.githubRepo ?? ""} onChange={(event) => setSource((current) => ({ ...current, githubRepo: event.target.value || null }))} />
-            </Field>
-            {project.githubAuthMode !== "app" && <Field label="GitHub token" htmlFor="project-github-token">
-              <GitHubTokenSelect id="project-github-token" credentials={credentials} value={sourceValues.githubCredentialId}
-                autoSelectDefault={false} disabled={saving === "source"} onValueChange={(githubCredentialId) => setSource((current) => ({ ...current, githubCredentialId }))} />
-            </Field>}
-            <Field label="Auto-deploy branch" htmlFor="project-auto-branch" error={branchError} hint="Automatic deploy triggers use this branch.">
-              <ActionSelect id="project-auto-branch" value={sourceValues.autoDeployBranch ?? ""} disabled={saving === "source"}
-                onValueChange={(value) => setSource((current) => ({ ...current, autoDeployBranch: value || null }))}
-                options={[{ value: "", label: "Off" }, ...deployBranches.map((name) => ({ value: name, label: name }))]}
+          {github && <>
+            <div className="col-span-full">
+              <DetailRow label="Repository" value={<span className="mono wrap-anywhere">{project.githubRepo ?? "Not set"}</span>} />
+              <Hint>The repository and its access belong to the project and are shared by every instance. Change them in <Link className="ext-link" to={`/projects/${project.projectId}/settings`}>project settings</Link>.</Hint>
+            </div>
+            <Field label="Branch" htmlFor="project-auto-branch" error={branchError} hint="Deploys of this instance, manual and automatic, follow this branch. It can be changed at any time; other instances may follow the same branch.">
+              <ActionSelect id="project-auto-branch" value={sourceValues.desiredBranch ?? ""} disabled={saving === "source"}
+                onValueChange={(value) => setSource((current) => ({ ...current, desiredBranch: value || null }))}
+                options={[...(sourceValues.desiredBranch ? [] : [{ value: "", label: "No branch" }]), ...deployBranches.map((name) => ({ value: name, label: name }))]}
                 action={<Button type="button" variant="outline" size="icon-sm" onClick={() => void loadBranches()} disabled={loadingBranches || !project.githubRepo}
                   title="Refresh branches for the saved repository" aria-label="Refresh saved repository branches">
                   {loadingBranches ? <Loader size={13} className="spin" /> : <RefreshCw size={13} />}
                 </Button>} />
             </Field>
-          </>)}
+          </>}
           {composeFiles.length > 0 && <Field label="Compose file" htmlFor="project-compose-file">
             <ActionSelect id="project-compose-file" value={composeFile} disabled={saving === "source"}
               onValueChange={(value) => setSource((current) => ({ ...current, composeFile: value }))}
@@ -198,17 +171,16 @@ export function SettingsTab({ project, setProject, domains, credentials, branche
           </Field>}
           {!github && composeFiles.length === 0 && <Hint>Add the Compose file from the source and build options on the project page.</Hint>}
         </ConfigForm>
-        {github && project.githubAuthMode !== "app" && <div className="mt-4 border-t border-border pt-3">
-          <DetailRow label="Deploy trigger" value={<DeployTriggerControl project={project} onChange={setProject} />} />
+        {github && <div className="mt-4 grid gap-3 border-t border-border pt-3">
+          {project.githubAuthMode !== "app" && <DetailRow label="Deploy trigger" value={<DeployTriggerControl project={project} onChange={setProject} />} />}
+          <GithubDeployOnField instance={project} setInstance={setProject} />
         </div>}
       </ExpandableCard>
-
-      {!branch && github && <GithubAuthCard project={project} setProject={setProject} />}
 
       <ExpandableCard icon={<HeartPulse size={14} />} title="Deployment health checks" storageKey="project.deploy-health">
         <ConfigForm section="health" label="health checks" changed={healthChanged} saving={saving} feedback={feedback.health}
           save={() => save("health", async () => {
-            const updated = await api.updateProject(project.id, health);
+            const updated = await api.updateInstance(project.id, health);
             setHealth({});
             return updated;
           })}>
@@ -241,7 +213,7 @@ export function SettingsTab({ project, setProject, domains, credentials, branche
       <section aria-label="Environment" className="card">
         <div className="card-title"><KeyRound size={14} />Environment</div>
         <div className="form-actions"><Button variant="outline" asChild>
-          <Link to={`/projects/${project.id}/environment`}>{project.branchShareEnv ? "Review inherited environment" : "Open environment files"}</Link>
+          <Link to={`/instances/${project.id}/environment`}>{project.envMode === "shared_primary" ? "Review shared environment" : "Open environment files"}</Link>
         </Button></div>
       </section>
 
@@ -250,7 +222,7 @@ export function SettingsTab({ project, setProject, domains, credentials, branche
         <ExpandableCard icon={<Network size={14} />} title="Advanced proxy configuration" storageKey="project.proxy">
           <ConfigForm section="proxy" label="proxy settings" changed={proxyChanged} saving={saving} feedback={feedback.proxy}
             save={() => save("proxy", async () => {
-              const updated = await api.updateProject(project.id, {
+              const updated = await api.updateInstance(project.id, {
                 ...(proxy.nginxExtraConfig !== undefined ? { nginxExtraConfig: proxy.nginxExtraConfig?.trim() || null } : {}),
                 ...(proxy.nginxExtraBlocks !== undefined ? { nginxExtraBlocks: proxy.nginxExtraBlocks?.trim() || null } : {}),
               });
@@ -270,51 +242,50 @@ export function SettingsTab({ project, setProject, domains, credentials, branche
         <IsolationCard project={project} setProject={setProject} />
         <NetworkGroupCard project={project} />
       </section>
-      <section id="project-protections" ref={protections} tabIndex={-1} className="scroll-mt-12" aria-labelledby="project-protections-heading">
-        <h2 className="mb-2 text-sm font-semibold" id="project-protections-heading">Protections</h2>
-        <PolicyCard project={project} setProject={setProject} />
-        <HardeningCard project={project} setProject={setProject} />
-        <Hint>{project.volumesManaged ? "Uses Stackport-managed volumes." : "Uses existing volume mounts."}</Hint>
+      <section aria-label="Project settings" className="card">
+        <div className="card-title"><ShieldAlert size={14} />Project settings</div>
+        <Hint>
+          Name, group, purpose, tags, the repository and its access, Compose policy and hardened defaults belong to the project and apply to every instance.
+          {project.volumesManaged ? " This instance uses Stackport-managed volumes." : " This instance uses existing volume mounts."}
+        </Hint>
+        <div className="form-actions"><Button variant="outline" asChild><Link to={`/projects/${project.projectId}/settings`}>Open project settings</Link></Button></div>
       </section>
 
-      <section ref={organization} id="project-organization" tabIndex={-1} className="card scroll-mt-12" aria-labelledby="project-organization-heading">
-        <h2 className="card-title" id="project-organization-heading"><FolderDot size={14} />Organization</h2>
-        {branch ? <Hint>This branch inherits organization from the <Link className="ext-link" to={`/projects/${project.branchParentId}/settings#project-organization`}>primary deployment</Link>.</Hint> :
-          <ConfigForm section="metadata" label="organization" changed={metadataChanged} saving={saving} feedback={feedback.metadata}
-            save={() => save("metadata", async () => {
-              const updated = await api.updateProject(project.id, metadata);
-              setGroup(undefined);
-              setClassification(undefined);
-              return updated;
-            })}>
-            <div className="col-span-full">
-              <ProjectOrganizationFields group={groupValue} onGroupChange={setGroup} classification={labels} onClassificationChange={setClassification}
-                projects={allProjects ?? []} disabled={saving === "metadata"} />
-            </div>
-          </ConfigForm>}
-      </section>
-      <ExpandableCard icon={<FolderDot size={14} />} title="Project details" storageKey="project.metadata" summary={<span className="mono">#{project.id}</span>}>
+      <ExpandableCard icon={<FolderDot size={14} />} title="Instance details" storageKey="project.metadata" summary={<span className="mono">#{project.id}</span>}>
         <div className="mt-4">
-          <ConfigForm section="name" label="name" changed={nameChanged} saving={saving} feedback={feedback.name}
+          <ConfigForm section="name" label="instance details" changed={nameChanged} saving={saving} feedback={feedback.name}
             save={() => save("name", async () => {
-              const updated = await api.updateProject(project.id, { name: nameValue.trim() });
+              const patch: { name?: string; environment?: string | null } = {};
+              if (nameValue.trim() !== project.instanceName) patch.name = nameValue.trim();
+              if (environmentValue.trim() !== (project.classification?.environment ?? "")) patch.environment = environmentValue.trim() || null;
+              const updated = await api.updateInstance(project.id, patch);
               setName(undefined);
+              setEnvironment(undefined);
               return updated;
             })}>
-            <Field label="Project name" htmlFor="project-name"
-              hint="Only the display name changes. The deploy folder, containers and volumes keep the names they were created with.">
-              <Input id="project-name" value={nameValue} maxLength={100} onChange={(event) => setName(event.target.value)} />
+            <Field label="Instance name" htmlFor="instance-name"
+              hint="Unique within the project. Only the display name changes: the deploy folder, containers and volumes keep the names they were created with.">
+              <Input id="instance-name" value={nameValue} maxLength={100} onChange={(event) => setName(event.target.value)} />
+            </Field>
+            <Field label="Environment" htmlFor="instance-environment" hint="A label such as production or staging. Each instance has its own.">
+              <Input id="instance-environment" list="instance-environment-options" value={environmentValue} maxLength={40} onChange={(event) => setEnvironment(event.target.value)} />
+              <datalist id="instance-environment-options">{environments.map((value) => <option key={value} value={value} />)}</datalist>
             </Field>
           </ConfigForm>
         </div>
         <div className={styles.detailGrid + " mt-4"}>
-          <DetailRow label="Project ID" value={<span className="mono">{project.id}</span>} />
+          <DetailRow label="Project" value={<Link className="ext-link" to={`/projects/${project.projectId}/instances`}>{project.projectName}</Link>} />
+          <DetailRow label="Role" value={project.isPrimary ? "Primary (permanent)" : "Secondary"} />
+          {!project.isPrimary && <DetailRow label="Environment files" value={project.envMode === "shared_primary" ? "Shared with the primary (read-only)" : "Independent"} />}
+          <DetailRow label="Instance ID" value={<span className="mono">{project.id}</span>} />
           {project.deployFolder && <DetailRow label="Deploy folder" value={<span className="mono wrap-anywhere">{project.deployFolder}</span>} />}
           <DetailRow label="Created" value={<span className="mono">{formatShortDateTime(project.createdAt)}</span>} />
           <DetailRow label="Updated" value={<span className="mono">{formatShortDateTime(project.updatedAt)}</span>} />
         </div>
       </ExpandableCard>
-      <MoveCard project={project} currentHostname={domains[0]?.domain ?? null} />
+      {project.isPrimary && (projectView?.instanceCount ?? 1) <= 1
+        ? <MoveCard project={project} currentHostname={domains[0]?.domain ?? null} />
+        : project.isPrimary && <Hint>Moving to another server is only available for projects with a single instance. Use a full backup for projects with several.</Hint>}
 
       {composeFileDialogOpen && (
         <ComposeFileDialog projectId={project.id} projectName={project.name} onClose={() => setComposeFileDialogOpen(false)} />

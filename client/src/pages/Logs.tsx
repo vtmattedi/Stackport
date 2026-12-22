@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, RefreshCw, ScrollText, Search } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
-import type { AuditEntry, Project } from "../api/types";
+import type { AuditEntry, Instance } from "../api/types";
 import { AppSelect } from "../components/AppSelect";
 import { Disclosure } from "../components/Disclosure";
 import { Badge } from "../components/ui/badge";
@@ -36,7 +36,7 @@ const PROJECT_BY_ID = new Set([
   "project.action-cancel", "project.redeploy-service", "project.drop-volumes",
 ]);
 
-function targetOf(entry: AuditEntry, projects: Project[]): { href: string; label: string } | undefined {
+function targetOf(entry: AuditEntry, projects: Instance[]): { href: string; label: string } | undefined {
   const { action, target, meta } = entry;
   const link = (href: string, label = target) => ({ href, label });
   if (action === "project.delete") return undefined;
@@ -56,7 +56,7 @@ function targetOf(entry: AuditEntry, projects: Project[]): { href: string; label
       : action.startsWith("project.domain-") ? "/domains"
       : action.startsWith("project.tcp-exposure-") ? "/tcp"
       : action === "project.deploy" || action === "project.rollback" ? "/deploys" : "";
-    return link("/projects/" + project.id + tab, target === String(project.id) ? project.name : target);
+    return link("/instances/" + project.id + tab, target === String(project.id) ? project.name : target);
   }
   if (action.startsWith("host.reboot-")) return link("/host/power", "Host power");
   if (action.startsWith("system.nginx-")) return link(action === "system.nginx-app-config" ? "/settings/access" : "/host/nginx?view=config");
@@ -121,7 +121,7 @@ function AuditFilters({ filters, onSearch }: { filters: LogFilters; onSearch: (n
   );
 }
 
-function AuditRecord({ entry, projects }: { entry: AuditEntry; projects: Project[] }) {
+function AuditRecord({ entry, projects }: { entry: AuditEntry; projects: Instance[] }) {
   const target = targetOf(entry, projects);
   return (
     <li className={styles.record}>
@@ -147,7 +147,7 @@ function AuditRecord({ entry, projects }: { entry: AuditEntry; projects: Project
 
 export default function Logs() {
   const [params, setParams] = useSearchParams();
-  const projects = useSystemSelector((snapshot) => snapshot.projects);
+  const projects = useSystemSelector((snapshot) => snapshot.instances);
   const filters = filtersFrom(params);
   const requested = Number(params.get("page") ?? "1");
   const page = Number.isSafeInteger(requested) && requested > 0 ? requested : 1;

@@ -35,9 +35,9 @@ test("a stdio tool is marked destructive in its annotation exactly when its desc
 test("the tools that overwrite data, remove routes or interrupt what is running are the destructive ones", () => {
   const destructive = tools().filter((t) => t.destructive).map((t) => t.name).sort();
   assert.deepEqual(destructive, [
-    "stackport_apply_nginx_config", "stackport_delete_project_domain", "stackport_delete_project_env_file",
-    "stackport_run_project_action", "stackport_set_project_domain_ssl", "stackport_set_project_env_file",
-    "stackport_set_project_network_group", "stackport_set_project_paused", "stackport_update_project",
+    "stackport_apply_nginx_config", "stackport_delete_instance", "stackport_delete_instance_domain", "stackport_delete_instance_env_file", "stackport_delete_project",
+    "stackport_run_instance_action", "stackport_set_instance_domain_ssl", "stackport_set_instance_env_file",
+    "stackport_set_instance_network_group", "stackport_set_instance_paused", "stackport_update_instance", "stackport_update_project",
   ]);
 });
 

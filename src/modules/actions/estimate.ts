@@ -106,7 +106,7 @@ export function median(values: number[]): number | null {
 /** How long earlier successful runs of this kind took (milliseconds), most recent first. Runs that say nothing are left out. */
 export function recentDurations(kind: string, projectId: number | null, limit = SAMPLE_COUNT): number[] {
   const rows = getDatabase().prepare(
-    "SELECT started_at, finished_at FROM actions WHERE kind = ? AND project_id IS ? AND status = 'success' AND finished_at IS NOT NULL ORDER BY started_at DESC LIMIT ?",
+    "SELECT started_at, finished_at FROM actions WHERE kind = ? AND instance_id IS ? AND status = 'success' AND finished_at IS NOT NULL ORDER BY started_at DESC LIMIT ?",
   ).all(kind, projectId, limit) as { started_at: string; finished_at: string }[];
   return rows
     .map((row) => Date.parse(row.finished_at) - Date.parse(row.started_at))

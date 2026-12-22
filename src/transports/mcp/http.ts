@@ -7,9 +7,9 @@ import { z } from "zod";
 import { requireApiToken } from "../../modules/identity/middleware/apiToken";
 import type { ApiToken } from "../../modules/identity/apiTokens";
 import { auditLog } from "../../shared/logger";
-import { getProjectIngressHealthView, getProjectNetworkView, getProjectView, getStatusView, listDockerNetworksView, listGithubRepositoriesView, listManagedDomainsView, listNetworkGroupsView, listProjectOrganizationView, listProjectsView } from "./readModel";
+import { getInstanceIngressHealthView, getInstanceNetworkView, getInstanceView, getProjectSummaryView, getStatusView, listDockerNetworksView, listGithubRepositoriesView, listManagedDomainsView, listNetworkGroupsView, listProjectOrganizationView, listProjectsView } from "./readModel";
 import { registerActionLogTool, registerLogTools } from "./logTools";
-import { registerWriteTools } from "./writeTools";
+import { mayActOn, registerWriteTools } from "./writeTools";
 import { registerOrganizationTools } from "./organizationTools";
 import { registerSetupReadTools, registerSetupWriteTools } from "./setupTools";
 import { registerActionStatusTools } from "./actionTools";
@@ -94,14 +94,29 @@ export function buildMcpServer(token: ApiToken): McpServer {
     "stackport_get_project",
     {
       title: "Get project",
-      description: "One project's details: the list fields plus its Compose file, last 10 deployments, containers and the action running now, if any.",
+      description: "One project: its name, group, purpose, tags, repository and every instance (each with its own instanceId, branch, environment, health, last commit and domains). Use an instanceId for anything that runs: deploys, logs, env files, domains.",
       inputSchema: { projectId: z.number().int().positive() },
       annotations: READ_ONLY,
     },
-    async ({ projectId }) => {
+    ({ projectId }) => {
       audit("stackport_get_project", { projectId });
-      const view = await getProjectView(projectId);
-      return view ? result(view) : notFound(`No project with id ${projectId}.`);
+      const view = getProjectSummaryView(projectId);
+      return view && mayActOn(token, { groupName: view.group }) ? result(view) : notFound(`No project with id ${projectId}.`);
+    }
+  );
+
+  server.registerTool(
+    "stackport_get_instance",
+    {
+      title: "Get instance",
+      description: "One instance's details: the summary fields plus its Compose file, last 10 deployments, containers and the action running now, if any.",
+      inputSchema: { instanceId: z.number().int().positive() },
+      annotations: READ_ONLY,
+    },
+    async ({ instanceId }) => {
+      audit("stackport_get_instance", { instanceId });
+      const view = await getInstanceView(instanceId);
+      return view ? result(view) : notFound(`No instance with id ${instanceId}.`);
     }
   );
 
@@ -119,17 +134,17 @@ export function buildMcpServer(token: ApiToken): McpServer {
   );
 
   server.registerTool(
-    "stackport_get_project_network_group",
+    "stackport_get_instance_network_group",
     {
-      title: "Get project network group",
-      description: "One project's network group: the group it is in, which of its services it shares, which services its Compose file has, and the other projects in the group.",
-      inputSchema: { projectId: z.number().int().positive() },
+      title: "Get instance network group",
+      description: "One instance's network group: the group it is in, which of its services it shares, which services its Compose file has, and the other instances in the group.",
+      inputSchema: { instanceId: z.number().int().positive() },
       annotations: READ_ONLY,
     },
-    async ({ projectId }) => {
-      audit("stackport_get_project_network_group", { projectId });
-      const view = await getProjectNetworkView(projectId);
-      return view ? result(view) : notFound(`No project with id ${projectId}.`);
+    async ({ instanceId }) => {
+      audit("stackport_get_instance_network_group", { instanceId });
+      const view = await getInstanceNetworkView(instanceId);
+      return view ? result(view) : notFound(`No instance with id ${instanceId}.`);
     }
   );
 
@@ -164,7 +179,7 @@ export function buildMcpServer(token: ApiToken): McpServer {
     "stackport_list_managed_domains",
     {
       title: "List managed domains",
-      description: "The base domains Stackport manages (a project's hostname is a label on one, or the bare domain itself), which is the default, and how many hostnames use each. Use it to choose a managedDomain for stackport_set_project_hostname.",
+      description: "The base domains Stackport manages (a project's hostname is a label on one, or the bare domain itself), which is the default, and how many hostnames use each. Use it to choose a managedDomain for stackport_set_instance_hostname.",
       annotations: READ_ONLY,
     },
     () => {
@@ -174,17 +189,17 @@ export function buildMcpServer(token: ApiToken): McpServer {
   );
 
   server.registerTool(
-    "stackport_get_project_ingress_health",
+    "stackport_get_instance_ingress_health",
     {
-      title: "Get project ingress health",
+      title: "Get instance ingress health",
       description: "Whether nginx can reach each of one project's routed services right now: for every domain, whether the service's name resolves on the shared network and its port accepts a connection, with what to check when it does not. It says nothing about what the application answers.",
-      inputSchema: { projectId: z.number().int().positive() },
+      inputSchema: { instanceId: z.number().int().positive() },
       annotations: READ_ONLY,
     },
-    async ({ projectId }) => {
-      audit("stackport_get_project_ingress_health", { projectId });
-      const view = await getProjectIngressHealthView(projectId);
-      return view ? result(view) : notFound(`No project with id ${projectId}.`);
+    async ({ instanceId }) => {
+      audit("stackport_get_instance_ingress_health", { instanceId });
+      const view = await getInstanceIngressHealthView(instanceId);
+      return view ? result(view) : notFound(`No instance with id ${instanceId}.`);
     }
   );
 

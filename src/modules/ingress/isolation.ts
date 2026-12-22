@@ -307,9 +307,9 @@ export async function reconcileIsolatedProject(projectId: number, deps: Pick<Iso
 
 /** The real dependencies, wired lazily so the modules that need isolation state do not import nginx or Compose code. */
 export async function defaultIsolationDeps(): Promise<IsolationDeps> {
-  const [{ listProjectDomains }, { writeNginxConfig }, { setIngressIsolated }, { applyStackportProxyNetwork }, { getProjectById }, workspace, { listTcpExposures, reconcileProjectTcpExposures }] = await Promise.all([
+  const [{ listProjectDomains }, { writeNginxConfig }, { setIngressIsolated }, { applyStackportProxyNetwork }, { getInstance }, workspace, { listTcpExposures, reconcileProjectTcpExposures }] = await Promise.all([
     import("./domains"), import("./nginx/configWriter"), import("./isolationState"),
-    import("../deployments/compose/networking"), import("../deployments/operations"), import("../projects/workspace"), import("./tcp"),
+    import("../deployments/compose/networking"), import("../projects/instances"), import("../projects/workspace"), import("./tcp"),
   ]);
   const routes = (projectId: number) => [
     ...listProjectDomains(projectId).filter((d) => d.service && d.containerPort).map((d) => ({ service: d.service, port: d.containerPort as number })),
@@ -319,15 +319,15 @@ export async function defaultIsolationDeps(): Promise<IsolationDeps> {
     docker: dockerRun,
     probe: (alias, port) => probeRoute(alias, port),
     routes,
-    hasCompose: (projectId) => !!getProjectById(projectId)?.composeFile,
+    hasCompose: (projectId) => !!getInstance(projectId)?.composeFile,
     composeProject: (projectId) => {
-      const project = getProjectById(projectId);
+      const project = getInstance(projectId);
       return project ? workspace.expectedComposeProjectName(project) : "";
     },
     setFlag: (projectId, isolated) => { setIngressIsolated(projectId, isolated); },
     applyNginx: async () => { const result = await writeNginxConfig(); return { ok: result.ok, message: result.output ?? "" }; },
     applyCompose: async (projectId, isolated) => {
-      const project = getProjectById(projectId);
+      const project = getInstance(projectId);
       if (!project?.composeFile) return { ok: true, message: "" };
       const services = [...new Set(routes(projectId).map((route) => route.service))];
       return applyStackportProxyNetwork(workspace.projectRepoDir(project), project.composeFile, services, projectId, isolated);

@@ -1,7 +1,7 @@
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
 import { initializeDatabase, getDatabase } from "../src/config/database";
-import { createProject } from "../src/modules/projects/operations";
+import { createProject } from "./helpers/instances";
 import { addManagedDomain } from "../src/modules/ingress/managedDomains";
 
 before(() => { initializeDatabase(); addManagedDomain("example.com"); });
@@ -16,7 +16,7 @@ test("invalid or conflicting initial domain rolls back project creation", () => 
 
 test("initial project and domain commit together, including the selected health domain", () => {
   const project = createProject({ name: "with-domain", sourceType: "upload", domain: "new.example.com" });
-  const domain = getDatabase().prepare("SELECT id FROM project_domains WHERE project_id=?").get(project.id) as { id: number };
+  const domain = getDatabase().prepare("SELECT id FROM project_domains WHERE instance_id=?").get(project.id) as { id: number };
   assert.equal(project.healthCheckDomainId, domain.id);
 });
 

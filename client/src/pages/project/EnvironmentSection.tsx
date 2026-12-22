@@ -1,16 +1,18 @@
 import { useState } from "react";
 import { FileText, KeyRound } from "lucide-react";
 import { Link } from "react-router-dom";
-import type { Project } from "../../api/types";
+import type { Instance } from "../../api/types";
 import { EnvManagerDialog } from "../../components/EnvManagerDialog";
 import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
 import { Stack } from "../../components/ui/stack";
 import { Hint, Prose } from "../../components/ui/text";
+import { useSystemSelector } from "../../context/SystemContext";
 import { useProjectEnvFiles } from "./useProjectData";
 
-export function EnvironmentSection({ project }: { project: Project }) {
-  const inherited = !!project.branchParentId && project.branchShareEnv;
+export function EnvironmentSection({ project }: { project: Instance }) {
+  const inherited = project.envMode === "shared_primary";
+  const primaryId = useSystemSelector((snap) => snap.projects?.find((item) => item.id === project.projectId)?.primaryInstanceId ?? null);
   const [files, setFiles, loading, error] = useProjectEnvFiles(project.id, !inherited);
   const [editor, setEditor] = useState<{ path?: string } | null>(null);
 
@@ -18,12 +20,12 @@ export function EnvironmentSection({ project }: { project: Project }) {
     <section className="card" aria-labelledby="project-environment-heading">
       <h2 id="project-environment-heading" className="card-title"><KeyRound size={14} />Environment files</h2>
       {inherited ? <Stack gap={3}>
-        <Prose>This branch uses the primary deployment's current managed environment files each time it deploys.</Prose>
-        <Hint>Changes to those files apply to this branch on its next deploy. Edit the files on the primary deployment.</Hint>
-        <div className="form-actions"><Button asChild variant="outline"><Link to={`/projects/${project.branchParentId}/environment`}>Open primary environment</Link></Button></div>
+        <Prose>This instance reads the primary instance's managed environment files each time it deploys. They are read-only here.</Prose>
+        <Hint>Changes to those files apply to this instance on its next deploy. Edit the files on the primary instance.</Hint>
+        <div className="form-actions"><Button asChild variant="outline"><Link to={`/instances/${primaryId ?? project.projectId}/environment`}>Open primary environment</Link></Button></div>
       </Stack> : <Stack gap={3}>
-        <Prose>{project.branchParentId
-          ? "This branch has its own managed environment files. Changes here apply only to this branch."
+        <Prose>{!project.isPrimary
+          ? "This instance has its own managed environment files. Changes here apply only to this instance."
           : "Stackport writes these managed files to the project at deploy time."}</Prose>
         {loading ? <Hint role="status">Loading environment files…</Hint>
           : error ? <Alert variant="destructive"><AlertDescription>{error.message}</AlertDescription></Alert>

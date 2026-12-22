@@ -1,8 +1,8 @@
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
 import { initializeDatabase } from "../src/config/database";
-import { createProject } from "../src/modules/projects/operations";
-import { getProjectById } from "../src/modules/deployments/operations";
+import { createProject } from "./helpers/instances";
+import { getInstance } from "../src/modules/projects/instances";
 import { recordSuccessfulDeployment } from "../src/modules/deployments/history";
 import { previewDeploy, previewRollback, type PreviewDeps } from "../src/modules/deployments/preview";
 import { diffLines } from "../src/shared/textDiff";
@@ -71,7 +71,7 @@ function fakeGitHub(routes: Record<string, unknown>): PreviewDeps & { calls: str
 test("deploy preview lists the new commits and diffs the Compose source", async () => {
   const id = setup();
   deploy(id, "aaaaaaa", "services:\n  web:\n    image: a");
-  const project = { ...getProjectById(id)!, autoDeployBranch: "main", composeFile: "docker-compose.yml" };
+  const project = { ...getInstance(id)!, desiredBranch: "main", composeFile: "docker-compose.yml" };
   const gh = fakeGitHub({
     "/repos/o/r/compare/aaaaaaa...main": {
       status: "ahead", ahead_by: 2, behind_by: 0,
@@ -95,7 +95,7 @@ test("deploy preview lists the new commits and diffs the Compose source", async 
 test("deploy preview reports a GitHub failure as a note instead of throwing", async () => {
   const id = setup();
   deploy(id, "aaaaaaa", "x");
-  const project = { ...getProjectById(id)!, autoDeployBranch: "main", composeFile: "docker-compose.yml" };
+  const project = { ...getInstance(id)!, desiredBranch: "main", composeFile: "docker-compose.yml" };
   const preview = await previewDeploy(project, "feature/x", fakeGitHub({}));
   assert.equal(preview.commits, null);
   assert.match(preview.commitsNote ?? "", /Couldn't compare commits/);
@@ -104,7 +104,7 @@ test("deploy preview reports a GitHub failure as a note instead of throwing", as
 
 test("deploy preview with nothing deployed yet", async () => {
   const id = setup();
-  const project = { ...getProjectById(id)!, autoDeployBranch: "main", composeFile: "docker-compose.yml" };
+  const project = { ...getInstance(id)!, desiredBranch: "main", composeFile: "docker-compose.yml" };
   const gh = fakeGitHub({});
   const preview = await previewDeploy(project, null, gh);
   assert.equal(preview.from, null);
@@ -116,7 +116,7 @@ test("rollback preview lists the commits being undone and diffs the effective Co
   const id = setup();
   deploy(id, "aaaaaaa", "v: 1");
   deploy(id, "ccccccc", "v: 2");
-  const project = getProjectById(id)!;
+  const project = getInstance(id)!;
   const gh = fakeGitHub({
     "/repos/o/r/compare/aaaaaaa...ccccccc": {
       status: "ahead", ahead_by: 2, behind_by: 0,
@@ -139,6 +139,6 @@ test("rollback preview lists the commits being undone and diffs the effective Co
 test("rollback preview without a target is an error", async () => {
   const id = setup();
   deploy(id, "aaaaaaa", "v: 1");
-  const result = await previewRollback(getProjectById(id)!, undefined, fakeGitHub({}));
+  const result = await previewRollback(getInstance(id)!, undefined, fakeGitHub({}));
   assert.equal(result.ok, false);
 });

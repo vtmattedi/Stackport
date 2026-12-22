@@ -1,4 +1,4 @@
-import type { Project } from "../projects/types";
+import type { InstanceContext } from "../projects/types";
 import { apiTokenForProject, githubApiGet } from "../automation/githubPolling";
 import { getActiveDeployment, resolveRollbackTarget } from "./history";
 import { diffLines, type LineDiff } from "../../shared/textDiff";
@@ -85,7 +85,7 @@ function refPath(ref: string): string {
   return ref.split("/").map(encodeURIComponent).join("/");
 }
 
-async function compare(deps: PreviewDeps, project: Project, base: string, head: string): Promise<GitHubCompare> {
+async function compare(deps: PreviewDeps, project: InstanceContext, base: string, head: string): Promise<GitHubCompare> {
   const body = await deps.get(
     `/repos/${project.githubRepo}/compare/${refPath(base)}...${refPath(head)}`,
     await apiTokenForProject(project),
@@ -109,7 +109,7 @@ function errorNote(err: unknown): string {
 
 interface GitHubContent { type?: string; encoding?: string; content?: string }
 
-async function fetchFileAt(deps: PreviewDeps, project: Project, file: string, ref: string): Promise<string> {
+async function fetchFileAt(deps: PreviewDeps, project: InstanceContext, file: string, ref: string): Promise<string> {
   const body = await deps.get(
     `/repos/${project.githubRepo}/contents/${refPath(file)}?ref=${encodeURIComponent(ref)}`,
     await apiTokenForProject(project),
@@ -123,8 +123,8 @@ async function fetchFileAt(deps: PreviewDeps, project: Project, file: string, re
 /** A deploy of `branch` (or the project's auto-deploy branch). Compares commits from
  *  the running revision to the branch head, and the running revision's Compose source
  *  with the same file on the branch. */
-export async function previewDeploy(project: Project, branch: string | null, deps: PreviewDeps = defaultDeps): Promise<RevisionPreview> {
-  const targetBranch = branch ?? project.autoDeployBranch;
+export async function previewDeploy(project: InstanceContext, branch: string | null, deps: PreviewDeps = defaultDeps): Promise<RevisionPreview> {
+  const targetBranch = branch ?? project.desiredBranch;
   const active = getActiveDeployment(project.id);
   const from: PreviewRevision | null = active
     ? { sha: active.commitSha, branch: active.branch, composeFileName: active.composeFileName }
@@ -182,7 +182,7 @@ export type RollbackPreview = { ok: true; preview: RevisionPreview; targetId: nu
 
 /** A rollback to `deploymentId` (or the default target). Compares commits from the
  *  running revision to the target, and the Compose files exactly as each one ran. */
-export async function previewRollback(project: Project, deploymentId?: number, deps: PreviewDeps = defaultDeps): Promise<RollbackPreview> {
+export async function previewRollback(project: InstanceContext, deploymentId?: number, deps: PreviewDeps = defaultDeps): Promise<RollbackPreview> {
   const resolved = resolveRollbackTarget(project.id, deploymentId);
   if (!resolved.ok) return { ok: false, error: resolved.error };
   const target = resolved.target;

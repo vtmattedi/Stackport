@@ -1,14 +1,14 @@
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
 import { getDatabase, initializeDatabase } from "../src/config/database";
-import { createProject } from "../src/modules/projects/operations";
+import { createProject } from "./helpers/instances";
 import { actionRegistry, projectRepoKey } from "../src/modules/actions/registry";
 import { clearPendingAutoDeploy, requestAutoDeploy, resetPendingAutoDeploys } from "../src/modules/automation/autoDeploy";
 
 const commit = (sha: string) => ({ sha, commitMessage: `commit ${sha}`, commitAuthor: "dev", commitAt: null });
 
 function row(projectId: number) {
-  return getDatabase().prepare("SELECT pending_deploy_sha, last_commit_sha FROM projects WHERE id = ?").get(projectId) as { pending_deploy_sha: string | null; last_commit_sha: string | null };
+  return getDatabase().prepare("SELECT pending_deploy_sha, last_commit_sha FROM project_instances WHERE id = ?").get(projectId) as { pending_deploy_sha: string | null; last_commit_sha: string | null };
 }
 
 /** Occupies the project's action slot until the returned function is called. */
@@ -39,7 +39,7 @@ test("a queued deploy is dropped when the project is paused before the slot free
   const { id } = createProject({ name: "paused", sourceType: "github", githubRepo: "o/r" });
   const release = holdSlot(id);
   requestAutoDeploy(id, commit("ccc"), "auto");
-  getDatabase().prepare("UPDATE projects SET paused = 1 WHERE id = ?").run(id);
+  getDatabase().prepare("UPDATE project_instances SET paused = 1 WHERE id = ?").run(id);
   release();
   await settle(); await settle();
   assert.equal(row(id).pending_deploy_sha, null);
@@ -50,7 +50,7 @@ test("switching to manual drops the queued deploy too", async () => {
   const { id } = createProject({ name: "manual", sourceType: "github", githubRepo: "o/r" });
   const release = holdSlot(id);
   requestAutoDeploy(id, commit("ddd"), "auto");
-  getDatabase().prepare("UPDATE projects SET deploy_trigger = 'manual' WHERE id = ?").run(id);
+  getDatabase().prepare("UPDATE project_instances SET deploy_trigger = 'manual' WHERE id = ?").run(id);
   release();
   await settle(); await settle();
   assert.equal(row(id).pending_deploy_sha, null);
@@ -58,7 +58,7 @@ test("switching to manual drops the queued deploy too", async () => {
 
 test("a restart clears stale queue markers", () => {
   const { id } = createProject({ name: "restart", sourceType: "github", githubRepo: "o/r" });
-  getDatabase().prepare("UPDATE projects SET pending_deploy_sha = 'eee' WHERE id = ?").run(id);
+  getDatabase().prepare("UPDATE project_instances SET pending_deploy_sha = 'eee' WHERE id = ?").run(id);
   resetPendingAutoDeploys();
   assert.equal(row(id).pending_deploy_sha, null);
 });

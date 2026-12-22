@@ -1,5 +1,5 @@
 import { Server as SocketIOServer } from "socket.io";
-import type { Project } from "../modules/projects/types";
+import type { InstanceContext } from "../modules/projects/types";
 import { actionRegistry, projectRepoKey, type ActionRecord } from "../modules/actions/registry";
 import type { ActionProgressEvent } from "../modules/actions/progressTicker";
 import { buildProgressTracker, type BuildPhase } from "../modules/actions/progress";
@@ -137,7 +137,7 @@ export function emitProjectResourceSample(event: ProjectResourceSampleEvent): vo
   io?.to(`project:${event.projectId}`).emit("project:resource-sample", event);
 }
 
-export function emitProjectDataUpdate(projectId: number, project: Project): void {
+export function emitProjectDataUpdate(projectId: number, project: InstanceContext): void {
   io?.to(`project:${projectId}`).emit("project:update", {
     projectId,
     project,

@@ -3,7 +3,6 @@ import { getDatabase } from "../../config/database";
 import { dockerRun, type DockerRun } from "../ingress/networks";
 import { INGRESS_NETWORK, ISOLATED_NETWORK_PREFIX, LEGACY_INGRESS_PREFIX } from "../../shared/ingressNames";
 import { GROUP_NETWORK_PREFIX } from "../../shared/networkGroups";
-import { expectedComposeProjectName } from "../projects/workspace";
 import { SingleFlightCache } from "../../shared/singleFlightCache";
 import { computeHeadroom, readAddressPools, slotsTaken, type AddressPool, type NetworkHeadroom } from "./networkHeadroom";
 
@@ -62,7 +61,7 @@ const BUILT_IN = new Set(["bridge", "host", "none"]);
 /** Stackport's own stack is Compose project `stackport` (docker-compose.system.yml). */
 const SYSTEM_COMPOSE_PROJECT = "stackport";
 
-export interface ProjectRef { id: number; name: string; compose_slug?: string | null }
+export interface ProjectRef { id: number; name: string; compose_name: string }
 
 export function classifyNetwork(raw: RawNetwork, projects: ProjectRef[]): NetworkOwner {
   const name = raw.Name ?? "";
@@ -79,7 +78,7 @@ export function classifyNetwork(raw: RawNetwork, projects: ProjectRef[]): Networ
   const compose = labels["com.docker.compose.project"];
   if (compose === SYSTEM_COMPOSE_PROJECT || (compose && compose === config.appServiceName)) return { kind: "stackport", label: "Stackport's own stack", projectId: null };
   if (compose) {
-    const project = projects.find((p) => expectedComposeProjectName({ id: p.id, name: p.name, compose_slug: p.compose_slug }) === compose);
+    const project = projects.find((p) => p.compose_name === compose);
     if (project) return { kind: "project", label: project.name, projectId: project.id };
     return { kind: "other", label: `Compose project ${compose}`, projectId: null };
   }
@@ -105,7 +104,7 @@ export function describeNetwork(raw: RawNetwork, projects: ProjectRef[], pools: 
 }
 
 function listProjectRefs(): ProjectRef[] {
-  return getDatabase().prepare("SELECT id, name, compose_slug FROM projects").all() as ProjectRef[];
+  return getDatabase().prepare("SELECT i.id, CASE WHEN p.primary_instance_id = i.id THEN p.name ELSE p.name || ' · ' || i.name END AS name, i.compose_name FROM project_instances i JOIN projects p ON p.id = i.project_id").all() as ProjectRef[];
 }
 
 /** Every network with its owner, and the pool headroom computed from the same read. */

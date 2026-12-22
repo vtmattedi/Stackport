@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { requireAuth } from "../../modules/identity/middleware/session";
-import { getProjectById, isComposePolicyEnforced, resolveComposeConfigDetailed } from "../../modules/deployments/operations";
+import { isComposePolicyEnforced, resolveComposeConfigDetailed } from "../../modules/deployments/operations";
+import { getInstance } from "../../modules/projects/instances";
 import { validateCertificateMounts } from "../../modules/deployments/compose/projectCertificates";
 import { expectedComposeProjectName, projectRepoDir } from "../../modules/projects/workspace";
 import {
@@ -17,7 +18,7 @@ function background(task: Promise<void>, projectId: number): void {
 }
 
 function projectFor(req: Request, res: Response) {
-  const project = getProjectById(Number(req.params["id"]));
+  const project = getInstance(Number(req.params["id"]));
   if (!project) res.status(404).json({ error: "Project not found." });
   return project;
 }
@@ -28,7 +29,7 @@ function bindingFor(req: Request, res: Response, projectId: number) {
   return binding;
 }
 
-async function validatedConsumers(project: NonNullable<ReturnType<typeof getProjectById>>, input: unknown, except?: number) {
+async function validatedConsumers(project: NonNullable<ReturnType<typeof getInstance>>, input: unknown, except?: number) {
   if (!isComposePolicyEnforced(project.id)) throw new Error("Managed certificates require Compose policy enforcement.");
   if (!project.composeFile) throw new Error("Select a Compose file first.");
   const consumers = parseCertificateConsumers(input);

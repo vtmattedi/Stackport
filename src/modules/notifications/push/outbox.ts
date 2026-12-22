@@ -14,7 +14,7 @@ export interface PushLease {
   lease_token: string;
   event_type: NotificationEventType;
   event_key: string;
-  project_id: number | null;
+  instance_id: number | null;
   payload_json: string;
   expires_at_ms: number;
 }
@@ -32,7 +32,7 @@ export function enqueuePushEventTx(db: Database.Database, event: DurablePushEven
     || !PUSH_EVENT_TYPES.includes(event.type) || !event.eventKey.startsWith(`${event.type}:`)) throw new Error("Invalid push event identity");
   if (!["info", "warning", "error"].includes(event.severity)) throw new Error("Invalid push severity");
   // eslint-disable-next-line security/detect-unsafe-regex -- measured: stays linear on a 200 000 character adversarial input (under 1 ms).
-  if (!/^\/(?:projects(?:\/[1-9]\d*(?:\/[a-z-]+)?)?|settings\/(?:general|notifications|domains(?:\?domainTab=hostinger)?|backup)|host\/hardware\?view=vps-traffic)$/.test(event.url)) throw new Error("Invalid push navigation path");
+  if (!/^\/(?:(?:projects|instances)(?:\/[1-9]\d*(?:\/[a-z-]+)?)?|settings\/(?:general|notifications|domains(?:\?domainTab=hostinger)?|backup)|host\/hardware\?view=vps-traffic)$/.test(event.url)) throw new Error("Invalid push navigation path");
   if (event.projectId !== undefined && (!Number.isSafeInteger(event.projectId) || event.projectId <= 0)) throw new Error("Invalid push project ID");
   const created = Date.parse(event.createdAt);
   const expires = Math.min(created + PUSH_LIFETIME_MS[event.type], event.expiresAt ? Date.parse(event.expiresAt) : Infinity);
@@ -50,7 +50,7 @@ export function enqueuePushEventTx(db: Database.Database, event: DurablePushEven
   const recipients = db.prepare("SELECT id, label FROM push_subscriptions").all() as { id: number; label: string }[];
   if (!recipients.length) return { eventId: null, inserted: false };
   const result = db.prepare(`INSERT INTO push_events
-    (event_key, event_type, severity, project_id, payload_json, created_at_ms, expires_at_ms)
+    (event_key, event_type, severity, instance_id, payload_json, created_at_ms, expires_at_ms)
     VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(event_key) DO NOTHING`)
     .run(event.eventKey, event.type, event.severity, event.projectId ?? null, JSON.stringify(payload), created, expires);
   if (!result.changes) return { eventId: (db.prepare("SELECT id FROM push_events WHERE event_key = ?").get(event.eventKey) as { id: number }).id, inserted: false };
@@ -101,7 +101,7 @@ export function claimDueDeliveries(db: Database.Database, now = Date.now(), limi
     for (const { id } of due) {
       db.prepare(`UPDATE push_deliveries SET status = 'leased', lease_token = ?, lease_until_ms = ?,
         attempts = attempts + 1, updated_at_ms = ? WHERE id = ?`).run(randomUUID(), now + PUSH_LEASE_MS, now, id);
-      leases.push(db.prepare(`SELECT d.*, e.event_type, e.event_key, e.project_id, e.payload_json, e.expires_at_ms
+      leases.push(db.prepare(`SELECT d.*, e.event_type, e.event_key, e.instance_id, e.payload_json, e.expires_at_ms
         FROM push_deliveries d JOIN push_events e ON e.id = d.event_id WHERE d.id = ?`).get(id) as PushLease);
     }
     return leases;
@@ -119,7 +119,7 @@ export function leaseIsEligible(db: Database.Database, lease: PushLease, now = D
   else if (!pushEnabled(db, lease.event_type)) reason = "preference_disabled";
   else if (!lease.subscription_id || !db.prepare("SELECT id FROM push_subscriptions WHERE id = ?").get(lease.subscription_id)) reason = "browser_removed";
   else if (lease.event_type === "health_check") {
-    const project = db.prepare("SELECT last_status, paused, health_incident_key FROM projects WHERE id = ?").get(lease.project_id) as { last_status: string; paused: number; health_incident_key: string | null } | undefined;
+    const project = db.prepare("SELECT last_status, paused, health_incident_key FROM project_instances WHERE id = ?").get(lease.instance_id) as { last_status: string; paused: number; health_incident_key: string | null } | undefined;
     if (!project || project.paused || project.last_status !== "down" || project.health_incident_key !== lease.event_key) reason = "health_incident_resolved";
   }
   if (reason) {

@@ -10,9 +10,9 @@ import {
 import { NetworkGroupError } from "../src/modules/deployments/networkGroupAssignment";
 
 const PROJECTS: Record<number, ProjectLike> = {
-  1: { id: 1, name: "shop", groupName: "prod", lastStatus: "up", autoDeployBranch: "main" },
-  2: { id: 2, name: "blog", groupName: "staging", lastStatus: "down", autoDeployBranch: null },
-  3: { id: 3, name: "loose", groupName: null, lastStatus: "up", autoDeployBranch: null },
+  1: { id: 1, name: "shop", groupName: "prod", lastStatus: "up", desiredBranch: "main" },
+  2: { id: 2, name: "blog", groupName: "staging", lastStatus: "down", desiredBranch: null },
+  3: { id: 3, name: "loose", groupName: null, lastStatus: "up", desiredBranch: null },
 };
 
 const token = (overrides: Partial<ApiToken> = {}): ApiToken => ({
@@ -55,14 +55,14 @@ test("the four write tools are registered, marked destructive", async () => {
     await Promise.all([server.connect(b), client.connect(a)]);
     return (await client.listTools()).tools;
   })());
-  assert.deepEqual(tools.map((t) => t.name).sort(), ["stackport_create_project_from_repository", "stackport_deploy_project", "stackport_pull_project", "stackport_restart_project", "stackport_rollback_project", "stackport_set_network_group", "stackport_set_project_hostname", "stackport_stop_project"]);
+  assert.deepEqual(tools.map((t) => t.name).sort(), ["stackport_create_project_from_repository", "stackport_deploy_instance", "stackport_pull_instance", "stackport_restart_instance", "stackport_rollback_instance", "stackport_set_instance_hostname", "stackport_set_network_group", "stackport_stop_instance"]);
   assert.ok(tools.every((t) => t.annotations?.destructiveHint === true));
   await h.close();
 });
 
 test("a first call only describes what would happen; nothing starts", async () => {
   const h = await connect();
-  const out = await h.call("stackport_stop_project", { projectId: 1 });
+  const out = await h.call("stackport_stop_instance", { instanceId: 1 });
   assert.equal(out.isError, false);
   assert.equal(out.body?.["requiresConfirmation"], true);
   assert.match(String(out.body?.["summary"]), /Stop "shop"/);
@@ -73,12 +73,12 @@ test("a first call only describes what would happen; nothing starts", async () =
 
 test("the confirmation id from the preview runs it, once", async () => {
   const h = await connect();
-  const preview = await h.call("stackport_deploy_project", { projectId: 1, branch: "release" });
+  const preview = await h.call("stackport_deploy_instance", { instanceId: 1, branch: "release" });
   const id = String(preview.body?.["confirmationId"]);
-  const run = await h.call("stackport_deploy_project", { projectId: 1, branch: "release", confirmationId: id });
+  const run = await h.call("stackport_deploy_instance", { instanceId: 1, branch: "release", confirmationId: id });
   assert.equal(run.body?.["started"], true);
   assert.deepEqual(h.started, [{ kind: "deploy", projectId: 1, params: { branch: "release" }, actor: "token:ci#7" }]);
-  const again = await h.call("stackport_deploy_project", { projectId: 1, branch: "release", confirmationId: id });
+  const again = await h.call("stackport_deploy_instance", { instanceId: 1, branch: "release", confirmationId: id });
   assert.equal(again.isError, true, "single use");
   assert.equal(h.started.length, 1);
   await h.close();
@@ -86,12 +86,12 @@ test("the confirmation id from the preview runs it, once", async () => {
 
 test("a confirmation does not carry over to other arguments, projects or tools", async () => {
   const h = await connect();
-  const id = String((await h.call("stackport_deploy_project", { projectId: 1, branch: "main" })).body?.["confirmationId"]);
-  assert.equal((await h.call("stackport_deploy_project", { projectId: 1, branch: "other", confirmationId: id })).isError, true);
-  const id2 = String((await h.call("stackport_deploy_project", { projectId: 1 })).body?.["confirmationId"]);
-  assert.equal((await h.call("stackport_deploy_project", { projectId: 2, confirmationId: id2 })).isError, true);
-  const id3 = String((await h.call("stackport_deploy_project", { projectId: 1 })).body?.["confirmationId"]);
-  assert.equal((await h.call("stackport_stop_project", { projectId: 1, confirmationId: id3 })).isError, true);
+  const id = String((await h.call("stackport_deploy_instance", { instanceId: 1, branch: "main" })).body?.["confirmationId"]);
+  assert.equal((await h.call("stackport_deploy_instance", { instanceId: 1, branch: "other", confirmationId: id })).isError, true);
+  const id2 = String((await h.call("stackport_deploy_instance", { instanceId: 1 })).body?.["confirmationId"]);
+  assert.equal((await h.call("stackport_deploy_instance", { instanceId: 2, confirmationId: id2 })).isError, true);
+  const id3 = String((await h.call("stackport_deploy_instance", { instanceId: 1 })).body?.["confirmationId"]);
+  assert.equal((await h.call("stackport_stop_instance", { instanceId: 1, confirmationId: id3 })).isError, true);
   assert.deepEqual(h.started, []);
   await h.close();
 });
@@ -100,23 +100,23 @@ test("pull and deploy reject a confirmation when the previously previewed branch
   const h = await connect();
   const project = PROJECTS[1];
   try {
-    for (const tool of ["stackport_pull_project", "stackport_deploy_project"]) {
-      project.autoDeployBranch = "main";
-      const preview = await h.call(tool, { projectId: 1 });
+    for (const tool of ["stackport_pull_instance", "stackport_deploy_instance"]) {
+      project.desiredBranch = "main";
+      const preview = await h.call(tool, { instanceId: 1 });
       assert.match(String(preview.body?.["summary"]), /from main/);
-      project.autoDeployBranch = "release";
-      assert.equal((await h.call(tool, { projectId: 1, confirmationId: preview.body?.["confirmationId"] })).isError, true);
+      project.desiredBranch = "release";
+      assert.equal((await h.call(tool, { instanceId: 1, confirmationId: preview.body?.["confirmationId"] })).isError, true);
     }
     assert.deepEqual(h.started, []);
   } finally {
-    project.autoDeployBranch = "main";
+    project.desiredBranch = "main";
     await h.close();
   }
 });
 
 test("a made-up confirmation id never runs anything", async () => {
   const h = await connect();
-  const out = await h.call("stackport_restart_project", { projectId: 1, confirmationId: "11111111-1111-4111-8111-111111111111" });
+  const out = await h.call("stackport_restart_instance", { instanceId: 1, confirmationId: "11111111-1111-4111-8111-111111111111" });
   assert.equal(out.isError, true);
   assert.deepEqual(h.started, []);
   await h.close();
@@ -125,9 +125,9 @@ test("a made-up confirmation id never runs anything", async () => {
 test("a confirmation expires after five minutes", async () => {
   let now = 1_000_000;
   const h = await connect({ now: () => now });
-  const id = String((await h.call("stackport_stop_project", { projectId: 1 })).body?.["confirmationId"]);
+  const id = String((await h.call("stackport_stop_instance", { instanceId: 1 })).body?.["confirmationId"]);
   now += CONFIRMATION_TTL_MS + 1;
-  assert.equal((await h.call("stackport_stop_project", { projectId: 1, confirmationId: id })).isError, true);
+  assert.equal((await h.call("stackport_stop_instance", { instanceId: 1, confirmationId: id })).isError, true);
   assert.deepEqual(h.started, []);
   await h.close();
 });
@@ -141,11 +141,11 @@ test("a confirmation issued to one token is useless to another", () => {
 
 test("a token limited to a group cannot act outside it, not even to preview", async () => {
   const h = await connect({ token: token({ projectGroup: "staging" }) });
-  const outside = await h.call("stackport_stop_project", { projectId: 1 });
+  const outside = await h.call("stackport_stop_instance", { instanceId: 1 });
   assert.equal(outside.isError, true);
   assert.match(outside.text, /group "staging"/);
-  assert.equal((await h.call("stackport_stop_project", { projectId: 3 })).isError, true, "a project with no group is outside every group");
-  assert.equal((await h.call("stackport_stop_project", { projectId: 2 })).isError, false);
+  assert.equal((await h.call("stackport_stop_instance", { instanceId: 3 })).isError, true, "a project with no group is outside every group");
+  assert.equal((await h.call("stackport_stop_instance", { instanceId: 2 })).isError, false);
   await h.close();
 });
 
@@ -158,11 +158,11 @@ test("mayActOn: no group means every project", () => {
 
 test("an unknown project and a busy project give clear errors", async () => {
   const h = await connect();
-  assert.match((await h.call("stackport_stop_project", { projectId: 99 })).text, /No project with id 99/);
+  assert.match((await h.call("stackport_stop_instance", { instanceId: 99 })).text, /No instance with id 99/);
   await h.close();
   const busy = await connect({ busy: true });
-  const id = String((await busy.call("stackport_stop_project", { projectId: 1 })).body?.["confirmationId"]);
-  const out = await busy.call("stackport_stop_project", { projectId: 1, confirmationId: id });
+  const id = String((await busy.call("stackport_stop_instance", { instanceId: 1 })).body?.["confirmationId"]);
+  const out = await busy.call("stackport_stop_instance", { instanceId: 1, confirmationId: id });
   assert.equal(out.isError, true);
   assert.match(out.text, /already running/);
   await busy.close();
@@ -170,16 +170,16 @@ test("an unknown project and a busy project give clear errors", async () => {
 
 test("a rollback runs the revision the preview showed", async () => {
   const h = await connect();
-  const preview = await h.call("stackport_rollback_project", { projectId: 1 });
+  const preview = await h.call("stackport_rollback_instance", { instanceId: 1 });
   assert.match(String(preview.body?.["summary"]), /commit abcdef1/);
-  await h.call("stackport_rollback_project", { projectId: 1, confirmationId: String(preview.body?.["confirmationId"]) });
+  await h.call("stackport_rollback_instance", { instanceId: 1, confirmationId: String(preview.body?.["confirmationId"]) });
   assert.deepEqual(h.started[0].params, { deploymentId: 41 });
   await h.close();
 });
 
 test("a rollback with nothing to go back to fails before a confirmation is issued", async () => {
   const h = await connect();
-  const out = await h.call("stackport_rollback_project", { projectId: 3 });
+  const out = await h.call("stackport_rollback_instance", { instanceId: 3 });
   assert.equal(out.isError, true);
   assert.match(out.text, /No earlier successful deployment/);
   await h.close();
@@ -187,7 +187,7 @@ test("a rollback with nothing to go back to fails before a confirmation is issue
 
 test("a branch name that is not valid is refused in the preview", async () => {
   const h = await connect();
-  const out = await h.call("stackport_deploy_project", { projectId: 1, branch: "bad branch; rm -rf /" });
+  const out = await h.call("stackport_deploy_instance", { instanceId: 1, branch: "bad branch; rm -rf /" });
   assert.equal(out.isError, true);
   assert.match(out.text, /Invalid branch/);
   await h.close();
@@ -216,30 +216,30 @@ function fakeNet(initial: Record<number, { group: string; services: string[] }> 
 test("network group: the first call only describes it; the confirmed call applies exactly what was described", async () => {
   const f = fakeNet({ 3: { group: "team", services: ["cache"] } });
   const h = await connect({ net: f.net });
-  const preview = await h.call("stackport_set_network_group", { projectId: 1, group: "Team", services: ["db", "api", "db"] });
+  const preview = await h.call("stackport_set_network_group", { instanceId: 1, group: "Team", services: ["db", "api", "db"] });
   assert.equal(preview.isError, false);
   assert.equal(preview.body?.["requiresConfirmation"], true);
   assert.match(String(preview.body?.["summary"]), /network group "team".*db \(as db\.p1\)/s);
   assert.match(String(preview.body?.["summary"]), /loose/, "names the projects that gain a path");
   assert.deepEqual(f.applied, []);
   const id = String(preview.body?.["confirmationId"]);
-  const done = await h.call("stackport_set_network_group", { projectId: 1, group: "Team", services: ["db", "api"], confirmationId: id });
+  const done = await h.call("stackport_set_network_group", { instanceId: 1, group: "Team", services: ["db", "api"], confirmationId: id });
   assert.equal(done.body?.["done"], true);
   assert.deepEqual(f.applied, [{ projectId: 1, group: "team", services: ["api", "db"] }]);
   assert.deepEqual((done.body?.["services"] as { hostname: string }[]).map((s) => s.hostname), ["api.p1", "db.p1"]);
-  assert.equal((await h.call("stackport_set_network_group", { projectId: 1, group: "team", services: ["api", "db"], confirmationId: id })).isError, true, "single use");
+  assert.equal((await h.call("stackport_set_network_group", { instanceId: 1, group: "team", services: ["api", "db"], confirmationId: id })).isError, true, "single use");
   await h.close();
 });
 
 test("network group: a confirmation is only good for the group and services it described", async () => {
   const f = fakeNet();
   const h = await connect({ net: f.net });
-  const id = String((await h.call("stackport_set_network_group", { projectId: 1, group: "team", services: ["db"] })).body?.["confirmationId"]);
-  assert.equal((await h.call("stackport_set_network_group", { projectId: 1, group: "team", services: ["db", "api"], confirmationId: id })).isError, true);
-  const id2 = String((await h.call("stackport_set_network_group", { projectId: 1, group: "team", services: ["db"] })).body?.["confirmationId"]);
-  assert.equal((await h.call("stackport_set_network_group", { projectId: 1, group: "other", services: ["db"], confirmationId: id2 })).isError, true);
-  const id3 = String((await h.call("stackport_set_network_group", { projectId: 1, group: "team", services: ["db"] })).body?.["confirmationId"]);
-  assert.equal((await h.call("stackport_stop_project", { projectId: 1, confirmationId: id3 })).isError, true, "nor for another tool");
+  const id = String((await h.call("stackport_set_network_group", { instanceId: 1, group: "team", services: ["db"] })).body?.["confirmationId"]);
+  assert.equal((await h.call("stackport_set_network_group", { instanceId: 1, group: "team", services: ["db", "api"], confirmationId: id })).isError, true);
+  const id2 = String((await h.call("stackport_set_network_group", { instanceId: 1, group: "team", services: ["db"] })).body?.["confirmationId"]);
+  assert.equal((await h.call("stackport_set_network_group", { instanceId: 1, group: "other", services: ["db"], confirmationId: id2 })).isError, true);
+  const id3 = String((await h.call("stackport_set_network_group", { instanceId: 1, group: "team", services: ["db"] })).body?.["confirmationId"]);
+  assert.equal((await h.call("stackport_stop_instance", { instanceId: 1, confirmationId: id3 })).isError, true, "nor for another tool");
   assert.deepEqual(f.applied, []);
   await h.close();
 });
@@ -247,9 +247,9 @@ test("network group: a confirmation is only good for the group and services it d
 test("network group: leaving the group is described as such and clears the services", async () => {
   const f = fakeNet({ 1: { group: "team", services: ["db"] } });
   const h = await connect({ net: f.net });
-  const preview = await h.call("stackport_set_network_group", { projectId: 1, group: "", services: ["db"] });
+  const preview = await h.call("stackport_set_network_group", { instanceId: 1, group: "", services: ["db"] });
   assert.match(String(preview.body?.["summary"]), /Take "shop" out of its network group "team"/);
-  await h.call("stackport_set_network_group", { projectId: 1, group: "", services: ["db"], confirmationId: String(preview.body?.["confirmationId"]) });
+  await h.call("stackport_set_network_group", { instanceId: 1, group: "", services: ["db"], confirmationId: String(preview.body?.["confirmationId"]) });
   assert.deepEqual(f.applied, [{ projectId: 1, group: null, services: [] }]);
   await h.close();
 });
@@ -257,11 +257,11 @@ test("network group: leaving the group is described as such and clears the servi
 test("network group: bad names and unknown services are refused before any confirmation exists", async () => {
   const f = fakeNet();
   const h = await connect({ net: f.net });
-  assert.equal((await h.call("stackport_set_network_group", { projectId: 1, group: "has space" })).isError, true);
-  const ghost = await h.call("stackport_set_network_group", { projectId: 1, group: "team", services: ["ghost"] });
+  assert.equal((await h.call("stackport_set_network_group", { instanceId: 1, group: "has space" })).isError, true);
+  const ghost = await h.call("stackport_set_network_group", { instanceId: 1, group: "team", services: ["ghost"] });
   assert.equal(ghost.isError, true);
   assert.match(ghost.text, /Not services/);
-  assert.equal((await h.call("stackport_set_network_group", { projectId: 99, group: "team" })).isError, true);
+  assert.equal((await h.call("stackport_set_network_group", { instanceId: 99, group: "team" })).isError, true);
   assert.deepEqual(f.applied, []);
   await h.close();
 });
@@ -269,11 +269,11 @@ test("network group: bad names and unknown services are refused before any confi
 test("network group: a token limited to a project group cannot join a network group that has projects outside it", async () => {
   const f = fakeNet({ 1: { group: "prod-net", services: ["db"] } });
   const h = await connect({ net: f.net, token: token({ projectGroup: "staging" }) });
-  const blocked = await h.call("stackport_set_network_group", { projectId: 2, group: "prod-net", services: ["web"] });
+  const blocked = await h.call("stackport_set_network_group", { instanceId: 2, group: "prod-net", services: ["web"] });
   assert.equal(blocked.isError, true);
   assert.match(blocked.text, /outside it \(shop\)/);
-  assert.equal((await h.call("stackport_set_network_group", { projectId: 2, group: "staging-net", services: ["web"] })).isError, false, "a group with no outside members is fine");
-  assert.equal((await h.call("stackport_set_network_group", { projectId: 1, group: "x" })).isError, true, "and the project itself must be in scope");
+  assert.equal((await h.call("stackport_set_network_group", { instanceId: 2, group: "staging-net", services: ["web"] })).isError, false, "a group with no outside members is fine");
+  assert.equal((await h.call("stackport_set_network_group", { instanceId: 1, group: "x" })).isError, true, "and the project itself must be in scope");
   assert.deepEqual(f.applied, []);
   await h.close();
 });
@@ -281,10 +281,10 @@ test("network group: a token limited to a project group cannot join a network gr
 test("network group: the scope check is repeated on the confirmed call", async () => {
   const f = fakeNet();
   const h = await connect({ net: f.net, token: token({ projectGroup: "staging" }) });
-  const id = String((await h.call("stackport_set_network_group", { projectId: 2, group: "lab", services: ["web"] })).body?.["confirmationId"]);
+  const id = String((await h.call("stackport_set_network_group", { instanceId: 2, group: "lab", services: ["web"] })).body?.["confirmationId"]);
   // Between the preview and the confirmation a production project joins that network group.
   f.groups[1] = { group: "lab", services: ["db"] };
-  const result = await h.call("stackport_set_network_group", { projectId: 2, group: "lab", services: ["web"], confirmationId: id });
+  const result = await h.call("stackport_set_network_group", { instanceId: 2, group: "lab", services: ["web"], confirmationId: id });
   assert.equal(result.isError, true);
   assert.match(result.text, /outside it/);
   assert.deepEqual(f.applied, []);
@@ -314,15 +314,15 @@ test("every write tool says it is destructive, in its description and in its ann
     assert.match(tool.title ?? "", /\(destructive\)$/, tool.name);
   }
   const descriptions = Object.fromEntries(tools.map((t) => [t.name, t.description ?? ""]));
-  assert.match(descriptions["stackport_stop_project"], /domains stop working/);
-  assert.match(descriptions["stackport_restart_project"], /no pull, no build/);
+  assert.match(descriptions["stackport_stop_instance"], /domains stop working/);
+  assert.match(descriptions["stackport_restart_instance"], /no pull, no build/);
   assert.match(descriptions["stackport_set_network_group"], /security-sensitive/);
   await client.close();
 });
 
 test("restart: refused in the preview when the checkout has moved on, with no confirmation issued", async () => {
   const h = await connect({ restartBlocker: "The checkout is at 1234567 but the running revision is abcdef1." });
-  const out = await h.call("stackport_restart_project", { projectId: 1 });
+  const out = await h.call("stackport_restart_instance", { instanceId: 1 });
   assert.equal(out.isError, true);
   assert.match(out.text, /running revision is abcdef1/);
   assert.equal(out.body?.["confirmationId"], undefined);
@@ -332,7 +332,7 @@ test("restart: refused in the preview when the checkout has moved on, with no co
 
 test("restart: when nothing blocks it, the preview says no pull and no build", async () => {
   const h = await connect();
-  const out = await h.call("stackport_restart_project", { projectId: 1 });
+  const out = await h.call("stackport_restart_instance", { instanceId: 1 });
   assert.equal(out.isError, false);
   assert.match(String(out.body?.["summary"]), /no pull, no build/);
   await h.close();

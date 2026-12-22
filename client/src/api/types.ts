@@ -44,18 +44,34 @@ export interface ProjectWebhookInfo {
 }
 
 export interface DeployTriggerResult {
-  project: Project;
+  project: Instance;
   installError?: string | null;
   warning?: string | null;
 }
 
-export interface Project {
-  branchParentId?: number | null;
-  branchShareEnv?: boolean;
-  branchComment?: boolean;
+/**
+ * One instance: the unit that runs, deploys and has its own checkout, Compose stack, domains and env. Its project's
+ * name, group, repository binding and security policy are carried alongside, so a page that works on one instance
+ * has everything in one object. `id` is the instance ID; the project's is `projectId`.
+ */
+export interface Instance {
+  /** The project this instance belongs to. */
+  projectId: number;
+  /** The project's name, the same for every instance. `name` is what the operator reads for this instance. */
+  projectName: string;
+  /** The instance's own name, unique within its project. */
+  instanceName: string;
+  /** The permanent first instance of its project. It cannot be deleted or promoted away. */
+  isPrimary: boolean;
+  /** independent: its own env files. shared_primary: reads the primary instance's env files live, read-only. Secondary instances only. */
+  envMode: EnvMode;
+  /** Post the instance's URL to its pull request once it is live. */
+  commentOnPullRequest: boolean;
   groupName: string | null;
-  /** The checkout folder under the deploy root. Stored, so it does not change when the project is renamed. */
+  /** The checkout folder under the deploy root. Fixed at creation, so it does not change when anything is renamed. */
   deployFolder?: string | null;
+  /** The Docker Compose project name of this instance (its containers, networks and volumes). Fixed at creation. */
+  composeName: string;
   classification?: ProjectClassification | null;
   importPending?: boolean;
   id: number;
@@ -92,7 +108,7 @@ export interface Project {
   githubCredentialId: number | null;
   paused: boolean;
   favorite: boolean;
-  autoDeployBranch: string | null;
+  desiredBranch: string | null;
   lastCommitSha: string | null;
   lastCommitMessage: string | null;
   lastCommitAuthor: string | null;
@@ -118,9 +134,69 @@ export interface Project {
   updatedAt: string;
 }
 
+export type EnvMode = "independent" | "shared_primary";
+
+/** A project with every instance it has. Returned by GET /projects and pushed on the `projects` live channel. */
+export interface ProjectView {
+  id: number;
+  name: string;
+  sourceType: "github" | "upload";
+  githubRepo: string | null;
+  githubAuthMode: "app" | null;
+  githubRepositoryId: number | null;
+  githubInstallationId: number | null;
+  credentialId: number | null;
+  githubCredentialId: number | null;
+  groupName: string | null;
+  /** Purpose and tags. The environment belongs to each instance. */
+  classification: ProjectClassification | null;
+  favorite: boolean;
+  importPending: boolean;
+  primaryInstanceId: number | null;
+  /** Policy for every instance: resolved-config violations reject a deploy. */
+  composePolicyEnforced: boolean;
+  /** Policy for every instance: services get hardened defaults. */
+  hardenedDefaults: boolean;
+  branches: GitHubBranch[];
+  branchesFetchedAt: string | null;
+  webhook: ProjectWebhookState | null;
+  instanceCount: number;
+  instances: Instance[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** An instance's own settings. Project-wide settings go through updateProject. */
+export interface UpdateInstanceInput {
+  /** The instance's name, unique within its project. */
+  name?: string;
+  environment?: string | null;
+  desiredBranch?: string | null;
+  internalPort?: number | null;
+  healthCheckEndpoint?: string | null;
+  healthCheckDomainId?: number | null;
+  healthCheckIntervalS?: number;
+  deployHealthGraceS?: number;
+  autoRollbackUnhealthy?: boolean;
+  nginxExtraConfig?: string | null;
+  nginxExtraBlocks?: string | null;
+}
+
+export interface CreateInstanceInput {
+  branch: string;
+  /** Defaults to the branch. */
+  name?: string;
+  environment?: string | null;
+  envMode?: EnvMode;
+  deployTrigger?: DeployTrigger;
+  /** Reserve a URL from the default base domain. Without it the instance has no URL. */
+  generateHostname?: boolean;
+  commentOnPullRequest?: boolean;
+}
+
 export interface OrganizationBatchInput {
   targets: { id: number; expected: { groupName: string | null; classification: ProjectClassification | null } }[];
-  changes: { groupName?: string | null; purpose?: string | null; environment?: string | null; tags?: { add?: string[]; remove?: string[] } };
+  changes: { groupName?: string | null; purpose?: string | null; tags?: { add?: string[]; remove?: string[] } };
 }
 
 export interface OrganizationBatchResult {
@@ -321,14 +397,14 @@ export interface ProjectRepoFolderScanResult {
 
 export interface ProjectUpdateEvent {
   projectId: number;
-  project: Project;
+  project: Instance;
   ok: boolean;
   output: string;
 }
 
 export interface ProjectBranchesResult {
   branches: GitHubBranch[];
-  autoDeployBranch: string | null;
+  desiredBranch: string | null;
   fetchedAt: string | null;
 }
 
@@ -581,7 +657,10 @@ export interface ManagedDomain {
 export interface HostnameOverview {
   id: number;
   projectId: number;
+  instanceId: number;
   projectName: string;
+  instanceName: string;
+  isPrimary: boolean;
   domain: string;
   baseDomain: string | null;
   label: string | null;

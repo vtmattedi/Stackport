@@ -125,13 +125,15 @@ function finish(deliveryId: string, status: DeliveryStatus, detail: string | nul
 }
 
 interface ProjectTarget {
-  id: number; name: string; paused: number; deploy_trigger: string; auto_deploy_branch: string | null; last_commit_sha: string | null; github_deploy_on: string | null;
+  id: number; name: string; paused: number; deploy_trigger: string; desired_branch: string | null; last_commit_sha: string | null; github_deploy_on: string | null;
 }
 
 /** Projects bound to this repository id through this installation. */
 function projectsFor(installationId: number, repositoryId: number): ProjectTarget[] {
   return getDatabase().prepare(
-    "SELECT id, name, paused, deploy_trigger, auto_deploy_branch, last_commit_sha, github_deploy_on FROM projects WHERE github_auth_mode = 'app' AND github_installation_id = ? AND github_repository_id = ?",
+    `SELECT i.id, CASE WHEN p.primary_instance_id = i.id THEN p.name ELSE p.name || ' · ' || i.name END AS name, i.paused, i.deploy_trigger, i.desired_branch, i.last_commit_sha, i.github_deploy_on
+     FROM project_instances i JOIN projects p ON p.id = i.project_id
+     WHERE p.github_auth_mode = 'app' AND p.github_installation_id = ? AND p.github_repository_id = ?`,
   ).all(installationId, repositoryId) as ProjectTarget[];
 }
 
@@ -150,8 +152,8 @@ function handlePush(payload: StoredPayload): [DeliveryStatus, string] {
     if (project.github_deploy_on === "release") { outcomes.push(`${project.name}: deploys on a release, not on a push`); continue; }
     if (project.paused) { outcomes.push(`${project.name}: paused`); continue; }
     if (project.deploy_trigger === "manual") { outcomes.push(`${project.name}: deploys are manual`); continue; }
-    if (!project.auto_deploy_branch) { outcomes.push(`${project.name}: no auto-deploy branch`); continue; }
-    if (payload.ref !== `refs/heads/${project.auto_deploy_branch}`) { outcomes.push(`${project.name}: push to ${payload.ref ?? "an unknown ref"}, not ${project.auto_deploy_branch}`); continue; }
+    if (!project.desired_branch) { outcomes.push(`${project.name}: no auto-deploy branch`); continue; }
+    if (payload.ref !== `refs/heads/${project.desired_branch}`) { outcomes.push(`${project.name}: push to ${payload.ref ?? "an unknown ref"}, not ${project.desired_branch}`); continue; }
     if (payload.after === project.last_commit_sha) { outcomes.push(`${project.name}: commit already deployed`); continue; }
     if (project.github_deploy_on === "ci") {
       // Held until its checks pass; a newer push replaces it. It is settled right after this (and again when a check finishes).

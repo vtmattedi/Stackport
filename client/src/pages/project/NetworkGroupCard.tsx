@@ -4,14 +4,14 @@ import { ExpandableCard } from "../../components/ExpandableCard";
 import { Button } from "../../components/ui/button";
 import { Switch } from "../../components/ui/switch";
 import { api } from "../../api/client";
-import type { NetworkGroupView, Project } from "../../api/types";
+import type { NetworkGroupView, Instance } from "../../api/types";
 import { notify } from "../../lib/notify";
 import styles from "../ProjectDetails.module.scss";
 
 /** Lets the project's services be reached by other projects in the same network group, by a
  *  hostname that carries the project's id (`db.p7`). Separate from the project list's grouping:
  *  nothing is shared until a service is switched on here. */
-export function NetworkGroupCard({ project }: { project: Project }) {
+export function NetworkGroupCard({ project }: { project: Instance }) {
   const [view, setView] = useState<NetworkGroupView | null>(null);
   const [group, setGroup] = useState("");
   const [services, setServices] = useState<string[]>([]);

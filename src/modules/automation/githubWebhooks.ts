@@ -1,8 +1,10 @@
+import { getInstanceRow } from "../projects/instances";
 import https from "https";
 import crypto from "crypto";
 import { getDatabase } from "../../config/database";
 import { encryptSecret, decryptSecret } from "../../shared/crypto";
-import { rowToProject, type Project, type ProjectRow } from "../projects/types";
+import { rowToInstance, type InstanceContext, type InstanceRow, type ProjectRow } from "../projects/types";
+import { listProjectInstances } from "../projects/instances";
 import { getNginxAppConfig } from "../ingress/nginx/configWriter";
 import { tokenForProject } from "./githubPolling";
 import { emitProjectDataUpdate } from "../../application/realtime";
@@ -50,13 +52,13 @@ function hookUrl(publicId: string): string | null {
   return url ? `${url}/api/hooks/github/${publicId}` : null;
 }
 
-function readRow(projectId: number): ProjectRow | undefined {
-  return getDatabase().prepare("SELECT * FROM projects WHERE id = ?").get(projectId) as ProjectRow | undefined;
+function readRow(projectId: number): InstanceRow | undefined {
+  return getInstanceRow(projectId);
 }
 
 function emit(projectId: number): void {
   const row = readRow(projectId);
-  if (row) emitProjectDataUpdate(projectId, rowToProject(row));
+  if (row) emitProjectDataUpdate(projectId, rowToInstance(row));
 }
 
 function githubRequest(method: string, path: string, token: string, body?: unknown): Promise<{ status: number; body: unknown }> {
@@ -117,7 +119,7 @@ async function deleteGithubHook(repo: string, token: string, hookId: number): Pr
 }
 
 export interface EnableWebhookResult {
-  project: Project;
+  project: InstanceContext;
   installedOnGithub: boolean;
   /** Why automatic install didn't happen; the hook can still be added by hand. */
   installError: string | null;
@@ -153,21 +155,21 @@ async function installWebhook(projectId: number): Promise<EnableWebhookResult> {
   if (!publicId || !secret) {
     publicId = crypto.randomBytes(16).toString("hex");
     secret = crypto.randomBytes(32).toString("hex");
-    db.prepare("UPDATE projects SET hook_public_id = ?, hook_secret_enc = ?, github_hook_id = NULL, hook_status = 'waiting', hook_last_delivery_at = NULL WHERE id = ?")
+    db.prepare("UPDATE projects SET hook_public_id = ?, hook_secret_enc = ?, github_hook_id = NULL, hook_status = 'waiting', hook_last_delivery_at = NULL WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)")
       .run(publicId, encryptSecret(secret), projectId);
   }
-  db.prepare("UPDATE projects SET deploy_trigger = 'webhook', updated_at = ? WHERE id = ?").run(new Date().toISOString(), projectId);
+  db.prepare("UPDATE project_instances SET deploy_trigger = 'webhook', updated_at = ? WHERE id = ?").run(new Date().toISOString(), projectId);
 
   let installError: string | null = null;
-  const fresh = readRow(projectId) as ProjectRow;
+  const fresh = readRow(projectId) as InstanceRow;
   if (fresh.github_hook_id == null) {
-    const token = tokenForProject(rowToProject(fresh));
+    const token = tokenForProject(rowToInstance(fresh));
     if (!token) {
       installError = "No GitHub token for this repo, so the hook couldn't be installed automatically.";
     } else {
       try {
         const hookId = await createGithubHook(fresh.github_repo as string, token, `${base.url}/api/hooks/github/${publicId}`, secret);
-        db.prepare("UPDATE projects SET github_hook_id = ? WHERE id = ?").run(hookId, projectId);
+        db.prepare("UPDATE projects SET github_hook_id = ? WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)").run(hookId, projectId);
       } catch (err) {
         installError = err instanceof Error ? err.message : String(err);
       }
@@ -175,7 +177,7 @@ async function installWebhook(projectId: number): Promise<EnableWebhookResult> {
   }
 
   emit(projectId);
-  const project = rowToProject(readRow(projectId) as ProjectRow);
+  const project = rowToInstance(readRow(projectId) as InstanceRow);
   return { project, installedOnGithub: project.webhook?.installedOnGithub ?? false, installError };
 }
 
@@ -183,13 +185,15 @@ async function installWebhook(projectId: number): Promise<EnableWebhookResult> {
  * Removes the hook from GitHub (best effort) and forgets the URL id and secret.
  * `repoOverride` is used when the repo just changed and the hook lives on the old one.
  */
-export async function disableWebhook(projectId: number, repoOverride?: string | null): Promise<string | null> {
+export async function disableWebhook(projectId: number, repoOverride?: string | null, options: { force?: boolean } = {}): Promise<string | null> {
   const row = readRow(projectId);
   if (!row) return null;
+  // The hook belongs to the project. Another instance still deploying from pushes keeps it.
+  if (!options.force && getDatabase().prepare("SELECT 1 FROM project_instances WHERE project_id = ? AND id <> ? AND deploy_trigger = 'webhook'").get(row.project_id, projectId)) return null;
   let warning: string | null = null;
   const repo = repoOverride ?? row.github_repo;
   if (row.github_hook_id != null && repo) {
-    const token = tokenForProject(rowToProject(row));
+    const token = tokenForProject(rowToInstance(row));
     if (!token) {
       warning = "No GitHub token, so the hook is still on GitHub. Remove it in the repo's webhook settings.";
     } else {
@@ -201,7 +205,7 @@ export async function disableWebhook(projectId: number, repoOverride?: string | 
     }
   }
   getDatabase().prepare(
-    "UPDATE projects SET hook_public_id = NULL, hook_secret_enc = NULL, github_hook_id = NULL, hook_status = NULL, hook_last_delivery_at = NULL WHERE id = ?"
+    "UPDATE projects SET hook_public_id = NULL, hook_secret_enc = NULL, github_hook_id = NULL, hook_status = NULL, hook_last_delivery_at = NULL WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)"
   ).run(projectId);
   return warning;
 }
@@ -210,7 +214,7 @@ export async function disableWebhook(projectId: number, repoOverride?: string | 
 export async function pingWebhook(projectId: number): Promise<void> {
   const row = readRow(projectId);
   if (!row?.github_hook_id || !row.github_repo) throw new Error("The hook isn't installed on GitHub by Stackport. Use \"Install on GitHub\" first, or push a commit to test a manual hook.");
-  const token = tokenForProject(rowToProject(row));
+  const token = tokenForProject(rowToInstance(row));
   if (!token) throw new Error("No GitHub token for this repo");
   const { status, body } = await githubRequest("POST", `/repos/${row.github_repo}/hooks/${row.github_hook_id}/pings`, token);
   if (status !== 204) throw new Error(githubErrorMessage(status, body));
@@ -221,10 +225,10 @@ export async function reinstallWebhook(projectId: number): Promise<EnableWebhook
   const row = readRow(projectId);
   if (row?.import_pending === 1) throw new Error("Finish importing this project before enabling deployment automation.");
   if (row?.github_hook_id != null && row.github_repo) {
-    const token = tokenForProject(rowToProject(row));
+    const token = tokenForProject(rowToInstance(row));
     if (token) await deleteGithubHook(row.github_repo, token, row.github_hook_id).catch(() => {});
   }
-  getDatabase().prepare("UPDATE projects SET github_hook_id = NULL, hook_status = 'waiting' WHERE id = ?").run(projectId);
+  getDatabase().prepare("UPDATE projects SET github_hook_id = NULL, hook_status = 'waiting' WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)").run(projectId);
   return enableWebhook(projectId);
 }
 
@@ -233,7 +237,7 @@ export function getWebhookDetails(projectId: number): WebhookDetails | null {
   if (!row?.hook_public_id) return null;
   const deliveries = getDatabase().prepare(
     "SELECT * FROM hook_deliveries WHERE project_id = ? ORDER BY received_at DESC, id DESC LIMIT 10"
-  ).all(projectId) as Array<{ id: number; delivery_id: string; event: string; ref: string | null; sha: string | null; outcome: string; detail: string | null; received_at: string }>;
+  ).all(row.project_id) as Array<{ id: number; delivery_id: string; event: string; ref: string | null; sha: string | null; outcome: string; detail: string | null; received_at: string }>;
   return {
     url: hookUrl(row.hook_public_id),
     secret: row.hook_secret_enc ? decryptSecret(row.hook_secret_enc) : null,
@@ -245,12 +249,18 @@ export function getWebhookDetails(projectId: number): WebhookDetails | null {
   };
 }
 
+/** The project a hook URL belongs to. Deliveries are then routed to its instances that deploy from pushes. */
 export function findProjectByHookId(publicId: string): ProjectRow | undefined {
   return getDatabase().prepare("SELECT * FROM projects WHERE hook_public_id = ?").get(publicId) as ProjectRow | undefined;
 }
 
+/** The project's instances that currently deploy from GitHub pushes. */
+export function listWebhookInstances(projectId: number): InstanceContext[] {
+  return listProjectInstances(projectId).filter((instance) => instance.deployTrigger === "webhook");
+}
+
 /** Constant-time check of GitHub's X-Hub-Signature-256 header against the raw body. */
-export function verifySignature(row: ProjectRow, rawBody: Buffer, header: string | undefined): boolean {
+export function verifySignature(row: Pick<ProjectRow, "hook_secret_enc">, rawBody: Buffer, header: string | undefined): boolean {
   if (!row.hook_secret_enc || !header || !header.startsWith("sha256=")) return false;
   const expected = Buffer.from("sha256=" + crypto.createHmac("sha256", decryptSecret(row.hook_secret_enc)).update(rawBody).digest("hex"));
   const given = Buffer.from(header);
@@ -262,17 +272,19 @@ export function hasDelivery(deliveryId: string): boolean {
   return !!getDatabase().prepare("SELECT 1 FROM hook_deliveries WHERE delivery_id = ?").get(deliveryId);
 }
 
-export function recordDelivery(projectId: number, delivery: { deliveryId: string; event: string; ref: string | null; sha: string | null; outcome: string; detail: string | null }): void {
+export function recordDelivery(project: { id: number; primary_instance_id: number | null }, delivery: { deliveryId: string; event: string; ref: string | null; sha: string | null; outcome: string; detail: string | null }): void {
+  if (project.primary_instance_id === null) return;
   const db = getDatabase();
   const now = new Date().toISOString();
+  // instance_id keeps the delivery attributed to the primary instance, as it was before projects had instances; project_id is its owner.
   db.prepare(
-    "INSERT OR IGNORE INTO hook_deliveries (project_id, delivery_id, event, ref, sha, outcome, detail, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
-  ).run(projectId, delivery.deliveryId, delivery.event, delivery.ref, delivery.sha, delivery.outcome, delivery.detail, now);
+    "INSERT OR IGNORE INTO hook_deliveries (instance_id, project_id, delivery_id, event, ref, sha, outcome, detail, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+  ).run(project.primary_instance_id, project.id, delivery.deliveryId, delivery.event, delivery.ref, delivery.sha, delivery.outcome, delivery.detail, now);
   db.prepare(
     "DELETE FROM hook_deliveries WHERE project_id = ? AND id NOT IN (SELECT id FROM hook_deliveries WHERE project_id = ? ORDER BY received_at DESC, id DESC LIMIT ?)"
-  ).run(projectId, projectId, MAX_DELIVERIES_PER_PROJECT);
-  db.prepare("UPDATE projects SET hook_status = 'verified', hook_last_delivery_at = ? WHERE id = ?").run(now, projectId);
-  emit(projectId);
+  ).run(project.id, project.id, MAX_DELIVERIES_PER_PROJECT);
+  db.prepare("UPDATE projects SET hook_status = 'verified', hook_last_delivery_at = ? WHERE id = ?").run(now, project.id);
+  emit(project.primary_instance_id);
 }
 
 /** After a repo change, move the hook: remove it from the old repo and install it on the new one. */
@@ -280,13 +292,15 @@ export function moveWebhookIfRepoChanged(projectId: number, oldRepo: string | nu
   if ((oldRepo ?? null) === (newRepo ?? null)) return;
   const row = readRow(projectId);
   if (!row?.hook_public_id) return;
+  const webhookInstances = listWebhookInstances(row.project_id);
   void (async () => {
-    await disableWebhook(projectId, oldRepo);
-    if (newRepo && row.deploy_trigger === "webhook") {
-      await enableWebhook(projectId).catch(() => {
-        getDatabase().prepare("UPDATE projects SET deploy_trigger = 'poller' WHERE id = ?").run(projectId);
+    await disableWebhook(projectId, oldRepo, { force: true });
+    if (newRepo && webhookInstances.length) {
+      await enableWebhook(webhookInstances[0].id).catch(() => {
+        getDatabase().prepare("UPDATE project_instances SET deploy_trigger = 'poller' WHERE project_id = ? AND deploy_trigger = 'webhook'").run(row.project_id);
         emit(projectId);
       });
+      for (const instance of webhookInstances.slice(1)) getDatabase().prepare("UPDATE project_instances SET deploy_trigger = 'webhook' WHERE id = ?").run(instance.id);
     }
   })().catch((err: unknown) => logger.error({ err, projectId }, "webhooks: moving the hook after a repo change failed"));
 }

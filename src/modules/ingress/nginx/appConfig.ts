@@ -40,12 +40,12 @@ export function validateNginxAppConfig(input: { enabled: boolean; domain: string
   const db = getDatabase();
   if (input.enabled) {
     assertRouteDoesNotClaimCertificate(db, domain, undefined, []);
-    const portConflict = db.prepare("SELECT name FROM projects WHERE internal_port = ? LIMIT 1").get(config.port) as { name: string } | undefined;
+    const portConflict = db.prepare("SELECT name FROM project_instances WHERE internal_port = ? LIMIT 1").get(config.port) as { name: string } | undefined;
     if (portConflict) {
       throw new Error(`Cannot enable app Nginx publishing because project "${portConflict.name}" already uses backend port ${config.port}`);
     }
     const domainConflict = db.prepare(
-      "SELECT p.name AS name FROM project_domains pd JOIN projects p ON p.id = pd.project_id WHERE lower(pd.domain) = lower(?) LIMIT 1"
+      "SELECT p.name AS name FROM project_domains pd JOIN project_instances i ON i.id = pd.instance_id JOIN projects p ON p.id = i.project_id WHERE lower(pd.domain) = lower(?) LIMIT 1"
     ).get(domain) as { name: string } | undefined;
     if (domainConflict) {
       throw new Error(`Cannot enable app Nginx publishing because project "${domainConflict.name}" already uses ${domain}`);

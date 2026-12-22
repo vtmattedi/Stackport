@@ -1,8 +1,9 @@
+import { getInstanceRow } from "../projects/instances";
 import { getDatabase } from "../../config/database";
 import { listProjectDeploys, type DeployHistoryEntry } from "../deployments/deployList";
 import { getProjectLogs } from "../deployments/operations";
 import { listAllRoutableProjectDomains, listProjectDomains, type ProjectDomain } from "../ingress/domains";
-import { rowToProject, type Project, type ProjectRow } from "../projects/types";
+import { rowToInstance, type InstanceContext, type InstanceRow, INSTANCE_SELECT } from "../projects/types";
 import type { ProjectClassification } from "../projects/classification";
 import { collectStatus } from "../status/collect";
 import type { ProjectStatus } from "../status/types";
@@ -57,7 +58,7 @@ function projectStatuses(): Promise<Map<number, ProjectStatus>> {
   return value;
 }
 
-function summarize(project: Project, statuses: Map<number, ProjectStatus>, domains: ProjectDomain[]): RemoteProject {
+function summarize(project: InstanceContext, statuses: Map<number, ProjectStatus>, domains: ProjectDomain[]): RemoteProject {
   return {
     id: project.id,
     name: project.name,
@@ -65,7 +66,7 @@ function summarize(project: Project, statuses: Map<number, ProjectStatus>, domai
     classification: project.classification ?? null,
     sourceType: project.sourceType,
     githubRepo: project.githubRepo,
-    branch: project.autoDeployBranch,
+    branch: project.desiredBranch,
     paused: project.paused,
     favorite: project.favorite,
     status: statuses.get(project.id) ?? null,
@@ -77,16 +78,16 @@ function summarize(project: Project, statuses: Map<number, ProjectStatus>, domai
 }
 
 export async function listRemoteProjects(): Promise<RemoteProject[]> {
-  const rows = getDatabase().prepare("SELECT * FROM projects ORDER BY favorite DESC, name ASC").all() as ProjectRow[];
+  const rows = getDatabase().prepare(`${INSTANCE_SELECT} ORDER BY p.favorite DESC, p.name ASC, i.id ASC`).all() as InstanceRow[];
   const statuses = await projectStatuses();
   const domains = listAllRoutableProjectDomains();
-  return rows.map((row) => { const project = rowToProject(row); return summarize(project, statuses, domains.get(project.id) ?? []); });
+  return rows.map((row) => { const project = rowToInstance(row); return summarize(project, statuses, domains.get(project.id) ?? []); });
 }
 
 export async function getRemoteProject(id: number): Promise<RemoteProjectDetail | null> {
-  const row = getDatabase().prepare("SELECT * FROM projects WHERE id = ?").get(id) as ProjectRow | undefined;
+  const row = getInstanceRow(id);
   if (!row) return null;
-  const project = rowToProject(row);
+  const project = rowToInstance(row);
   return {
     ...summarize(project, await projectStatuses(), listProjectDomains(id)),
     composeFile: project.composeFile,
@@ -107,7 +108,7 @@ export function remoteDeploys(id: number): DeployHistoryEntry[] | null {
 
 /** `tail` and `service` come from parseLogQuery, which has already bounded the one and checked the other. */
 export async function remoteLogs(id: number, tail: number, service?: string): Promise<{ ok: boolean; output: string } | null> {
-  const exists = getDatabase().prepare("SELECT id FROM projects WHERE id = ?").get(id);
+  const exists = getDatabase().prepare("SELECT id FROM project_instances WHERE id = ?").get(id);
   if (!exists) return null;
   return getProjectLogs(id, tail, service);
 }

@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import * as fs from "node:fs/promises";
 import { getDatabase, initializeDatabase } from "../src/config/database";
 import { getProjectComposePolicy } from "../src/modules/deployments/operations";
-import { createProject } from "../src/modules/projects/operations";
+import { createProject } from "./helpers/instances";
 import { createProjectEnvFile, deleteProjectEnvFile, pendingEnvRemovals, updateProjectEnvFile } from "../src/modules/projects/envFiles";
 import { projectRepoDir } from "../src/modules/projects/workspace";
 import { evaluateResolvedPolicy, formatPolicyViolation, validateComposePolicy, validateResolvedComposePolicy } from "../src/modules/deployments/compose/policy";
@@ -35,7 +35,7 @@ test("Compose policy previews the next deployment's env files", async (t) => {
   ].join("\n");
   await fs.writeFile(composeFile, compose);
 
-  getDatabase().prepare("UPDATE projects SET compose_file = ? WHERE id = ?").run("compose.yaml", project.id);
+  getDatabase().prepare("UPDATE project_instances SET compose_file = ? WHERE id = ?").run("compose.yaml", project.id);
   const before = await getProjectComposePolicy(project.id);
   assert.equal(before.resolved.checked, false);
   assert.match(before.resolved.reason ?? "", /STACKPORT_POLICY_FIXTURE_PASSWORD/);
@@ -92,7 +92,7 @@ test("Compose policy previews the next deployment's env files", async (t) => {
     await fs.writeFile(path.join(repo, "compose.yaml"), compose);
     git("add", ".");
     git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-m", "fixture");
-    getDatabase().prepare("UPDATE projects SET compose_file = ? WHERE id = ?").run("compose.yaml", tracked.id);
+    getDatabase().prepare("UPDATE project_instances SET compose_file = ? WHERE id = ?").run("compose.yaml", tracked.id);
     const override = createProjectEnvFile(tracked.id, ".env", [{ key: "STACKPORT_POLICY_FIXTURE_PASSWORD", value: "" }]);
     await writeDeploymentEnv(tracked, repo);
     deleteProjectEnvFile(override.id, tracked.id);

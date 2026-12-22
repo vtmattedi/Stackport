@@ -213,7 +213,10 @@ export function resolveBaseHostname(input: unknown): { managedDomainId: number; 
 export interface HostnameOverview {
   id: number;
   projectId: number;
+  instanceId: number;
   projectName: string;
+  instanceName: string;
+  isPrimary: boolean;
   domain: string;
   /** The base domain it was made from, or null for an unmanaged hostname. */
   baseDomain: string | null;
@@ -228,10 +231,10 @@ export interface HostnameOverview {
 /** Every hostname with its project and route, for the central Domains page. */
 export function listHostnames(): HostnameOverview[] {
   const rows = getDatabase().prepare(
-    `SELECT p.id, p.project_id, pr.name AS project_name, p.domain, p.label, p.redirect_apex, p.service, p.container_port, p.use_ssl, d.name AS base_name
-       FROM project_domains p JOIN projects pr ON pr.id = p.project_id LEFT JOIN managed_domains d ON d.id = p.managed_domain_id
+    `SELECT p.id, p.instance_id, i.project_id AS project_id, pr.name AS project_name, i.name AS instance_name, i.id = pr.primary_instance_id AS is_primary, p.domain, p.label, p.redirect_apex, p.service, p.container_port, p.use_ssl, d.name AS base_name
+       FROM project_domains p JOIN project_instances i ON i.id = p.instance_id JOIN projects pr ON pr.id = i.project_id LEFT JOIN managed_domains d ON d.id = p.managed_domain_id
       ORDER BY lower(p.domain)`,
-  ).all() as { id: number; project_id: number; project_name: string; domain: string; label: string | null; redirect_apex: number; service: string; container_port: number | null; use_ssl: number; base_name: string | null }[];
+  ).all() as { id: number; instance_id: number; project_id: number; project_name: string; instance_name: string; is_primary: number; domain: string; label: string | null; redirect_apex: number; service: string; container_port: number | null; use_ssl: number; base_name: string | null }[];
   const all = new Set(rows.map((r) => r.domain.toLowerCase()));
   return rows.map((r) => {
     const host = r.domain.toLowerCase();
@@ -239,7 +242,7 @@ export function listHostnames(): HostnameOverview[] {
     const alsoAnswers = r.redirect_apex === 1 && host.startsWith("www.") ? host.slice(4)
       : !host.startsWith("www.") && !all.has(`www.${host}`) && r.label === APEX_LABEL ? `www.${host}` : null;
     return {
-      id: r.id, projectId: r.project_id, projectName: r.project_name, domain: r.domain, baseDomain: r.base_name, label: r.label, alsoAnswers,
+      id: r.id, projectId: r.project_id, instanceId: r.instance_id, projectName: r.project_name, instanceName: r.instance_name, isPrimary: r.is_primary === 1, domain: r.domain, baseDomain: r.base_name, label: r.label, alsoAnswers,
       service: r.service, containerPort: r.container_port, useSsl: r.use_ssl === 1,
     };
   });

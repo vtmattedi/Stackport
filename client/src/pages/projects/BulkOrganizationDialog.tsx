@@ -1,7 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Dialog } from "radix-ui";
 import { ApiError, api } from "../../api/client";
-import type { OrganizationBatchInput, OrganizationBatchResult, Project } from "../../api/types";
+import type { OrganizationBatchInput, OrganizationBatchResult } from "../../api/types";
+import { toInventoryItem, type ProjectInventoryItem } from "../../lib/projectInventory";
 import { AppSelect } from "../../components/AppSelect";
 import { LabelCombobox, TagEditor } from "../../components/ProjectClassificationFields";
 import { ProjectGroupField } from "../../components/ProjectGroupField";
@@ -44,8 +45,8 @@ function LabelEdit({ label, draft, onChange, values, current }: {
 
 /** Selection data is captured when the dialog opens and compared by the server before applying. */
 export function BulkOrganizationDialog({ selected, inventory, hiddenCount, onClose, onSaved, onDone, focusAfterClose }: {
-  selected: Project[];
-  inventory: Project[];
+  selected: ProjectInventoryItem[];
+  inventory: ProjectInventoryItem[];
   hiddenCount: number;
   onClose: () => void;
   onSaved: () => void;
@@ -54,7 +55,6 @@ export function BulkOrganizationDialog({ selected, inventory, hiddenCount, onClo
 }) {
   const [targets, setTargets] = useState(selected);
   const [purpose, setPurpose] = useState(KEEP);
-  const [environment, setEnvironment] = useState(KEEP);
   const [groupMode, setGroupMode] = useState<GroupMode>("keep");
   const [group, setGroup] = useState("");
   const [add, setAdd] = useState("");
@@ -73,19 +73,17 @@ export function BulkOrganizationDialog({ selected, inventory, hiddenCount, onClo
   const changes: OrganizationBatchInput["changes"] = {
     ...(groupMode === "keep" ? {} : { groupName: groupMode === "clear" ? null : group.trim() }),
     ...(purpose.mode === "keep" ? {} : { purpose: purpose.mode === "clear" ? null : purpose.value.trim() }),
-    ...(environment.mode === "keep" ? {} : { environment: environment.mode === "clear" ? null : environment.value.trim() }),
     ...(additions.length || removals.length ? { tags: { add: additions, remove: removals } } : {}),
   };
-  const invalid = Object.keys(changes).length === 0 || changes.groupName === "" || changes.purpose === "" || changes.environment === "";
+  const invalid = Object.keys(changes).length === 0 || changes.groupName === "" || changes.purpose === "";
   const summaries = [
     changes.purpose !== undefined && (changes.purpose === null ? "Clear Purpose" : `Set Purpose to “${changes.purpose}”`),
-    changes.environment !== undefined && (changes.environment === null ? "Clear Environment" : `Set Environment to “${changes.environment}”`),
     changes.groupName !== undefined && (changes.groupName === null ? "Ungroup projects" : `Move to group “${changes.groupName}”`),
     additions.length > 0 && `Add tags ${additions.join(", ")}`,
     removals.length > 0 && `Remove tags ${removals.join(", ")}`,
   ].filter((value): value is string => !!value);
 
-  function currentLabel(field: "purpose" | "environment") {
+  function currentLabel(field: "purpose") {
     const values = new Set(targets.map((project) => project.classification?.[field] ?? null));
     return values.size === 1 ? values.values().next().value : undefined;
   }
@@ -95,7 +93,7 @@ export function BulkOrganizationDialog({ selected, inventory, hiddenCount, onClo
     setError(null);
     try {
       const outcome = await api.updateOrganizationBatch({
-        targets: targets.map((project) => ({ id: project.id, expected: { groupName: project.groupName, classification: project.classification ?? null } })),
+        targets: targets.map((project) => ({ id: project.id, expected: { groupName: project.groupName, classification: project.classification ? { ...project.classification, environment: null } : null } })),
         changes,
       });
       setResult(outcome);
@@ -111,7 +109,7 @@ export function BulkOrganizationDialog({ selected, inventory, hiddenCount, onClo
   async function refreshSelection() {
     setBusy(true);
     try {
-      const rows = new Map((await api.listProjects()).map((project) => [project.id, project]));
+      const rows = new Map((await api.listProjects()).map((project) => [project.id, toInventoryItem(project)]));
       const current = targets.flatMap(({ id }) => rows.get(id) ?? []);
       if (current.length !== targets.length) {
         setError({ message: "A selected project is unavailable. Close this editor and update the selection.", conflict: false });
@@ -148,9 +146,8 @@ export function BulkOrganizationDialog({ selected, inventory, hiddenCount, onClo
           </details>}
           {hint && stage === "edit" && <p className="mb-3 text-sm" role="status">{hint}</p>}
           {stage === "edit" && <form className="grid gap-4" onSubmit={(event) => { event.preventDefault(); if (!invalid) { setError(null); setStage("review"); } }}>
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid gap-4">
               <LabelEdit label="Purpose" draft={purpose} onChange={setPurpose} values={facets.purpose.map(({ label }) => label)} current={currentLabel("purpose")} />
-              <LabelEdit label="Environment" draft={environment} onChange={setEnvironment} values={facets.environment.map(({ label }) => label)} current={currentLabel("environment")} />
             </div>
             <TagEditor label="Add tags" value={add} onChange={setAdd} options={facets.tags.map(({ label }) => label)} />
             <TagEditor label="Remove tags" value={remove} onChange={setRemove} options={facets.tags.map(({ label }) => label)} limit={null} />
@@ -179,7 +176,7 @@ export function BulkOrganizationDialog({ selected, inventory, hiddenCount, onClo
           {stage === "group" && <>
             <Alert><AlertDescription>
               {changes.groupName === null ? `Remove the group assignment for ${targets.length} selected projects.` : `Assign group “${changes.groupName}” to ${targets.length} selected projects.`}
-              {" "}Group-scoped access changes immediately, including for inherited branch deployments.
+              {" "}Group-scoped access changes immediately, for every instance of each project.
             </AlertDescription></Alert>
             <div className="form-actions mt-3 justify-end">
               <Button type="button" variant="outline" disabled={busy} onClick={() => { setError(null); setStage("review"); }}>Back to review</Button>

@@ -5,12 +5,14 @@ import type { AddressInfo } from "net";
 import type { Server } from "http";
 import { closeDatabase, getDatabase, initializeDatabase } from "../src/config/database";
 import { encryptSecret } from "../src/shared/crypto";
-import { createProject } from "../src/modules/projects/operations";
+import { createProject } from "./helpers/instances";
 import { createProjectEnvFile } from "../src/modules/deployments/operations";
 import { actionRegistry, markInterruptedActions, type OutputChunk } from "../src/modules/actions/registry";
 import { actionLogPath, deleteProjectActionLogs, LOG_KEEP_PER_KEY, pruneActionLogs, readActionLog } from "../src/modules/actions/log";
 import { issueAuthToken } from "../src/modules/identity/sessions";
 import app from "../src/app";
+import { config } from "../src/config/env";
+import { createLegacyDatabase } from "./helpers/legacyDatabase";
 
 const CREDENTIAL_SECRET = "ghp_credential_secret_value";
 const ENV_SECRET = "env-secret-value-42";
@@ -176,7 +178,7 @@ test("Recent deploys lists deploy-type actions from the action log", async () =>
   await new Promise((resolve) => server.once("listening", resolve));
   try {
     const port = (server.address() as AddressInfo).port;
-    const res = await fetch(`http://127.0.0.1:${port}/api/projects/${projectId}/deploys`, {
+    const res = await fetch(`http://127.0.0.1:${port}/api/instances/${projectId}/deploys`, {
       headers: { authorization: `Bearer ${issueAuthToken("admin")}` },
     });
     const deploys = await res.json() as { id: string; kind: string }[];
@@ -199,7 +201,7 @@ test("cancelling a stale action does not interrupt its replacement", async () =>
   try {
     const { port } = server.address() as AddressInfo;
     const token = issueAuthToken("admin");
-    const cancel = (actionId: string) => fetch(`http://127.0.0.1:${port}/api/projects/${projectId}/actions/cancel`, {
+    const cancel = (actionId: string) => fetch(`http://127.0.0.1:${port}/api/instances/${projectId}/actions/cancel`, {
       method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({ actionId }),
     });
@@ -217,12 +219,16 @@ test("cancelling a stale action does not interrupt its replacement", async () =>
 });
 
 test("existing auto-deploy history is copied into the action log", () => {
-  const db = getDatabase();
-  db.exec("DROP TABLE actions");
-  db.pragma("user_version = 3");
-  db.prepare("INSERT INTO project_deploys (project_id, commit_sha, triggered_by, status, created_at, completed_at) VALUES (?, 'old1', 'auto', 'success', '2026-09-01T10:00:00.000Z', '2026-09-01T10:05:00.000Z')").run(projectId);
-  db.prepare("INSERT INTO project_deploys (project_id, commit_sha, triggered_by, status, created_at) VALUES (?, 'old2', 'webhook', 'running', '2026-09-02T10:00:00.000Z')").run(projectId);
+  // An install from before the action log: the flat-projects schema with deploy history and no actions table.
   closeDatabase();
+  for (const suffix of ["", "-wal", "-shm"]) fs.rmSync(config.sqlitePath + suffix, { force: true });
+  const legacy = createLegacyDatabase(config.sqlitePath);
+  const legacyProject = Number(legacy.prepare("INSERT INTO projects (name, source_type) VALUES ('legacy-runner', 'upload')").run().lastInsertRowid);
+  legacy.exec("DROP TABLE actions");
+  legacy.pragma("user_version = 3");
+  legacy.prepare("INSERT INTO project_deploys (project_id, commit_sha, triggered_by, status, created_at, completed_at) VALUES (?, 'old1', 'auto', 'success', '2026-09-01T10:00:00.000Z', '2026-09-01T10:05:00.000Z')").run(legacyProject);
+  legacy.prepare("INSERT INTO project_deploys (project_id, commit_sha, triggered_by, status, created_at) VALUES (?, 'old2', 'webhook', 'running', '2026-09-02T10:00:00.000Z')").run(legacyProject);
+  legacy.close();
   initializeDatabase();
   const rows = getDatabase().prepare("SELECT commit_sha, status, triggered_by, kind FROM actions WHERE id LIKE 'legacy-%' AND commit_sha LIKE 'old%' ORDER BY commit_sha").all();
   assert.deepEqual(rows, [

@@ -223,9 +223,14 @@ export function applyCloneTransforms(db: Database.Database): string[] {
 
   if (hasTable(db, "projects")) {
     const columns = columnsOf(db, "projects");
-    const clears = ["auto_deploy_branch", "hook_public_id", "hook_secret_enc", "github_hook_id", "hook_status", "hook_last_delivery_at", "github_auth_mode", "github_installation_id", "github_repository_id", "github_deploy_on", "github_pending_ci_sha", "github_pending_ci_at", "pending_deploy_sha"].filter((c) => columns.has(c));
+    const clears = ["hook_public_id", "hook_secret_enc", "github_hook_id", "hook_status", "hook_last_delivery_at", "github_auth_mode", "github_installation_id", "github_repository_id"].filter((c) => columns.has(c));
+    if (clears.length > 0) run("projects", `UPDATE projects SET ${clears.map((c) => `${c} = NULL`).join(", ")}`, "detached every project from GitHub hooks and the GitHub App");
+  }
+  if (hasTable(db, "project_instances")) {
+    const columns = columnsOf(db, "project_instances");
+    const clears = ["desired_branch", "github_deploy_on", "github_pending_ci_sha", "github_pending_ci_at", "pending_deploy_sha"].filter((c) => columns.has(c));
     const sets = ["paused = 1", "health_check_interval_s = 0", ...clears.map((c) => `${c} = NULL`)];
-    run("projects", `UPDATE projects SET ${sets.join(", ")}`, "paused every project and detached it from GitHub hooks and automatic deploys");
+    run("project_instances", `UPDATE project_instances SET ${sets.join(", ")}`, "paused every instance and detached it from automatic deploys");
   }
   return done;
 }

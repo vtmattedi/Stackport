@@ -1,7 +1,7 @@
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
 import { initializeDatabase, getDatabase } from "../src/config/database";
-import { createProject } from "../src/modules/projects/operations";
+import { createProject } from "./helpers/instances";
 import { addManagedDomain } from "../src/modules/ingress/managedDomains";
 
 before(() => { initializeDatabase(); });
@@ -23,9 +23,9 @@ test("a new project can only be routed to a base domain or a subdomain of one", 
   rejected("a.b.example.com", /more than one label/);
   rejected("notexample.com", /not on a base domain/);
   const bare = createProject({ name: "on-the-base", sourceType: "upload", domain: "EXAMPLE.com" });
-  const row = getDatabase().prepare("SELECT domain, label, managed_domain_id FROM project_domains WHERE project_id=?").get(bare.id) as { domain: string; label: string; managed_domain_id: number | null };
+  const row = getDatabase().prepare("SELECT domain, label, managed_domain_id FROM project_domains WHERE instance_id=?").get(bare.id) as { domain: string; label: string; managed_domain_id: number | null };
   assert.deepEqual([row.domain, row.label, row.managed_domain_id !== null], ["example.com", "@", true]);
   const sub = createProject({ name: "on-a-subdomain", sourceType: "upload", domain: "Shop.Example.com" });
-  const subRow = getDatabase().prepare("SELECT domain, label FROM project_domains WHERE project_id=?").get(sub.id) as { domain: string; label: string };
+  const subRow = getDatabase().prepare("SELECT domain, label FROM project_domains WHERE instance_id=?").get(sub.id) as { domain: string; label: string };
   assert.deepEqual([subRow.domain, subRow.label], ["shop.example.com", "shop"]);
 });

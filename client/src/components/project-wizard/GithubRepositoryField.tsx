@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle, CheckCircle, Loader } from "lucide-react";
 import { api, ApiError } from "../../api/client";
-import type { GithubRepositoryInspection, Project } from "../../api/types";
+import type { GithubRepositoryInspection, ProjectView } from "../../api/types";
 import { Combobox, type ComboboxOption } from "../Combobox";
 import { Badge } from "../ui/badge";
 import { Field } from "../ui/field";
@@ -57,7 +57,7 @@ function RepositoryCheck({ repository }: { repository: AppRepository }) {
  *  whether it is already a project. Binds the new project to the repository by id, so no token is typed or stored. */
 export function GithubRepositoryField({ github, projects, value, onChange, disabled }: {
   github: GithubRepositories;
-  projects: Project[];
+  projects: readonly Pick<ProjectView, "githubAuthMode" | "githubRepo" | "name">[];
   value: { installationId: number; repositoryId: number } | null;
   onChange: (choice: AppRepositoryChoice | null) => void;
   disabled?: boolean;

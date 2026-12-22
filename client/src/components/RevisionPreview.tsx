@@ -2,7 +2,7 @@ import { useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Loader } from "lucide-react";
 import { api, ApiError } from "../api/client";
-import type { PreviewCommit, Project, RevisionPreview as Preview } from "../api/types";
+import type { PreviewCommit, Instance, RevisionPreview as Preview } from "../api/types";
 import { useSystemActions } from "../context/SystemContext";
 import { useConfirm } from "./ConfirmDialog";
 import { TimeAgo } from "./TimeAgo";
@@ -110,7 +110,7 @@ export function RevisionPreview({ queryKey, load, direction }: {
 
 /** Deploy with the preview confirmation: used by the project page and the command
  *  palette. Resolves once the deploy has started, or was cancelled. */
-export function useDeployWithPreview(): (project: Pick<Project, "id" | "sourceType" | "autoDeployBranch">, branch?: string) => Promise<void> {
+export function useDeployWithPreview(): (project: Pick<Instance, "id" | "sourceType" | "desiredBranch">, branch?: string) => Promise<void> {
   const confirm = useConfirm();
   const { startProjectAction } = useSystemActions();
   return useCallback(async (project, branch) => {
@@ -124,7 +124,7 @@ export function useDeployWithPreview(): (project: Pick<Project, "id" | "sourceTy
       return;
     }
     const ok = await confirm({
-      title: `Deploy ${branch ?? project.autoDeployBranch ?? "the branch"}?`,
+      title: `Deploy ${branch ?? project.desiredBranch ?? "the branch"}?`,
       description: "Fetches the latest code on this branch, rebuilds images, and starts or updates the project's containers.",
       confirmLabel: "Deploy",
       body: (

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import Database from "better-sqlite3";
 import { closeDatabase, getDatabase, initializeDatabase } from "../src/config/database";
 import { config } from "../src/config/env";
-import { createProject } from "../src/modules/projects/operations";
+import { createProject } from "./helpers/instances";
 import { getPushConfig, updatePushConfig } from "../src/modules/notifications/push/transport";
 import { cancelDisabledDeliveries, cancelEvent, cancelSubscriptionDeliveries, claimDueDeliveries, cleanupOldEvents,
   enqueuePushEvent, enqueuePushEventTx, finishDelivery, getPushQueueStatus, leaseIsEligible, PUSH_LEASE_MS } from "../src/modules/notifications/push/outbox";
@@ -111,11 +111,11 @@ test("health eligibility checks the same incident, while historical deploy failu
   const db = getDatabase(); browser();
   const project = createProject({ name: "outbox-health", sourceType: "upload" });
   const health: DurablePushEvent = { ...event(`health_check:${project.id}:episode`), type: "health_check", projectId: project.id };
-  db.prepare("UPDATE projects SET last_status='down', health_incident_key=? WHERE id=?").run(health.eventKey, project.id);
+  db.prepare("UPDATE project_instances SET last_status='down', health_incident_key=? WHERE id=?").run(health.eventKey, project.id);
   enqueuePushEvent(db, health, now);
   const [lease] = claimDueDeliveries(db, now);
   assert.equal(leaseIsEligible(db, lease, now), true);
-  db.prepare("UPDATE projects SET last_status='up', health_incident_key=NULL WHERE id=?").run(project.id);
+  db.prepare("UPDATE project_instances SET last_status='up', health_incident_key=NULL WHERE id=?").run(project.id);
   assert.equal(leaseIsEligible(db, lease, now), false);
   enqueuePushEvent(db, event(), now);
   assert.equal(leaseIsEligible(db, claimDueDeliveries(db, now)[0], now), true);

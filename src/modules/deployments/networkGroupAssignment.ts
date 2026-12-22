@@ -1,6 +1,7 @@
 import { getNetworkGroup, listNetworkGroupPeers, setNetworkGroup } from "../projects/networkGroups";
 import { groupAlias, isServiceName, normalizeNetworkGroup } from "../../shared/networkGroups";
-import { applyProjectNetworkGroup, getProjectById, getProjectComposeServiceNames } from "./operations";
+import { applyProjectNetworkGroup, getProjectComposeServiceNames } from "./operations";
+import { getInstance } from "../projects/instances";
 import { projectUsesProxyProtocol } from "../ingress/tcp";
 
 /** Changing a project's network group (S15): checking the request, saving it, and applying it to the
@@ -38,7 +39,7 @@ export interface ValidatedAssignment { group: string | null; services: string[] 
 
 /** The request as it will be stored, or why it cannot be. Changes nothing. */
 export async function validateNetworkGroupAssignment(projectId: number, rawGroup: unknown, rawServices: unknown): Promise<ValidatedAssignment> {
-  if (!getProjectById(projectId)) throw new NetworkGroupError(404, "Project not found");
+  if (!getInstance(projectId)) throw new NetworkGroupError(404, "Project not found");
   const group = normalizeNetworkGroup(rawGroup);
   if (group === undefined) throw new NetworkGroupError(400, "group must be 1-40 characters: lower-case letters, digits, - or _ (or empty to leave the group)");
   const requested: unknown = rawServices ?? [];

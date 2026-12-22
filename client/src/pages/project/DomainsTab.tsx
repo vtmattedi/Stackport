@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Globe, Loader, Plus, RefreshCw } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api } from "../../api/client";
-import type { ActionRecord, ManagedDomain, Project, ProjectDomain } from "../../api/types";
+import type { ActionRecord, ManagedDomain, Instance, ProjectDomain } from "../../api/types";
 import { AppSelect } from "../../components/AppSelect";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { ProjectIngressSelect } from "../../components/ProjectIngressSelect";
@@ -65,8 +65,8 @@ function HostnameFields({ id, draft, setDraft, bases, disabled }: {
 }
 
 export function DomainsTab({ project, setProject, domains, setDomains }: {
-  project: Project;
-  setProject: (next: Updater<Project | null>) => void;
+  project: Instance;
+  setProject: (next: Updater<Instance | null>) => void;
   domains: ProjectDomain[];
   setDomains: (next: Updater<ProjectDomain[]>) => void;
 }) {

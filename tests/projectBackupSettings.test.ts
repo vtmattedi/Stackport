@@ -1,3 +1,4 @@
+import { legacyProjectInsert } from "./helpers/instances";
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { closeDatabase, getDatabase, initializeDatabase } from "../src/config/database";
@@ -11,7 +12,7 @@ beforeEach(() => {
 });
 after(() => closeDatabase());
 
-const project = (name: string): number => Number(getDatabase().prepare("INSERT INTO projects (name, source_type) VALUES (?, 'github')").run(name).lastInsertRowid);
+const project = (name: string): number => Number(legacyProjectInsert(getDatabase(), "INSERT INTO projects (name, source_type) VALUES (?, 'github')").run(name).lastInsertRowid);
 
 test("a project without settings is copied from a snapshot", () => {
   const id = project("Default");
@@ -26,7 +27,7 @@ test("the snapshot mode can be saved, and every earlier mode still can", () => {
     saveProjectBackupSettings(db, id, parseProjectBackupSettings({ copyMode }));
     assert.equal(projectBackupSettings(db, id).copyMode, copyMode);
   }
-  assert.throws(() => db.prepare("UPDATE project_backup_copy_modes SET copy_mode = 'paused' WHERE project_id = ?").run(id), /CHECK/);
+  assert.throws(() => db.prepare("UPDATE project_backup_copy_modes SET copy_mode = 'paused' WHERE instance_id = ?").run(id), /CHECK/);
 });
 
 test("a saved copy mode is read back and replaced on a second save", () => {

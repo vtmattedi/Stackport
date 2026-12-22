@@ -39,7 +39,7 @@ function urls(project: ReportableProject): { logUrl: string | null; environmentU
   const origin = getApp()?.registeredOrigin ?? null;
   const host = listProjectDomains(project.id).find((d) => d.service && d.containerPort) ?? null;
   return {
-    logUrl: origin ? `${origin}/projects/${project.id}` : null,
+    logUrl: origin ? `${origin}/instances/${project.id}` : null,
     environmentUrl: host ? `${host.useSsl ? "https" : "http"}://${host.domain}` : null,
   };
 }

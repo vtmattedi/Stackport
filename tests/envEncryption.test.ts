@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
 import { getDatabase, initializeDatabase } from "../src/config/database";
-import { createProject } from "../src/modules/projects/operations";
+import { createProject } from "./helpers/instances";
 import { createProjectEnvFile, listProjectEnvFiles, updateProjectEnvFile, writeEnvFiles } from "../src/modules/deployments/operations";
 import { collectSecrets } from "../src/modules/actions/log";
 import { EnvFileUnreadableError, readEnvVariables, sealEnvVariables } from "../src/modules/projects/envFiles";
@@ -36,7 +36,7 @@ test("an update replaces the ciphertext and leaves no plain copy", () => {
 });
 
 test("a row written before the encryption is still readable", () => {
-  const result = getDatabase().prepare("INSERT INTO project_env_files (project_id, relative_path, variables_json) VALUES (?, ?, ?)")
+  const result = getDatabase().prepare("INSERT INTO project_env_files (instance_id, relative_path, variables_json) VALUES (?, ?, ?)")
     .run(projectId, "legacy.env", JSON.stringify([{ key: "OLD", value: "plain-old-value" }]));
   const legacy = listProjectEnvFiles(projectId).find((f) => f.id === Number(result.lastInsertRowid));
   assert.deepEqual(legacy?.variables, [{ key: "OLD", value: "plain-old-value" }]);
@@ -60,7 +60,7 @@ function sealRow(variables: { key: string; value: string }[]) {
 
 function unreadableFile(name: string): number {
   // Ciphertext under a key that is not configured, as after a key change without ENCRYPTION_KEY_PREVIOUS.
-  const result = getDatabase().prepare("INSERT INTO project_env_files (project_id, relative_path, variables_json, variables_enc) VALUES (?, ?, '[]', ?)")
+  const result = getDatabase().prepare("INSERT INTO project_env_files (instance_id, relative_path, variables_json, variables_enc) VALUES (?, ?, '[]', ?)")
     .run(projectId, name, "v2:deadbeef:000000000000000000000000:00000000000000000000000000000000:00");
   return Number(result.lastInsertRowid);
 }

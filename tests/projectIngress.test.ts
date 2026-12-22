@@ -1,3 +1,4 @@
+import { legacyProjectInsert } from "./helpers/instances";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import Database from "better-sqlite3";
@@ -51,7 +52,7 @@ test("the public listener supplies client metadata using the selected upstream p
 });
 
 test("legacy TCP inserts stay plain and the database protects PROXY reservations", () => {
-  const project = Number(db.prepare("INSERT INTO projects(name, source_type, ingress_isolated, compose_policy_enforced) VALUES ('TCP cover', 'upload', 1, 1)").run().lastInsertRowid);
+  const project = Number(legacyProjectInsert(db, "INSERT INTO projects(name, source_type, ingress_isolated, compose_policy_enforced) VALUES ('TCP cover', 'upload', 1, 1)").run().lastInsertRowid);
   const legacy = insertTcpExposure(project, 25251, "mail", 25);
   assert.equal(legacy.proxyProtocol, "off");
   assert.equal(legacy.proxyAddress, null);
@@ -60,16 +61,16 @@ test("legacy TCP inserts stay plain and the database protects PROXY reservations
   assert.equal(first.proxyAddress, "10.212.0.48");
   assert.equal(second.proxyAddress, "10.212.0.49");
   assert.equal(second.backendTrust, "unverified");
-  assert.throws(() => db.prepare("UPDATE projects SET ingress_isolated = 0 WHERE id = ?").run(project), /network boundary/);
-  assert.throws(() => db.prepare("UPDATE projects SET network_group = 'other' WHERE id = ?").run(project), /network boundary/);
+  assert.throws(() => db.prepare("UPDATE project_instances SET ingress_isolated = 0 WHERE id = ?").run(project), /network boundary/);
+  assert.throws(() => db.prepare("UPDATE project_instances SET network_group = 'other' WHERE id = ?").run(project), /network boundary/);
 });
 
 test("project certificate claims and restore suggestions require a separately authorized binding", () => {
-  const owner = Number(db.prepare("INSERT INTO projects(name, source_type) VALUES ('certificate owner', 'upload')").run().lastInsertRowid);
-  const other = Number(db.prepare("INSERT INTO projects(name, source_type) VALUES ('other project', 'upload')").run().lastInsertRowid);
+  const owner = Number(legacyProjectInsert(db, "INSERT INTO projects(name, source_type) VALUES ('certificate owner', 'upload')").run().lastInsertRowid);
+  const other = Number(legacyProjectInsert(db, "INSERT INTO projects(name, source_type) VALUES ('other project', 'upload')").run().lastInsertRowid);
   const consumers = parseCertificateConsumers([{ service: "mail", target: "/run/tls/project", gid: 2000 }]);
   const suggestions = parseCertificateSuggestions([{ hostname: "mail.example.test", consumers }]);
-  db.prepare("UPDATE projects SET certificate_restore_suggestions = ? WHERE id = ?").run(JSON.stringify(suggestions), owner);
+  db.prepare("UPDATE project_instances SET certificate_restore_suggestions = ? WHERE id = ?").run(JSON.stringify(suggestions), owner);
   assert.deepEqual(certificateRestoreSuggestions(owner), suggestions);
   const binding = createProjectCertificate(owner, "MAIL.example.test", consumers);
   assert.equal(binding.hostname, "mail.example.test");
@@ -78,7 +79,7 @@ test("project certificate claims and restore suggestions require a separately au
   assert.throws(() => createProjectCertificate(other, binding.hostname, consumers), /already has a managed certificate/);
   assert.throws(() => assertRouteDoesNotClaimCertificate(db, binding.hostname, other), /another project/);
   assert.doesNotThrow(() => assertRouteDoesNotClaimCertificate(db, binding.hostname, owner));
-  assert.throws(() => db.prepare("INSERT INTO project_domains(project_id, domain) VALUES (?, ?)").run(other, binding.hostname), /another project certificate/);
+  assert.throws(() => db.prepare("INSERT INTO project_domains(instance_id, domain) VALUES (?, ?)").run(other, binding.hostname), /another project certificate/);
 });
 
 test("export mounts cannot shadow existing service paths or another certificate", () => {
@@ -91,7 +92,7 @@ test("export mounts cannot shadow existing service paths or another certificate"
 });
 
 test("a consumer edit or removal invalidates an in-flight certificate publication", () => {
-  const owner = Number(db.prepare("INSERT INTO projects(name, source_type) VALUES ('certificate revision', 'upload')").run().lastInsertRowid);
+  const owner = Number(legacyProjectInsert(db, "INSERT INTO projects(name, source_type) VALUES ('certificate revision', 'upload')").run().lastInsertRowid);
   const old = createProjectCertificate(owner, "revision.example.test", [{ service: "mail", target: "/run/tls/project", gid: 1000 }]);
   assert.equal(projectCertificateDeploymentPending(owner), true);
   let swaps = 0;

@@ -21,7 +21,7 @@ import scheduleMigration from "../src/migrations/029_scheduled_backups";
 import credentialMigration from "../src/migrations/030_backup_provider_credentials";
 import { adoptLegacyBackupStorage, prepareLegacyBackupStorage } from "../src/modules/backup/legacyStorage";
 import { stageArchive, verifyStaged } from "../src/modules/backup/restore";
-import { createProject } from "../src/modules/projects/operations";
+import { createProject, legacyProjectInsert } from "./helpers/instances";
 
 const passphrase = "scheduled-fixture-passphrase-123";
 const b2 = { region: "us-west-004", bucket: "fixture-bucket", prefix: "stackport/", keyId: "fixture-key-id", applicationKey: "fixture-b2-secret" };
@@ -258,7 +258,7 @@ test("scheduled archive scrubbing detaches old Backblaze credential references",
   save({ passphrase, b2 });
   const credentialId = getBackupSettings(db).b2!.credentialId;
   assert.throws(() => createProject({ name: "Invalid B2 project", sourceType: "github", githubRepo: "fixture/project", credentialId }), /Credential not found/);
-  db.prepare("INSERT INTO projects (name, source_type, credential_id) VALUES ('Legacy B2 project', 'github', ?)").run(credentialId);
+  legacyProjectInsert(db, "INSERT INTO projects (name, source_type, credential_id) VALUES ('Legacy B2 project', 'github', ?)").run(credentialId);
   const run = queueBackupNow(db, "configuration", Date.now());
   worker = new ScheduledBackupWorker(async () => {});
   worker.start();

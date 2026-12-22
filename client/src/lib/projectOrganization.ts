@@ -30,6 +30,8 @@ interface OrganizationProject {
   id: number;
   name: string;
   classification?: ProjectClassification | null;
+  /** Every environment the project has an instance in. When absent, the classification's environment is the only one. */
+  environments?: readonly string[];
   githubRepo?: string | null;
   domains?: readonly { domain: string }[];
 }
@@ -57,9 +59,16 @@ function dimensionKey(dimension: OrganizationDimension, value: string): string {
   return dimension === "group" ? value : normalizeOrganizationLabel(value);
 }
 
+function itemLabels(item: OrganizationItem<OrganizationProject>, dimension: OrganizationDimension): string[] {
+  if (dimension === "group") return item.group ? [item.group] : [];
+  if (dimension === "environment" && item.project.environments) return item.project.environments.map((value) => value.trim()).filter(Boolean);
+  const value = item.project.classification?.[dimension]?.trim();
+  return value ? [value] : [];
+}
+
+/** The label a project is grouped under: its first (for environment, the primary instance's). */
 function itemLabel(item: OrganizationItem<OrganizationProject>, dimension: OrganizationDimension): string | null {
-  if (dimension === "group") return item.group;
-  return item.project.classification?.[dimension]?.trim() || null;
+  return itemLabels(item, dimension)[0] ?? null;
 }
 
 /** Choose a stable spelling for equivalent labels, independent of array and API response order. */
@@ -79,9 +88,9 @@ function collectOptions(values: Iterable<string>, keyFor: (value: string) => str
 
 function matchesFacet(item: OrganizationItem<OrganizationProject>, dimension: OrganizationDimension, facet: Facet): boolean {
   if (facet.kind === "any") return true;
-  const value = itemLabel(item, dimension);
-  if (facet.kind === "missing") return value === null;
-  return value !== null && dimensionKey(dimension, value) === dimensionKey(dimension, facet.value);
+  const values = itemLabels(item, dimension);
+  if (facet.kind === "missing") return values.length === 0;
+  return values.some((value) => dimensionKey(dimension, value) === dimensionKey(dimension, facet.value));
 }
 
 export interface OrganizationSection<T extends OrganizationProject> {
@@ -102,8 +111,8 @@ export function deriveOrganization<T extends OrganizationProject>(
   const scoped = scope?.size ? inventory.filter(({ project }) => scope.has(project.id)) : inventory;
   const facets: OrganizationFacets = {
     group: collectOptions(scoped.flatMap((item) => item.group ?? []), (value) => value),
-    purpose: collectOptions(scoped.flatMap((item) => itemLabel(item, "purpose") ?? []), normalizeOrganizationLabel),
-    environment: collectOptions(scoped.flatMap((item) => itemLabel(item, "environment") ?? []), normalizeOrganizationLabel),
+    purpose: collectOptions(scoped.flatMap((item) => itemLabels(item, "purpose")), normalizeOrganizationLabel),
+    environment: collectOptions(scoped.flatMap((item) => itemLabels(item, "environment")), normalizeOrganizationLabel),
     tags: collectOptions(scoped.flatMap(({ project }) => (project.classification?.tags ?? []).map((tag) => tag.trim()).filter(Boolean)), normalizeOrganizationLabel),
   };
   const needle = normalizeOrganizationLabel(filters.query);
@@ -117,7 +126,7 @@ export function deriveOrganization<T extends OrganizationProject>(
       const present = new Set(tags.map(normalizeOrganizationLabel));
       if (!wantedTags.every((tag) => present.has(tag))) return false;
     }
-    return !needle || [project.name, project.githubRepo, group, project.classification?.purpose, project.classification?.environment, ...tags,
+    return !needle || [project.name, project.githubRepo, group, project.classification?.purpose, ...itemLabels(item, "environment"), ...tags,
       ...(project.domains ?? []).map(({ domain }) => domain)].some((label) => label && normalizeOrganizationLabel(label).includes(needle));
   });
 

@@ -4,13 +4,13 @@ import { ExpandableCard } from "../../components/ExpandableCard";
 import { Badge } from "../../components/ui/badge";
 import { Switch } from "../../components/ui/switch";
 import { api } from "../../api/client";
-import type { Project } from "../../api/types";
+import type { ProjectView } from "../../api/types";
 import { notify } from "../../lib/notify";
 import styles from "../ProjectDetails.module.scss";
 
 /** Per-project switch for the hardened container defaults (no-new-privileges, default
  *  memory and process limits). Saves on change; it applies on the next deploy. */
-export function HardeningCard({ project, setProject }: { project: Project; setProject: (next: Project) => void }) {
+export function HardeningCard({ project, setProject }: { project: ProjectView; setProject: (next: ProjectView) => void }) {
   const [saving, setSaving] = useState(false);
 
   async function toggle(enabled: boolean) {

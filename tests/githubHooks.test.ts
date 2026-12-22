@@ -7,7 +7,7 @@ import type { AddressInfo } from "net";
 import type { Server } from "http";
 import { getDatabase, initializeDatabase } from "../src/config/database";
 import { encryptSecret } from "../src/shared/crypto";
-import { createProject } from "../src/modules/projects/operations";
+import { createProject, legacyUpdate } from "./helpers/instances";
 import { actionRegistry, projectRepoKey } from "../src/modules/actions/registry";
 import { enableWebhook } from "../src/modules/automation/githubWebhooks";
 import { setNginxAppConfig } from "../src/modules/ingress/nginx/appConfig";
@@ -45,9 +45,7 @@ function push(sha: string, overrides: Record<string, unknown> = {}) {
 before(async () => {
   initializeDatabase();
   projectId = createProject({ name: "hooked", sourceType: "github", githubRepo: "owner/repo" }).id;
-  getDatabase().prepare(
-    "UPDATE projects SET github_repo = 'owner/repo', auto_deploy_branch = 'main', deploy_trigger = 'webhook', hook_public_id = ?, hook_secret_enc = ? WHERE id = ?"
-  ).run(HOOK_ID, encryptSecret(SECRET), projectId);
+  legacyUpdate(getDatabase(), "UPDATE projects SET github_repo = 'owner/repo', desired_branch = 'main', deploy_trigger = 'webhook', hook_public_id = ?, hook_secret_enc = ? WHERE id = ?", HOOK_ID, encryptSecret(SECRET), projectId);
   // Hold the project's action slot so an accepted push queues instead of running a real deploy.
   actionRegistry.tryStart(projectRepoKey(projectId), "build", { projectId }, () => new Promise((resolve) => {
     releaseSlot = () => resolve({ ok: true, output: "" });
@@ -59,7 +57,7 @@ before(async () => {
 
 after(() => {
   // Pause first so releasing the slot doesn't start the queued deploy.
-  getDatabase().prepare("UPDATE projects SET paused = 1 WHERE id = ?").run(projectId);
+  getDatabase().prepare("UPDATE project_instances SET paused = 1 WHERE id = ?").run(projectId);
   releaseSlot();
   server.close();
 });
@@ -77,7 +75,7 @@ test("missing or wrong signatures are rejected", async () => {
 test("ping verifies the hook", async () => {
   const res = await deliver({ zen: "hi" }, { event: "ping" });
   assert.equal(res.status, 200);
-  const row = getDatabase().prepare("SELECT hook_status FROM projects WHERE id = ?").get(projectId) as { hook_status: string };
+  const row = getDatabase().prepare("SELECT hook_status FROM projects WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)").get(projectId) as { hook_status: string };
   assert.equal(row.hook_status, "verified");
 });
 
@@ -92,7 +90,7 @@ test("a push to the auto-deploy branch queues behind the running action", async 
   const res = await deliver(push(sha));
   assert.equal(res.status, 202);
   assert.equal(res.json["outcome"], "queued");
-  const row = getDatabase().prepare("SELECT pending_deploy_sha, last_commit_sha FROM projects WHERE id = ?").get(projectId) as { pending_deploy_sha: string; last_commit_sha: string | null };
+  const row = getDatabase().prepare("SELECT pending_deploy_sha, last_commit_sha FROM project_instances WHERE id = ?").get(projectId) as { pending_deploy_sha: string; last_commit_sha: string | null };
   assert.equal(row.pending_deploy_sha, sha);
   assert.notEqual(row.last_commit_sha, sha, "a queued commit must not count as deployed");
 });
@@ -141,7 +139,7 @@ test("the poller covers webhook projects whose hook is failing, at the normal in
   const db = getDatabase();
   const make = (name: string, trigger: string, hookStatus: string | null, checkedMinutesAgo: number | null) => {
     const { id } = createProject({ name, sourceType: "github", githubRepo: `o/${name}` });
-    db.prepare("UPDATE projects SET deploy_trigger = ?, hook_status = ?, github_checked_at = ? WHERE id = ?").run(
+    legacyUpdate(db, "UPDATE projects SET deploy_trigger = ?, hook_status = ?, github_checked_at = ? WHERE id = ?", 
       trigger, hookStatus, checkedMinutesAgo === null ? null : new Date(Date.now() - checkedMinutesAgo * 60_000).toISOString(), id,
     );
     return id;

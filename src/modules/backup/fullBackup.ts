@@ -10,7 +10,8 @@ import { auditLog, logger } from "../../shared/logger";
 import { rebasePath } from "../../shared/hostPath";
 import { actionRegistry, projectRepoKey } from "../actions/registry";
 import { healthChecker } from "../deployments/health";
-import { composeProject, getProjectById } from "../deployments/operations";
+import { composeProject } from "../deployments/operations";
+import { getInstance } from "../projects/instances";
 import { currentVolumeRoots, managedVolumesRoot } from "../deployments/compose/managedVolumes";
 import { expectedComposeProjectName } from "../projects/workspace";
 import { packageVersion } from "../maintenance/version";
@@ -41,7 +42,8 @@ export interface FullPart { name: string; size: number; sha256: string }
 /** How the source reached GitHub for a project: the instance backup carries the credentials and the App's installations under their ids, so the binding is restored by id. */
 export interface FullProjectAuth { credentialId: number | null; githubCredentialId: number | null; mode: string | null; installationId: number | null; repositoryId: number | null }
 export interface FullProject extends FullPart {
-  branchDeployment?: { parentId: number; sharedEnv: boolean; commentOnPullRequest: boolean };
+  /** Present on a secondary instance: the primary instance of its project, which is restored first. */
+  secondaryInstance?: { primaryId: number; envMode: "independent" | "shared_primary"; commentOnPullRequest: boolean };
   storageNotes?: string[];
   id: number; projectName: string; wasRunning: boolean; paused: boolean; digest: string; hostnames: SourceHostname[]; auth: FullProjectAuth;
 }
@@ -96,7 +98,7 @@ function step(id: string, text: string, db: Database.Database): void {
 
 /** Gives a project back as it was recorded. */
 async function giveBack(projectId: number, original: Original, engine: FullBackupVolumeEngine | null, db: Database.Database): Promise<string | null> {
-  const project = getProjectById(projectId);
+  const project = getInstance(projectId);
   if (!project) return null;
   try {
     if (original.frozenIds) {
@@ -117,7 +119,7 @@ async function giveBack(projectId: number, original: Original, engine: FullBacku
       }
       // Compose refuses paused projects. Keep the action slot while temporarily
       // clearing the backup's pause, including for projects originally paused.
-      db.prepare("UPDATE projects SET paused = 0, updated_at = ? WHERE id = ?").run(now(), projectId);
+      db.prepare("UPDATE project_instances SET paused = 0, updated_at = ? WHERE id = ?").run(now(), projectId);
       const started = await fullDeps.recoverLegacy(projectId);
       if (!started.ok) return `${project.name} could not be started again: ${started.output.slice(-300)}`;
       if (engine && !(await engine.runningContainers(expectedComposeProjectName(project))).length) return `${project.name} was started again but has no running containers.`;
@@ -126,8 +128,8 @@ async function giveBack(projectId: number, original: Original, engine: FullBacku
   } catch (error) {
     return `${project.name} could not be restored: ${error instanceof Error ? error.message : String(error)}`;
   } finally {
-    db.prepare("UPDATE projects SET paused = ?, updated_at = ? WHERE id = ?").run(original.paused ? 1 : 0, now(), projectId);
-    const restored = getProjectById(projectId);
+    db.prepare("UPDATE project_instances SET paused = ?, updated_at = ? WHERE id = ?").run(original.paused ? 1 : 0, now(), projectId);
+    const restored = getInstance(projectId);
     if (restored) healthChecker.schedule(restored);
   }
 }
@@ -203,8 +205,12 @@ async function interruptedFiles(r: Row, db: Database.Database): Promise<string[]
   }).map((file) => path.join(backupsDir(), file));
 }
 
+function primaryInstanceOf(projectId: number, db: Database.Database = getDatabase()): number {
+  return (db.prepare("SELECT primary_instance_id AS id FROM projects WHERE id = ?").get(projectId) as { id: number }).id;
+}
+
 function authOf(projectId: number, db: Database.Database): FullProjectAuth {
-  const r = db.prepare("SELECT credential_id, github_credential_id, github_auth_mode, github_installation_id, github_repository_id FROM projects WHERE id = ?").get(projectId) as
+  const r = db.prepare("SELECT credential_id, github_credential_id, github_auth_mode, github_installation_id, github_repository_id FROM projects WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)").get(projectId) as
     { credential_id: number | null; github_credential_id: number | null; github_auth_mode: string | null; github_installation_id: number | null; github_repository_id: number | null };
   return { credentialId: r.credential_id, githubCredentialId: r.github_credential_id, mode: r.github_auth_mode, installationId: r.github_installation_id, repositoryId: r.github_repository_id };
 }
@@ -237,8 +243,8 @@ export async function startFullBackup(passphrase: string, db: Database.Database 
   const id = scheduled?.id ?? randomUUID();
   assertFullBackupAvailable(db, id);
   const engine = await fullDeps.engine();
-  const projects = scheduled?.project ? db.prepare("SELECT id FROM projects WHERE id = ?").all(scheduled.project.id) as { id: number }[]
-    : db.prepare("SELECT id FROM projects ORDER BY id").all() as { id: number }[];
+  const projects = scheduled?.project ? db.prepare("SELECT id FROM project_instances WHERE id = ?").all(scheduled.project.id) as { id: number }[]
+    : db.prepare("SELECT id FROM project_instances ORDER BY id").all() as { id: number }[];
   if (scheduled?.project && !projects.length) throw new FullBackupError(404, "The project no longer exists.", "not-found");
   if (!engine && projects.length) throw new FullBackupError(503, "A full backup needs Docker (the privileged helper reads each project's data); Docker is not reachable from here.", "needs-helper");
   const createdAt = now();
@@ -296,11 +302,11 @@ async function run(id: string, final: string, passphrase: string, engine: FullBa
     }
 
     const projects: FullProject[] = [];
-    const rows = (only ? db.prepare("SELECT id, name FROM projects WHERE id = ?").all(only.id)
-      : db.prepare("SELECT id, name FROM projects ORDER BY id").all()) as { id: number; name: string }[];
+    const rows = (only ? db.prepare("SELECT id, name FROM project_instances WHERE id = ?").all(only.id)
+      : db.prepare("SELECT id, name FROM project_instances ORDER BY id").all()) as { id: number; name: string }[];
     for (const [index, entry] of rows.entries()) {
       signal.throwIfAborted();
-      const project = getProjectById(entry.id);
+      const project = getInstance(entry.id);
       if (!project) continue;
       const partPath = path.join(dir, `project-${project.id}.spbackup`);
       try {
@@ -340,7 +346,7 @@ async function run(id: string, final: string, passphrase: string, engine: FullBa
               signal.throwIfAborted();
               const mountedVolumes = engine ? await engine.mountedVolumes(composeName) : [];
               signal.throwIfAborted();
-              original = { wasRunning: containerIds.length > 0, paused: getProjectById(project.id)?.paused ?? project.paused, containerIds };
+              original = { wasRunning: containerIds.length > 0, paused: getInstance(project.id)?.paused ?? project.paused, containerIds };
               const label = `Project ${index + 1} of ${rows.length}: ${project.name}`;
               if (!original.wasRunning) {
                 step(id, label, db);
@@ -371,7 +377,7 @@ async function run(id: string, final: string, passphrase: string, engine: FullBa
                 healthChecker.unschedule(project.id);
                 if (snapshot) manifest = await copyProject(mountedVolumes, "snapshot", freezeIds);
                 else {
-                  db.prepare("UPDATE projects SET paused = 1, updated_at = ? WHERE id = ?").run(now(), project.id);
+                  db.prepare("UPDATE project_instances SET paused = 1, updated_at = ? WHERE id = ?").run(now(), project.id);
                   if (engine && containerIds.length) {
                     await engine.stopContainers(containerIds, signal);
                     if ((await engine.runningContainerIds(composeName)).length) throw new Error(`${project.name} still has running containers after it was stopped.`);
@@ -415,7 +421,7 @@ async function run(id: string, final: string, passphrase: string, engine: FullBa
             ...(manifest.content.volumes ?? []).flatMap((volume) => volume.nameSuffix === undefined ? [] :
               [`Volume "${volume.key}" is restored with the new project's Compose prefix and suffix "_${volume.nameSuffix}". If its Compose file uses a literal name, update it to the restored volume's name before starting the project.`]),
           ],
-          ...(project.branchParentId ? { branchDeployment: { parentId: project.branchParentId, sharedEnv: !!project.branchShareEnv, commentOnPullRequest: !!project.branchComment } } : {}),
+          ...(!project.isPrimary ? { secondaryInstance: { primaryId: primaryInstanceOf(project.projectId), envMode: project.envMode, commentOnPullRequest: project.commentOnPullRequest } } : {}),
         });
       } catch (error) {
         // A full run keeps going without this project, so one broken project does not cost every other project its backup.

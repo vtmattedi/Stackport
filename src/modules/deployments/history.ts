@@ -35,7 +35,7 @@ export interface ProjectDeploymentDetail extends ProjectDeploymentSummary {
 
 interface DeploymentRow {
   id: number;
-  project_id: number;
+  instance_id: number;
   commit_sha: string | null;
   branch: string | null;
   compose_file_name: string | null;
@@ -52,7 +52,7 @@ interface DeploymentRow {
 function rowToSummary(row: DeploymentRow): ProjectDeploymentSummary {
   return {
     id: row.id,
-    projectId: row.project_id,
+    projectId: row.instance_id,
     commitSha: row.commit_sha,
     branch: row.branch,
     composeFileName: row.compose_file_name,
@@ -74,9 +74,9 @@ function pruneOldDeployments(projectId: number): void {
   // target. These protected rows are additional to the recent-history budget.
   const rollback = resolveRollbackTarget(projectId);
   getDatabase().prepare(`
-    DELETE FROM project_deployments
-    WHERE project_id = ? AND status <> 'active' AND id <> ? AND id NOT IN (
-      SELECT id FROM project_deployments WHERE project_id = ? ORDER BY id DESC LIMIT ?
+    DELETE FROM instance_deployments
+    WHERE instance_id = ? AND status <> 'active' AND id <> ? AND id NOT IN (
+      SELECT id FROM instance_deployments WHERE instance_id = ? ORDER BY id DESC LIMIT ?
     )
   `).run(projectId, rollback.ok ? rollback.target.id : 0, projectId, RETENTION_LIMIT);
 }
@@ -95,10 +95,10 @@ export function recordSuccessfulDeployment(projectId: number, input: RecordDeplo
   const db = getDatabase();
   const tx = db.transaction(() => {
     db.prepare(
-      `UPDATE project_deployments SET status = 'superseded'${opts.rollback ? ", rolled_back_at = ?" : ""} WHERE project_id = ? AND status = 'active'`
+      `UPDATE instance_deployments SET status = 'superseded'${opts.rollback ? ", rolled_back_at = ?" : ""} WHERE instance_id = ? AND status = 'active'`
     ).run(...(opts.rollback ? [new Date().toISOString(), projectId] : [projectId]));
     db.prepare(`
-      INSERT INTO project_deployments (project_id, commit_sha, branch, compose_file_name, source_compose, effective_compose, status, triggered_by)
+      INSERT INTO instance_deployments (instance_id, commit_sha, branch, compose_file_name, source_compose, effective_compose, status, triggered_by)
       VALUES (?, ?, ?, ?, ?, ?, 'active', ?)
     `).run(projectId, input.commitSha, input.branch, input.composeFileName, input.sourceCompose, input.effectiveCompose, input.triggeredBy);
   });
@@ -112,7 +112,7 @@ export function recordFailedDeployment(
   blockedReason: string
 ): number {
   const result = getDatabase().prepare(`
-    INSERT INTO project_deployments (project_id, commit_sha, branch, compose_file_name, status, triggered_by, blocked_reason)
+    INSERT INTO instance_deployments (instance_id, commit_sha, branch, compose_file_name, status, triggered_by, blocked_reason)
     VALUES (?, ?, ?, ?, 'failed', ?, ?)
   `).run(projectId, input.commitSha, input.branch, input.composeFileName, input.triggeredBy, blockedReason);
   pruneOldDeployments(projectId);
@@ -122,7 +122,7 @@ export function recordFailedDeployment(
 /** Marks the running revision as having failed its post-deploy health check. */
 export function markActiveDeploymentUnhealthy(projectId: number): number | null {
   const row = getDatabase()
-    .prepare("UPDATE project_deployments SET health_failed_at = ? WHERE project_id = ? AND status = 'active' RETURNING id")
+    .prepare("UPDATE instance_deployments SET health_failed_at = ? WHERE instance_id = ? AND status = 'active' RETURNING id")
     .get(new Date().toISOString(), projectId) as { id: number } | undefined;
   return row?.id ?? null;
 }
@@ -131,14 +131,14 @@ export function markActiveDeploymentUnhealthy(projectId: number): number | null 
  *  blobs) — for the revision-history list UI. */
 export function listProjectDeployments(projectId: number, limit = RETENTION_LIMIT): ProjectDeploymentSummary[] {
   const rows = getDatabase()
-    .prepare("SELECT * FROM project_deployments WHERE project_id = ? ORDER BY id DESC LIMIT ?")
+    .prepare("SELECT * FROM instance_deployments WHERE instance_id = ? ORDER BY id DESC LIMIT ?")
     .all(projectId, limit) as DeploymentRow[];
   return rows.map(rowToSummary);
 }
 
 export function getProjectDeployment(projectId: number, deploymentId: number): ProjectDeploymentDetail | null {
   const row = getDatabase()
-    .prepare("SELECT * FROM project_deployments WHERE id = ? AND project_id = ?")
+    .prepare("SELECT * FROM instance_deployments WHERE id = ? AND instance_id = ?")
     .get(deploymentId, projectId) as DeploymentRow | undefined;
   return row ? rowToDetail(row) : null;
 }
@@ -146,7 +146,7 @@ export function getProjectDeployment(projectId: number, deploymentId: number): P
 /** The revision that is running, if any deploy has recorded one. */
 export function getActiveDeployment(projectId: number): ProjectDeploymentDetail | null {
   const row = getDatabase()
-    .prepare("SELECT * FROM project_deployments WHERE project_id = ? AND status = 'active' ORDER BY id DESC LIMIT 1")
+    .prepare("SELECT * FROM instance_deployments WHERE instance_id = ? AND status = 'active' ORDER BY id DESC LIMIT 1")
     .get(projectId) as DeploymentRow | undefined;
   return row ? rowToDetail(row) : null;
 }
@@ -171,12 +171,12 @@ export type RollbackTarget = { ok: true; target: ProjectDeploymentDetail } | { o
 export function resolveRollbackTarget(projectId: number, deploymentId?: number): RollbackTarget {
   const db = getDatabase();
   const active = db
-    .prepare("SELECT * FROM project_deployments WHERE project_id = ? AND status = 'active' ORDER BY id DESC LIMIT 1")
+    .prepare("SELECT * FROM instance_deployments WHERE instance_id = ? AND status = 'active' ORDER BY id DESC LIMIT 1")
     .get(projectId) as DeploymentRow | undefined;
 
   if (deploymentId !== undefined) {
     const row = db
-      .prepare("SELECT * FROM project_deployments WHERE id = ? AND project_id = ?")
+      .prepare("SELECT * FROM instance_deployments WHERE id = ? AND instance_id = ?")
       .get(deploymentId, projectId) as DeploymentRow | undefined;
     if (!row) return { ok: false, error: "Deployment not found for this project." };
     if (!isRestorable(row)) return { ok: false, error: "That deployment can't be restored: it failed or has no recorded commit and compose file." };
@@ -185,7 +185,7 @@ export function resolveRollbackTarget(projectId: number, deploymentId?: number):
   }
 
   const candidates = db
-    .prepare("SELECT * FROM project_deployments WHERE project_id = ? AND status = 'superseded' AND rolled_back_at IS NULL ORDER BY id DESC")
+    .prepare("SELECT * FROM instance_deployments WHERE instance_id = ? AND status = 'superseded' AND rolled_back_at IS NULL ORDER BY id DESC")
     .all(projectId) as DeploymentRow[];
   const target = candidates.find((row) => isRestorable(row) && !(active && sameRevision(row, active)));
   return target

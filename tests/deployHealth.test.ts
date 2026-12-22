@@ -1,7 +1,7 @@
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
 import { getDatabase, initializeDatabase } from "../src/config/database";
-import { createProject, updateProject } from "../src/modules/projects/operations";
+import { createProject, updateProject } from "./helpers/instances";
 import { addProjectDomain } from "../src/modules/ingress/domains";
 import { healthCheckUrl } from "../src/modules/deployments/health";
 import { verifyDeployHealth, type HealthGateDeps } from "../src/modules/deployments/operations";
@@ -20,7 +20,7 @@ function project(opts: { endpoint?: string | null; ssl?: boolean; graceS?: numbe
 }
 
 function row(id: number) {
-  return getDatabase().prepare("SELECT id, paused, health_check_endpoint, health_check_domain_id FROM projects WHERE id = ?").get(id) as Parameters<typeof healthCheckUrl>[0];
+  return getDatabase().prepare("SELECT id, paused, health_check_endpoint, health_check_domain_id FROM project_instances WHERE id = ?").get(id) as Parameters<typeof healthCheckUrl>[0];
 }
 
 /** A clock that only moves when the gate sleeps, and a probe that answers from a script. */
@@ -88,7 +88,7 @@ test("grace period and auto-rollback are validated and stored", () => {
   const id = project();
   assert.throws(() => updateProject(id, { deployHealthGraceS: 2 }), /between 5 and 600/);
   assert.throws(() => updateProject(id, { autoRollbackUnhealthy: "yes" }), /true or false/);
-  const { project: updated } = updateProject(id, { deployHealthGraceS: 120, autoRollbackUnhealthy: true });
+  const updated = updateProject(id, { deployHealthGraceS: 120, autoRollbackUnhealthy: true });
   assert.equal(updated.deployHealthGraceS, 120);
   assert.equal(updated.autoRollbackUnhealthy, true);
 });

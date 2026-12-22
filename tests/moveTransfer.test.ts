@@ -1,3 +1,5 @@
+import { legacyRow } from "./helpers/instances";
+import { legacyProjectInsert } from "./helpers/instances";
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import crypto from "crypto";
@@ -44,10 +46,10 @@ function controller(name: string): Database.Database {
 /** A project to move and its archive, made from B's own database (the same process stands in for the source). */
 async function archiveOf(db: Database.Database): Promise<{ file: string; digest: string; dir: string }> {
   for (const table of ["project_domains", "project_env_files", "network_group_services", "tcp_exposures", "project_transfers_in", "projects"]) db.exec(`DELETE FROM ${table}`);
-  const id = Number(db.prepare("INSERT INTO projects (name, source_type, internal_port, group_name, classification_json) VALUES ('Shop','github', 3000, 'Customer', ?)")
+  const id = Number(legacyProjectInsert(db, "INSERT INTO projects (name, source_type, internal_port, group_name, classification_json) VALUES ('Shop','github', 3000, 'Customer', ?)")
     .run(JSON.stringify(organization)).lastInsertRowid);
   const sealed = sealEnvVariables([{ key: "DB_PASSWORD", value: "s3cret-value" }]);
-  db.prepare("INSERT INTO project_env_files (project_id, relative_path, variables_json, variables_enc) VALUES (?, '.env', ?, ?)").run(id, sealed.json, sealed.enc);
+  db.prepare("INSERT INTO project_env_files (instance_id, relative_path, variables_json, variables_enc) VALUES (?, '.env', ?, ?)").run(id, sealed.json, sealed.enc);
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stackport-move-"));
   made.push(dir);
   const file = path.join(dir, "shop.spbackup");
@@ -94,10 +96,10 @@ test("a project arrives chunk by chunk, is checked, imported and verified agains
     assert.equal(done.error, null);
     assert.equal(done.state, "imported");
     assert.equal(done.digest, sealed.digest, "what the target wrote has the digest the source recorded");
-    const row = b.db.prepare("SELECT name, paused FROM projects WHERE id = ?").get(done.projectId) as { name: string; paused: number };
+    const row = legacyRow<{ name: string; paused: number }>(b.db, ["name", "paused"], "p.id = ?", done.projectId);
     assert.deepEqual(row, { name: "Shop moved", paused: 1 });
-    assert.deepEqual(b.db.prepare("SELECT group_name, classification_json FROM projects WHERE id = ?").get(done.projectId), {
-      group_name: null, classification_json: JSON.stringify(organization),
+    assert.deepEqual(b.db.prepare("SELECT group_name, classification_json FROM projects WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)").get(done.projectId), {
+      group_name: null, classification_json: JSON.stringify({ ...organization, environment: null }),
     });
     assert.equal(fs.existsSync(path.join(currentVolumeRoots().containerDataRoot, "transfers", ticket.transferId)), false, "the archive holding the secrets is gone once imported");
 

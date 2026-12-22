@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useMemo, useState } from
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocalStorageState } from "../../hooks/useLocalStorageState";
 import { useSystem } from "../../context/SystemContext";
-import type { Project } from "../../api/types";
+import type { Instance } from "../../api/types";
 import type { ProjectPickerItem } from "../../components/ProjectPicker";
 import { periodInfo, type PeriodId } from "./shared";
 import { DEFAULT_RULES, type RuleId } from "./traffic";
@@ -87,7 +87,7 @@ export function useInsightsQuery<T>(key: string | null, fetcher: () => Promise<T
  */
 export function useScope() {
   const { scope, trafficScope } = useInsights();
-  const { projects, system } = useSystem();
+  const { instances: projects, system } = useSystem();
   const appDomain = system?.nginx?.layer?.app?.domain?.toLowerCase() || window.location.hostname.toLowerCase();
 
   return useMemo(() => {
@@ -105,7 +105,7 @@ export function useScope() {
       if (trafficScope === "all") hosts.add(appDomain);
     }
 
-    const hostOwner = new Map<string, Project>();
+    const hostOwner = new Map<string, Instance>();
     for (const p of all) for (const d of p.domains ?? []) hostOwner.set(d.domain.toLowerCase(), p);
 
     return {

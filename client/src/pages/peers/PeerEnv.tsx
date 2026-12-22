@@ -56,7 +56,7 @@ function EnvFileCard({ peer, projectId, file, reveal }: { peer: PeerTarget; proj
   async function save() {
     setBusy(true);
     try {
-      await call("PUT", `/projects/${projectId}/env-files/${file.id}`, { relativePath: file.relativePath, variables: toPayload(rows) });
+      await call("PUT", `/instances/${projectId}/env-files/${file.id}`, { relativePath: file.relativePath, variables: toPayload(rows) });
       notify.success(`${file.relativePath} saved on ${peer.name}. It applies at the next deploy.`);
       reload();
     } catch (err) { notify.error(err, `Couldn't save ${file.relativePath} on ${peer.name}`); } finally { setBusy(false); }
@@ -66,7 +66,7 @@ function EnvFileCard({ peer, projectId, file, reveal }: { peer: PeerTarget; proj
     const ok = await confirm({ title: `Delete ${file.relativePath} on ${peer.name}?`, description: `The file and its values are removed from ${peer.name}. A project that needs them will fail at its next deploy.`, confirmLabel: "Delete", destructive: true });
     if (!ok) return;
     setBusy(true);
-    try { await call("DELETE", `/projects/${projectId}/env-files/${file.id}`); reload(); } catch (err) { notify.error(err, `Couldn't delete ${file.relativePath}`); } finally { setBusy(false); }
+    try { await call("DELETE", `/instances/${projectId}/env-files/${file.id}`); reload(); } catch (err) { notify.error(err, `Couldn't delete ${file.relativePath}`); } finally { setBusy(false); }
   }
 
   return (
@@ -93,7 +93,7 @@ export function PeerEnv({ peer, projectId }: { peer: PeerTarget; projectId: numb
   const call = usePeerCall(peer.id);
   const secrets = peer.grants.includes("projects:secrets");
   const [reveal, setReveal] = useState(false);
-  const files = useQuery({ queryKey: queryKeys.peerEnv(peer.id, projectId), queryFn: () => api.peerRequest<EnvFile[]>(peer.id, "GET", `/projects/${projectId}/env-files`), retry: false });
+  const files = useQuery({ queryKey: queryKeys.peerEnv(peer.id, projectId), queryFn: () => api.peerRequest<EnvFile[]>(peer.id, "GET", `/instances/${projectId}/env-files`), retry: false });
   const [path, setPath] = useState(".env");
   const [rows, setRows] = useState<Row[]>([{ key: "", value: "", masked: false, existing: false, touched: false }]);
   const [creating, setCreating] = useState(false);
@@ -102,7 +102,7 @@ export function PeerEnv({ peer, projectId }: { peer: PeerTarget; projectId: numb
     event.preventDefault();
     setCreating(true);
     try {
-      await call("POST", `/projects/${projectId}/env-files`, { relativePath: path.trim(), variables: rows.filter((row) => row.key.trim()).map((row) => ({ key: row.key.trim(), value: row.value })) });
+      await call("POST", `/instances/${projectId}/env-files`, { relativePath: path.trim(), variables: rows.filter((row) => row.key.trim()).map((row) => ({ key: row.key.trim(), value: row.value })) });
       setRows([{ key: "", value: "", masked: false, existing: false, touched: false }]);
       void queryClient.invalidateQueries({ queryKey: queryKeys.peerEnv(peer.id, projectId) });
     } catch (err) { notify.error(err, `Couldn't create the file on ${peer.name}`); } finally { setCreating(false); }

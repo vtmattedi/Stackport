@@ -2,8 +2,11 @@ import Database from "better-sqlite3";
 import fs from "fs";
 import path from "path";
 import { config } from "./env";
-import { runMigrations } from "../migrations/index";
+import { runMigrations, schemaVersion } from "../migrations/index";
 import { adoptLegacyBackupStorage } from "../modules/backup/legacyStorage";
+
+/** The migration that turned projects into project instances. */
+const INSTANCE_MODEL_MIGRATION = 46;
 
 let db: Database.Database | null = null;
 
@@ -16,15 +19,9 @@ function ensureDatabaseDirectory(databasePath: string): void {
   fs.mkdirSync(path.dirname(path.resolve(databasePath)), { recursive: true });
 }
 
-export function initializeDatabase(): Database.Database {
-  if (db) {
-    return db;
-  }
-
-  ensureDatabaseDirectory(config.sqlitePath);
-  db = new Database(config.sqlitePath);
-  db.pragma("foreign_keys = ON");
-  db.pragma("journal_mode = WAL");
+/** The pre-instance schema: idempotent, and run on every boot of a database older than migration 46, as it always has been. */
+/** The schema as it was before projects were split into instances. Exported so tests can build a real pre-046 database. */
+export function applyBaselineSchema(db: Database.Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS app_meta (
       key TEXT PRIMARY KEY,
@@ -566,9 +563,21 @@ export function initializeDatabase(): Database.Database {
     db.exec("ALTER TABLE github_poller_config ADD COLUMN webhook_safety_check INTEGER NOT NULL DEFAULT 1");
   }
   db.exec("INSERT OR IGNORE INTO github_poller_config (id) VALUES (1)");
+}
 
-  // Everything above is the baseline: idempotent, and run on every boot as it always
-  // has been. New schema changes go in src/migrations/, which run once each.
+export function initializeDatabase(): Database.Database {
+  if (db) {
+    return db;
+  }
+
+  ensureDatabaseDirectory(config.sqlitePath);
+  db = new Database(config.sqlitePath);
+  db.pragma("foreign_keys = ON");
+  db.pragma("journal_mode = WAL");
+  // The baseline describes the schema as it was before projects were split into instances (migration 46). A database past that point
+  // only evolves through migrations, and the baseline's statements about the old `projects` shape would fight them.
+  if (schemaVersion(db) < INSTANCE_MODEL_MIGRATION) applyBaselineSchema(db);
+  // New schema changes go in src/migrations/, which run once each.
   runMigrations(db);
   adoptLegacyBackupStorage(db);
 

@@ -1,5 +1,5 @@
-import { getDatabase } from "../../config/database";
-import { rowToProject, type Project, type ProjectRow } from "../../modules/projects/types";
+import { getInstance, getProjectRecord, listInstances, listProjectInstances, listProjectRecords } from "../../modules/projects/instances";
+import type { InstanceContext, ProjectRecord } from "../../modules/projects/types";
 import { actionRegistry, projectRepoKey } from "../../modules/actions/registry";
 import { getAppVersion } from "../../modules/maintenance/version";
 import { getContainerListCached } from "../../integrations/docker/statusCache";
@@ -23,18 +23,16 @@ import { checkProjectIngress, type IngressStatus } from "../../modules/ingress/h
  * tests/mcpHttp.test.ts checks the exact key sets.
  */
 
-export interface ProjectSummaryView {
-  branchParentId?: number;
+export interface InstanceSummaryView {
   id: number;
+  projectId: number;
+  /** The instance's own name. The primary is the one that cannot be deleted or promoted. */
   name: string;
-  group: string | null;
-  purpose: string | null;
+  isPrimary: boolean;
   environment: string | null;
-  tags: string[];
-  sourceType: "github" | "upload";
-  repo: string | null;
   branch: string | null;
   deployTrigger: string;
+  envMode: "independent" | "shared_primary";
   paused: boolean;
   health: { status: "up" | "down" | "unknown"; lastCheckedAt: string | null; responseMs: number | null };
   lastCommit: { sha: string; message: string | null; author: string | null; at: string | null } | null;
@@ -42,7 +40,19 @@ export interface ProjectSummaryView {
   domains: { hostname: string; ssl: boolean }[];
 }
 
-export interface ProjectDetailView extends ProjectSummaryView {
+export interface ProjectSummaryView {
+  id: number;
+  name: string;
+  group: string | null;
+  purpose: string | null;
+  tags: string[];
+  sourceType: "github" | "upload";
+  repo: string | null;
+  primaryInstanceId: number | null;
+  instances: InstanceSummaryView[];
+}
+
+export interface InstanceDetailView extends InstanceSummaryView {
   composeFile: string | null;
   deployments: {
     status: string;
@@ -73,46 +83,56 @@ export function safeRepo(value: string | null): string | null {
   }
 }
 
-function summarize(project: Project): ProjectSummaryView {
+function summarizeInstance(instance: InstanceContext): InstanceSummaryView {
   return {
-    id: project.id,
-    ...(project.branchParentId ? { branchParentId: project.branchParentId } : {}),
-    name: project.name,
-    group: project.groupName,
-    purpose: project.classification?.purpose ?? null,
-    environment: project.classification?.environment ?? null,
-    tags: project.classification?.tags ?? [],
-    sourceType: project.sourceType,
-    repo: safeRepo(project.githubRepo),
-    branch: project.autoDeployBranch,
-    deployTrigger: project.deployTrigger,
-    paused: project.paused,
-    health: { status: project.lastStatus, lastCheckedAt: project.lastCheckedAt, responseMs: project.lastResponseMs },
-    lastCommit: project.lastCommitSha
-      ? { sha: project.lastCommitSha, message: project.lastCommitMessage, author: project.lastCommitAuthor, at: project.lastCommitAt }
+    id: instance.id,
+    projectId: instance.projectId,
+    name: instance.instanceName,
+    isPrimary: instance.isPrimary,
+    environment: instance.classification?.environment ?? null,
+    branch: instance.desiredBranch,
+    deployTrigger: instance.deployTrigger,
+    envMode: instance.envMode,
+    paused: instance.paused,
+    health: { status: instance.lastStatus, lastCheckedAt: instance.lastCheckedAt, responseMs: instance.lastResponseMs },
+    lastCommit: instance.lastCommitSha
+      ? { sha: instance.lastCommitSha, message: instance.lastCommitMessage, author: instance.lastCommitAuthor, at: instance.lastCommitAt }
       : null,
-    pendingDeploySha: project.pendingDeploySha,
-    domains: listProjectDomains(project.id).map((d) => ({ hostname: d.domain, ssl: d.useSsl })),
+    pendingDeploySha: instance.pendingDeploySha,
+    domains: listProjectDomains(instance.id).map((d) => ({ hostname: d.domain, ssl: d.useSsl })),
   };
 }
 
-function loadProject(id: number): Project | null {
-  const row = getDatabase().prepare("SELECT * FROM projects WHERE id = ?").get(id) as ProjectRow | undefined;
-  return row ? rowToProject(row) : null;
+function summarizeProject(project: ProjectRecord): ProjectSummaryView {
+  return {
+    id: project.id,
+    name: project.name,
+    group: project.groupName,
+    purpose: project.classification?.purpose ?? null,
+    tags: project.classification?.tags ?? [],
+    sourceType: project.sourceType,
+    repo: safeRepo(project.githubRepo),
+    primaryInstanceId: project.primaryInstanceId,
+    instances: listProjectInstances(project.id).map(summarizeInstance),
+  };
 }
 
 export interface ProjectFilter { group?: string; tag?: string; environment?: string; purpose?: string }
 
 const same = (a: string | null | undefined, b: string): boolean => (a ?? "").toLowerCase() === b.toLowerCase();
 
-/** Every project, or those matching all the filters given. A `group` of "" means the projects with no group. */
+/** Every project, or those matching all the filters given. A `group` of "" means the projects with no group. An `environment` matches a project that has an instance in it. */
 export function listProjectsView(filter: ProjectFilter = {}): ProjectSummaryView[] {
-  const rows = getDatabase().prepare("SELECT * FROM projects ORDER BY name").all() as ProjectRow[];
-  return rows.map((row) => summarize(rowToProject(row))).filter((project) =>
+  return listProjectRecords().map(summarizeProject).filter((project) =>
     (filter.group === undefined || same(project.group, filter.group))
     && (filter.tag === undefined || project.tags.some((tag) => same(tag, filter.tag!)))
-    && (filter.environment === undefined || same(project.environment, filter.environment))
+    && (filter.environment === undefined || project.instances.some((instance) => same(instance.environment, filter.environment!)))
     && (filter.purpose === undefined || same(project.purpose, filter.purpose)));
+}
+
+export function getProjectSummaryView(projectId: number): ProjectSummaryView | null {
+  const project = getProjectRecord(projectId);
+  return project ? summarizeProject(project) : null;
 }
 
 export interface ProjectOrganizationView {
@@ -122,7 +142,7 @@ export interface ProjectOrganizationView {
   tags: { name: string; count: number }[];
 }
 
-/** How projects are grouped: each group with its projects (`name: null` is the ungrouped ones), and how many projects use each environment, purpose and tag. */
+/** How projects are grouped: each group with its projects (`name: null` is the ungrouped ones), how many instances use each environment, and how many projects use each purpose and tag. */
 export function listProjectOrganizationView(): ProjectOrganizationView {
   const projects = listProjectsView();
   const groups = new Map<string | null, { id: number; name: string }[]>();
@@ -130,7 +150,7 @@ export function listProjectOrganizationView(): ProjectOrganizationView {
   const bump = (map: Map<string, number>, name: string | null): void => { if (name) map.set(name, (map.get(name) ?? 0) + 1); };
   for (const project of projects) {
     groups.set(project.group, [...(groups.get(project.group) ?? []), { id: project.id, name: project.name }]);
-    bump(counts.environments, project.environment);
+    for (const instance of project.instances) bump(counts.environments, instance.environment);
     bump(counts.purposes, project.purpose);
     for (const tag of project.tags) bump(counts.tags, tag);
   }
@@ -157,11 +177,11 @@ function labelValue(labels: string, key: string): string | null {
   return null;
 }
 
-async function projectContainers(project: Project): Promise<ProjectDetailView["containers"]> {
+async function instanceContainers(project: InstanceContext): Promise<InstanceDetailView["containers"]> {
   const res = await getContainerListCached();
   if (!res.ok) return [];
   const composeProject = expectedComposeProjectName(project);
-  const out: ProjectDetailView["containers"] = [];
+  const out: InstanceDetailView["containers"] = [];
   for (const line of res.stdout.split("\n")) {
     if (!line.trim()) continue;
     let entry: PsEntry;
@@ -178,12 +198,12 @@ async function projectContainers(project: Project): Promise<ProjectDetailView["c
   return out;
 }
 
-export async function getProjectView(id: number): Promise<ProjectDetailView | null> {
-  const project = loadProject(id);
+export async function getInstanceView(id: number): Promise<InstanceDetailView | null> {
+  const project = getInstance(id);
   if (!project) return null;
   const running = actionRegistry.get(projectRepoKey(id));
   return {
-    ...summarize(project),
+    ...summarizeInstance(project),
     composeFile: project.composeFile,
     deployments: listProjectDeployments(id, 10).map((d) => ({
       status: d.status,
@@ -195,7 +215,7 @@ export async function getProjectView(id: number): Promise<ProjectDetailView | nu
       unhealthy: d.healthFailedAt !== null,
       rolledBackFrom: d.rolledBackAt !== null,
     })),
-    containers: await projectContainers(project),
+    containers: await instanceContainers(project),
     runningAction: running && running.status === "running" ? { kind: running.kind, startedAt: running.startedAt } : null,
   };
 }
@@ -203,7 +223,7 @@ export async function getProjectView(id: number): Promise<ProjectDetailView | nu
 export interface NetworkGroupsView {
   groups: {
     group: string;
-    projects: { projectId: number; name: string; services: { service: string; hostname: string }[] }[];
+    instances: { instanceId: number; name: string; services: { service: string; hostname: string }[] }[];
   }[];
 }
 
@@ -212,8 +232,8 @@ export function listNetworkGroupsView(): NetworkGroupsView {
   return {
     groups: listNetworkGroups().map((entry) => ({
       group: entry.group,
-      projects: entry.projects.map((p) => ({
-        projectId: p.projectId,
+      instances: entry.projects.map((p) => ({
+        instanceId: p.projectId,
         name: p.name,
         services: p.services.map((service) => ({ service, hostname: groupAlias(p.projectId, service) })),
       })),
@@ -221,14 +241,14 @@ export function listNetworkGroupsView(): NetworkGroupsView {
   };
 }
 
-/** One project's network group: where it is, what it shares, what it could share, and its peers. */
-export async function getProjectNetworkView(id: number): Promise<(NetworkGroupView & { projectId: number }) | null> {
-  if (!loadProject(id)) return null;
-  return { projectId: id, ...(await getNetworkGroupView(id)) };
+/** One instance's network group: where it is, what it shares, what it could share, and its peers. */
+export async function getInstanceNetworkView(id: number): Promise<(NetworkGroupView & { instanceId: number }) | null> {
+  if (!getInstance(id)) return null;
+  return { instanceId: id, ...(await getNetworkGroupView(id)) };
 }
 
 export interface IngressHealthView {
-  projectId: number;
+  instanceId: number;
   status: IngressStatus;
   summary: string;
   /** The project has a network of its own instead of the shared ingress network. */
@@ -238,11 +258,11 @@ export interface IngressHealthView {
 }
 
 /** Whether nginx can reach each routed service of a project, picked field by field. */
-export async function getProjectIngressHealthView(id: number): Promise<IngressHealthView | null> {
-  if (!loadProject(id)) return null;
+export async function getInstanceIngressHealthView(id: number): Promise<IngressHealthView | null> {
+  if (!getInstance(id)) return null;
   const health = await checkProjectIngress(id);
   return {
-    projectId: id,
+    instanceId: id,
     status: health.status,
     summary: health.summary,
     isolated: health.isolated,
@@ -291,19 +311,21 @@ export async function listDockerNetworksView(): Promise<DockerNetworksView> {
 export interface StatusView {
   version: string;
   commit: string | null;
-  projects: { total: number; paused: number; up: number; down: number; unknown: number };
+  projects: { total: number };
+  instances: { total: number; paused: number; up: number; down: number; unknown: number };
 }
 
 export async function getStatusView(): Promise<StatusView> {
-  const projects = listProjectsView();
+  const instances = listInstances();
   const version = await getAppVersion();
-  const count = (status: string): number => projects.filter((p) => !p.paused && p.health.status === status).length;
+  const count = (status: string): number => instances.filter((i) => !i.paused && i.lastStatus === status).length;
   return {
     version: version.version,
     commit: version.commit?.shortSha ?? null,
-    projects: {
-      total: projects.length,
-      paused: projects.filter((p) => p.paused).length,
+    projects: { total: listProjectRecords().length },
+    instances: {
+      total: instances.length,
+      paused: instances.filter((i) => i.paused).length,
       up: count("up"),
       down: count("down"),
       unknown: count("unknown"),

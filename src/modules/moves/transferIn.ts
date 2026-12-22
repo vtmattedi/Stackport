@@ -12,7 +12,13 @@ import { DockerVolumeEngine, type VolumeEngine, type VolumeSource } from "../bac
 import { importProject, ProjectArchiveError, projectDirs, removeImportedProject } from "../backup/projectArchive";
 import { currentVolumeRoots, managedVolumesRoot } from "../deployments/compose/managedVolumes";
 import { healthChecker } from "../deployments/health";
-import { deployProject, ensureProjectProxyNetwork, getProjectById, pullProject, stopAndPurgeProject } from "../deployments/operations";
+import { deployProject, ensureProjectProxyNetwork, pullProject, stopAndPurgeProject } from "../deployments/operations";
+import { getInstance, getProjectRecord } from "../projects/instances";
+
+/** An imported project has one instance: its primary is the runtime. `project_transfers_in.project_id` is the project's ID. */
+function runtimeOf(projectId: number): number {
+  return getProjectRecord(projectId)?.primaryInstanceId ?? projectId;
+}
 import { DOMAIN_RE } from "../ingress/domainName";
 import { listManagedDomains } from "../ingress/managedDomains";
 import { writeNginxConfig } from "../ingress/nginx/configWriter";
@@ -188,10 +194,10 @@ async function checkAuth(repo: string, auth: MoveAuth | null): Promise<void> {
 }
 
 function applyAuth(projectId: number, auth: MoveAuth | null, db: Database.Database): void {
-  const project = getProjectById(projectId);
+  const project = getInstance(projectId);
   if (!auth || !project?.githubRepo) return;
   if (auth.mode === "token") {
-    db.prepare("UPDATE projects SET github_auth_mode = NULL, github_credential_id = ?, credential_id = ?, updated_at = ? WHERE id = ?").run(auth.credentialId, auth.credentialId, now(), projectId);
+    db.prepare("UPDATE projects SET github_auth_mode = NULL, github_credential_id = ?, credential_id = ?, updated_at = ? WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)").run(auth.credentialId, auth.credentialId, now(), projectId);
   } else if (auth.mode === "app") {
     const found = candidatesForRepo(project.githubRepo).filter((r) => (auth.installationId === undefined || r.installationId === auth.installationId) && (auth.repositoryId === undefined || r.repositoryId === auth.repositoryId));
     if (found.length !== 1) throw new Error(`The GitHub App can no longer be matched to ${project.githubRepo}.`);
@@ -333,10 +339,10 @@ export function startImport(id: string, controllerInstance: string, db: Database
       const engine = await transferDeps.engine();
       const domains = (JSON.parse(r.domains_json) as DomainChoice[]).map((d) => ({ ...d, useSsl: false }));
       const result = await importProject({ archivePath: archiveFile(id), passphrase: decryptSecret(r.key_enc), name: r.name, domains, engine, requireVerified: true, allowRawNginx: false, accessGroup: "unassigned", db });
-      if (certificateRestoreSuggestions(result.projectId, db).length && getProjectById(result.projectId)?.githubRepo) {
+      if (certificateRestoreSuggestions(result.instanceId, db).length && getInstance(result.instanceId)?.githubRepo) {
         db.prepare("UPDATE project_transfers_in SET project_id = ? WHERE id = ?").run(result.projectId, id);
-        applyAuth(result.projectId, r.auth_json ? (JSON.parse(r.auth_json) as MoveAuth) : null, db);
-        const checkout = await transferDeps.prepareCheckout(result.projectId, result.deployedBranch, result.deployedCommit);
+        applyAuth(result.instanceId, r.auth_json ? (JSON.parse(r.auth_json) as MoveAuth) : null, db);
+        const checkout = await transferDeps.prepareCheckout(result.instanceId, result.deployedBranch, result.deployedCommit);
         if (!checkout.ok) throw new Error(`Could not prepare the checkout for certificate review: ${checkout.output.slice(-400)}`);
       }
       setState(id, "imported", db, { digest: result.digest, project_id: result.projectId, warnings_json: JSON.stringify({ warnings: result.warnings, notCarried: result.notCarried, hostnames: result.hostnames.map((h) => h.domain), ssl: result.sslHostnames, branch: result.deployedBranch, commit: result.deployedCommit } satisfies ImportNotes) });
@@ -363,7 +369,7 @@ export function startImported(id: string, controllerInstance: string, db: Databa
   if (aborting.has(id)) return view(r);
   if (r.state === "starting" || r.state === "started") return view(r);
   if ((r.state !== "imported" && r.state !== "certificate-review") || r.project_id === null) throw new TransferError(409, `This transfer is ${r.state}: nothing has been imported to start.`, "wrong-state", { state: r.state });
-  const projectId = r.project_id;
+  const projectId = runtimeOf(r.project_id);
   if (projectCertificateDeploymentPending(projectId, db)) {
     if (r.state !== "certificate-review") setState(id, "certificate-review", db);
     return view(row(id, db));
@@ -376,9 +382,9 @@ export function startImported(id: string, controllerInstance: string, db: Databa
       // "the containers run" (projectHealth). The configured check is put back, and scheduled, once the deploy is over.
       // This instance's own way of reaching GitHub: the source's credentials do not exist here.
       applyAuth(projectId, r.auth_json ? (JSON.parse(r.auth_json) as MoveAuth) : null, db);
-      const configured = getProjectById(projectId)?.healthCheckEndpoint ?? null;
+      const configured = getInstance(projectId)?.healthCheckEndpoint ?? null;
       db.prepare("UPDATE project_transfers_in SET health_endpoint = ? WHERE id = ?").run(configured, id);
-      db.prepare("UPDATE projects SET paused = 0, health_check_endpoint = NULL, updated_at = ? WHERE id = ?").run(now(), projectId);
+      db.prepare("UPDATE project_instances SET paused = 0, health_check_endpoint = NULL, updated_at = ? WHERE id = ?").run(now(), projectId);
       const result = await new Promise<{ ok: boolean; output: string }>((resolve) => {
         const record = actionRegistry.tryStart(projectRepoKey(projectId), "deploy", { projectId, triggeredBy: "move" }, async () => {
           try {
@@ -393,15 +399,15 @@ export function startImported(id: string, controllerInstance: string, db: Databa
         });
         if (!record) resolve({ ok: false, output: "Another action is running on this project." });
       });
-      db.prepare("UPDATE projects SET health_check_endpoint = ?, updated_at = ? WHERE id = ?").run(configured, now(), projectId);
+      db.prepare("UPDATE project_instances SET health_check_endpoint = ?, updated_at = ? WHERE id = ?").run(configured, now(), projectId);
       if (!result.ok) { setState(id, "failed", db, { error: `The project did not start: ${result.output.slice(-400)}` }); return; }
       await transferDeps.publish(projectId);
-      const started = getProjectById(projectId);
+      const started = getInstance(projectId);
       if (started) healthChecker.schedule(started);
       setState(id, "started", db);
     } catch (error) {
       const saved = (db.prepare("SELECT health_endpoint FROM project_transfers_in WHERE id = ?").get(id) as { health_endpoint: string | null } | undefined)?.health_endpoint ?? null;
-      db.prepare("UPDATE projects SET health_check_endpoint = ? WHERE id = ?").run(saved, projectId);
+      db.prepare("UPDATE project_instances SET health_check_endpoint = ? WHERE id = ?").run(saved, projectId);
       setState(id, "failed", db, { error: error instanceof Error ? error.message : String(error) });
     } finally { inflight.delete(id); }
   })();
@@ -413,7 +419,7 @@ export function startImported(id: string, controllerInstance: string, db: Databa
 export async function projectHealth(id: string, controllerInstance: string, db: Database.Database = getDatabase()): Promise<{ healthy: boolean; detail: string }> {
   const r = row(id, db);
   owned(r, controllerInstance);
-  const project = r.project_id === null ? null : getProjectById(r.project_id);
+  const project = r.project_id === null ? null : getInstance(runtimeOf(r.project_id));
   if (!project || r.state !== "started") return { healthy: false, detail: r.state === "started" ? "The project no longer exists." : `This transfer is ${r.state}.` };
   const engine = await transferDeps.engine();
   if (!engine) return { healthy: true, detail: "The deploy succeeded (Docker could not be asked about the containers)." };
@@ -436,7 +442,7 @@ export function commitTransfer(id: string, controllerInstance: string, db: Datab
   auditLog(`peer:${controllerInstance}`, "transfer.committed", r.name, "ok", { transferId: id, projectId: r.project_id });
   // The project is this instance's own now. Its TLS is the one thing a move could not do before: the certificate needs DNS pointing here, which is what confirming says it does.
   const ssl = notesOf(r).ssl ?? [];
-  if (ssl.length && r.project_id !== null) void issueCarriedSsl(id, r.project_id, r.name, ssl, db);
+  if (ssl.length && r.project_id !== null) void issueCarriedSsl(id, runtimeOf(r.project_id), r.name, ssl, db);
   return view(row(id, db));
 }
 
@@ -479,19 +485,20 @@ export async function abortTransfer(id: string, controllerInstance: string | nul
 async function doAbort(id: string, r: Row, controllerInstance: string | null, db: Database.Database): Promise<TransferView> {
   await settled(id).catch(() => undefined);
   // The row as it is now: an import that was still running has just created the project, and that is what has to be removed.
-  const projectId = row(id, db).project_id;
-  const project = projectId === null ? null : getProjectById(projectId);
+  const logicalProjectId = row(id, db).project_id;
+  const project = logicalProjectId === null ? null : getInstance(runtimeOf(logicalProjectId));
+  const projectId = project?.id ?? null;
   if (project && projectId !== null) {
     const engine: VolumeEngine | null = await transferDeps.engine();
     try { await transferDeps.purge(projectId); } catch { /* the volumes are removed below */ }
     const volumes: VolumeSource[] = sourcesOf(project);
     if (engine) for (const named of await engine.namedVolumes(expectedComposeProjectName(project)).catch(() => [])) volumes.push({ kind: "named", name: named.name });
-    const destroyed = await destroyProject(projectId, db);
+    const destroyed = await destroyProject(project.projectId, { db });
     if (!destroyed.ok) {
       setState(id, "failed", db, { error: `Could not remove the project: ${destroyed.error}. Abort again once that is fixed.` });
       throw new TransferError(502, `Could not remove the project: ${destroyed.error}`, "abort-incomplete");
     }
-    await removeImportedProject(db, projectId, projectDirs({ id: projectId, name: project.name, source_type: project.sourceType, compose_slug: project.composeSlug, deploy_folder: project.deployFolder }, currentVolumeRoots(), path.resolve(configuredDeployRoot())), { engine, volumes });
+    await removeImportedProject(db, projectId, projectDirs({ id: projectId, source_type: project.sourceType, deploy_folder: project.deployFolder }, currentVolumeRoots(), path.resolve(configuredDeployRoot())), { engine, volumes });
     void transferDeps.publish(projectId).catch(() => undefined);
   }
   removeFiles(id);

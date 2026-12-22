@@ -1,3 +1,4 @@
+import { legacyProjectInsert } from "./helpers/instances";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { AddressInfo } from "net";
@@ -36,12 +37,13 @@ test("a controller with projects:read sees the peer's projects, status, domains,
   const b = await startB();
   const a = controller("Alpha");
   try {
-    b.db.prepare("INSERT INTO projects (name, source_type, github_repo, auto_deploy_branch, credential_id, hook_secret_enc) VALUES ('Shop', 'github', 'acme/shop', 'main', NULL, 'SECRET-ENC')").run();
+    legacyProjectInsert(b.db, "INSERT INTO projects (name, source_type, github_repo, desired_branch, credential_id, hook_secret_enc) VALUES ('Shop', 'github', 'acme/shop', 'main', NULL, 'SECRET-ENC')").run();
     const projectId = (b.db.prepare("SELECT id FROM projects WHERE name = 'Shop'").get() as { id: number }).id;
-    b.db.prepare("INSERT INTO project_domains (project_id, domain) VALUES (?, 'shop.example.com')").run(projectId);
+    b.db.prepare("INSERT INTO project_domains (instance_id, domain) VALUES (?, 'shop.example.com')").run(projectId);
     const classification = { purpose: "Storefront", environment: "Production", tags: ["customer-facing"] };
-    b.db.prepare("UPDATE projects SET group_name = ?, classification_json = ? WHERE id = ?").run("Customers", JSON.stringify(classification), projectId);
+    b.db.prepare("UPDATE projects SET group_name = ?, classification_json = ? WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)").run("Customers", JSON.stringify({ ...classification, environment: null }), projectId);
 
+    b.db.prepare("UPDATE project_instances SET environment = ? WHERE id = ?").run(classification.environment, projectId);
     const { code } = issuePairingCode({ endpoint: b.url, grants: ["projects:read"] }, b.db);
     const target = await registerTarget(code, a);
 
@@ -143,7 +145,7 @@ test("the status snapshot is cut to the grants: host:read gets the machine, proj
   try {
     b.db.prepare("DELETE FROM hardware_samples").run();
     b.db.prepare("INSERT INTO hardware_samples (cpu_percent, mem_percent, mem_used_mb, mem_total_mb, load1) VALUES (42, 50, 1024, 2048, 0.7)").run();
-    b.db.prepare("INSERT INTO projects (name, source_type) VALUES ('Visible', 'upload')").run();
+    legacyProjectInsert(b.db, "INSERT INTO projects (name, source_type) VALUES ('Visible', 'upload')").run();
 
     const pair = async (c: Database.Database, grants: string[]) => {
       const { code } = issuePairingCode({ endpoint: b.url, grants: ["projects:read"] }, b.db);

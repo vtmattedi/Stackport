@@ -56,8 +56,8 @@ router.get("/", (req, res) => {
   const windowArg = Number.isFinite(hours) ? `-${Math.min(MAX_DEPLOY_DAYS * 24, Math.max(1, hours))} hours` : `-${days} days`;
   const projectIds = parseProjectIds(req.query.projects);
   // Ids are validated integers, so inlining them is safe and keeps every query a single prepare.
-  const deployScope = `${projectIds ? ` AND project_id IN (${projectIds.join(",")})` : ""} AND kind IN (${DEPLOY_KINDS_SQL})`;
-  const projectScope = projectIds ? ` AND id IN (${projectIds.join(",")})` : "";
+  const deployScope = `${projectIds ? ` AND instance_id IN (${projectIds.join(",")})` : ""} AND kind IN (${DEPLOY_KINDS_SQL})`;
+  const projectScope = projectIds ? ` AND i.id IN (${projectIds.join(",")})` : "";
 
   // Deploy stats: grouped by day + status, over the requested window
   const deployRows = db.prepare(`
@@ -80,21 +80,22 @@ router.get("/", (req, res) => {
   const failedDeploys = (db.prepare(`SELECT COUNT(*) AS c FROM actions WHERE status = 'failed' AND datetime(started_at) >= datetime('now', ?)${deployScope}`).get(windowArg) as { c: number }).c;
 
   const recentFailedDeploys = db.prepare(`
-    SELECT pd.id, pd.project_id, p.name AS project_name, pd.started_at AS created_at
+    SELECT pd.id, pd.instance_id, CASE WHEN p.primary_instance_id = i.id THEN p.name ELSE p.name || ' · ' || i.name END AS project_name, pd.started_at AS created_at
     FROM actions pd
-    JOIN projects p ON p.id = pd.project_id
-    WHERE pd.status = 'failed' AND datetime(pd.started_at) >= datetime('now', ?)${deployScope.replace("project_id", "pd.project_id").replace("kind", "pd.kind")}
+    JOIN project_instances i ON i.id = pd.instance_id
+    JOIN projects p ON p.id = i.project_id
+    WHERE pd.status = 'failed' AND datetime(pd.started_at) >= datetime('now', ?)${deployScope.replace("instance_id", "pd.instance_id").replace("kind", "pd.kind")}
     ORDER BY pd.started_at DESC
     LIMIT 10
-  `).all(windowArg) as Array<{ id: string; project_id: number; project_name: string; created_at: string }>;
+  `).all(windowArg) as Array<{ id: string; instance_id: number; project_name: string; created_at: string }>;
 
   // Health check stats from projects — a live snapshot of current status, not
   // windowed by period: there's no history of past checks to filter, only the
   // latest result per project.
   const healthProjects = db.prepare(`
-    SELECT id, name, last_status, last_checked_at, last_response_ms
-    FROM projects
-    WHERE health_check_interval_s > 0${projectScope}
+    SELECT i.id AS id, CASE WHEN p.primary_instance_id = i.id THEN p.name ELSE p.name || ' · ' || i.name END AS name, i.last_status, i.last_checked_at, i.last_response_ms
+    FROM project_instances i JOIN projects p ON p.id = i.project_id
+    WHERE i.health_check_interval_s > 0${projectScope}
     ORDER BY name ASC
   `).all() as Array<{ id: number; name: string; last_status: string; last_checked_at: string | null; last_response_ms: number | null }>;
 
@@ -110,7 +111,7 @@ router.get("/", (req, res) => {
       byDay: Object.values(byDayMap),
       recentFailures: recentFailedDeploys.map((r) => ({
         id: r.id,
-        projectId: r.project_id,
+        projectId: r.instance_id,
         projectName: r.project_name,
         createdAt: r.created_at,
       })),

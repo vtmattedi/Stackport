@@ -3,6 +3,7 @@ import rateLimit from "express-rate-limit";
 import { auditLog } from "../../../shared/logger";
 import { findProjectByHookId, hasDelivery, recordDelivery, verifySignature } from "../githubWebhooks";
 import { requestAutoDeploy } from "../autoDeploy";
+import { listProjectInstances } from "../../projects/instances";
 import { processDeliveryAsync, receiveAppDelivery } from "../../github/webhook";
 
 const router = Router();
@@ -71,7 +72,7 @@ router.post(
     if (hasDelivery(deliveryId)) { res.status(200).json({ ok: true, duplicate: true }); return; }
 
     const record = (outcome: string, detail: string | null, ref: string | null = null, sha: string | null = null) =>
-      recordDelivery(row.id, { deliveryId, event, ref, sha, outcome, detail });
+      recordDelivery(row, { deliveryId, event, ref, sha, outcome, detail });
 
     if (event === "ping") {
       record("ping", "Hook verified");
@@ -95,31 +96,39 @@ router.post(
 
     const ref = payload.ref ?? null;
     const sha = payload.after ?? null;
-    const branch = row.auto_deploy_branch;
     const ignore = (detail: string) => {
       record("ignored", detail, ref, sha);
       res.status(202).json({ ok: true, ignored: true, reason: detail });
     };
 
-    if (row.deploy_trigger !== "webhook") return ignore("This project doesn't use the webhook as its deploy trigger right now");
-    if (row.paused) return ignore("Project is paused");
     if ((payload.repository?.full_name ?? "").toLowerCase() !== (row.github_repo ?? "").toLowerCase()) {
       return ignore(`Push came from ${payload.repository?.full_name ?? "an unknown repo"}, not ${row.github_repo ?? "the project's repo"}`);
     }
-    if (!branch) return ignore("No auto-deploy branch set");
-    if (ref !== `refs/heads/${branch}`) return ignore(`Push to ${ref ?? "unknown ref"}, not ${branch}`);
     if (payload.deleted || !sha || ZERO_SHA.test(sha)) return ignore("Branch was deleted");
-    if (sha === row.last_commit_sha) return ignore("Commit already deployed");
 
-    const outcome = requestAutoDeploy(row.id, {
+    // One push can concern several instances: each decides for itself by its own branch, trigger, pause state and last deployed commit.
+    const instances = listProjectInstances(row.id);
+    const listening = instances.filter((instance) => instance.deployTrigger === "webhook");
+    if (!listening.length) return ignore("No instance of this project uses the webhook as its deploy trigger right now");
+    const onBranch = listening.filter((instance) => instance.desiredBranch && ref === `refs/heads/${instance.desiredBranch}`);
+    if (!onBranch.length) return ignore(`Push to ${ref ?? "unknown ref"}, not a branch an instance deploys`);
+    const running = onBranch.filter((instance) => !instance.paused);
+    if (!running.length) return ignore("The instances on this branch are paused");
+    const fresh = running.filter((instance) => instance.lastCommitSha !== sha);
+    if (!fresh.length) return ignore("Commit already deployed");
+
+    const commit = {
       sha,
       commitMessage: payload.head_commit?.message?.split("\n")[0] ?? null,
       commitAuthor: payload.head_commit?.author?.name ?? null,
       commitAt: payload.head_commit?.timestamp ?? null,
-    }, "webhook");
-    record(outcome === "started" ? "deploying" : "queued", outcome === "started" ? "Deploy started" : "Another action is running; deploy queued", ref, sha);
-    auditLog("github", "webhook.deploy", row.name, "ok", { sha: sha.slice(0, 7), outcome });
-    res.status(202).json({ ok: true, outcome });
+    };
+    const outcomes = fresh.map((instance) => ({ instance, outcome: requestAutoDeploy(instance.id, commit, "webhook") }));
+    const started = outcomes.filter(({ outcome }) => outcome === "started").length;
+    const names = outcomes.map(({ instance, outcome }) => `${instance.instanceName}: ${outcome}`).join(", ");
+    record(started ? "deploying" : "queued", `${started ? "Deploy started" : "Another action is running; deploy queued"} (${names})`, ref, sha);
+    auditLog("github", "webhook.deploy", row.name, "ok", { sha: sha.slice(0, 7), instances: outcomes.length, started });
+    res.status(202).json({ ok: true, outcome: started ? "started" : "queued", instances: outcomes.map(({ instance, outcome }) => ({ instanceId: instance.id, outcome })) });
   },
 );
 

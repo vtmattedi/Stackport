@@ -213,7 +213,7 @@ export default function TrafficSection() {
                                 <span className={styles.dim}>{hostSample?.flagged ?? 0} flagged in sample</span>
                                 <Link to={trafficDetailsHref("requests", { host })} className="btn btn-ghost btn-sm"><ScrollText size={12} />Requests</Link>
                                 <Link to={trafficDetailsHref("anomalies", { host })} className="btn btn-ghost btn-sm"><ShieldAlert size={12} />Anomalies</Link>
-                                {owner && <Link to={`/projects/${owner.id}`} className="btn btn-ghost btn-sm"><Globe size={12} />Project</Link>}
+                                {owner && <Link to={`/instances/${owner.id}`} className="btn btn-ghost btn-sm"><Globe size={12} />Instance</Link>}
                               </div>
                             </div>
                           </td>

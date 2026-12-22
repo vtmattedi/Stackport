@@ -4,7 +4,7 @@ import { api } from "../../api/client";
 import type {
   ActionSummary,
   Credential,
-  Project,
+  Instance,
   ProjectDeploy,
   ProjectDeploymentRevision,
   ProjectDomain,
@@ -38,7 +38,7 @@ export function useProjectQuery(projectId: number) {
   const { subscribeProject, unsubscribeProject } = useSocket();
   const query = useQuery({
     queryKey: queryKeys.project(projectId),
-    queryFn: () => api.getProject(projectId),
+    queryFn: () => api.getInstance(projectId),
     enabled: valid,
   });
 
@@ -52,7 +52,7 @@ export function useProjectQuery(projectId: number) {
   }, [projectId, valid, subscribeProject, unsubscribeProject]);
 
   const setProject = useCallback(
-    (next: Updater<Project | null>) => cacheSetter<Project | null>(queryKeys.project(projectId), null)(next),
+    (next: Updater<Instance | null>) => cacheSetter<Instance | null>(queryKeys.project(projectId), null)(next),
     [projectId],
   );
   return { project: query.data ?? null, isLoading: query.isLoading, error: valid ? query.error : new Error("Invalid project id"), setProject };

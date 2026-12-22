@@ -84,7 +84,7 @@ export function collectSecrets(projectId?: number): string[] {
     try { secrets.add(decryptSecret(row.secret_enc)); } catch { /* unreadable: nothing to mask */ }
   }
   if (projectId !== undefined) {
-    const rows = db.prepare("SELECT variables_json, variables_enc FROM project_env_files WHERE project_id = ?").all(projectEnvOwner(projectId)) as { variables_json: string; variables_enc: string | null }[];
+    const rows = db.prepare("SELECT variables_json, variables_enc FROM project_env_files WHERE instance_id = ?").all(projectEnvOwner(projectId)) as { variables_json: string; variables_enc: string | null }[];
     for (const row of rows) {
       for (const variable of readEnvVariables(row)) {
         if (typeof variable.value === "string") secrets.add(variable.value);
@@ -144,7 +144,7 @@ export function pruneActionLogs(now = Date.now()): void {
  *  deletion). The action rows stay unless the project itself is deleted. */
 export function deleteProjectActionLogs(projectId: number): number {
   const db = getDatabase();
-  const rows = db.prepare("SELECT id, log_path FROM actions WHERE project_id = ? AND log_path IS NOT NULL AND status <> 'running'")
+  const rows = db.prepare("SELECT id, log_path FROM actions WHERE instance_id = ? AND log_path IS NOT NULL AND status <> 'running'")
     .all(projectId) as { id: string; log_path: string }[];
   const clear = db.prepare("UPDATE actions SET log_path = NULL WHERE id = ?");
   for (const row of rows) {

@@ -93,7 +93,7 @@ test("median", () => {
 
 function recordRun(kind: string, projectId: number | null, seconds: number, status = "success", minutesAgo = 10): void {
   const started = new Date(Date.now() - minutesAgo * 60_000);
-  getDatabase().prepare("INSERT INTO actions (id, key, kind, project_id, status, started_at, finished_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+  getDatabase().prepare("INSERT INTO actions (id, key, kind, instance_id, status, started_at, finished_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
     .run(`${kind}-${projectId}-${seconds}-${status}-${minutesAgo}-${Math.random()}`, `k:${kind}`, kind, projectId, status, started.toISOString(), new Date(started.getTime() + seconds * 1000).toISOString());
 }
 

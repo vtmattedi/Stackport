@@ -2,7 +2,7 @@
 import * as fs from "fs/promises";
 import { tmpdir } from "os";
 import * as path from "path";
-import type { Project } from "../../projects/types";
+import type { InstanceContext } from "../../projects/types";
 import { resolveContainedPath } from "../../../shared/safePath";
 import { getDeploymentEnvChanges, readTrackedDeploymentEnv, writeEnvFiles } from "../env";
 import type { ComposeResolution } from "./policy";
@@ -13,7 +13,7 @@ type ComposeInputs = Awaited<ReturnType<typeof scanComposeFileReferences>>;
 /** Stage the files Compose reads for config so service env files and interpolation
  *  see pending writes and removals without changing any active checkout files. */
 export async function resolveComposePreview(
-  project: Project,
+  project: InstanceContext,
   repoPath: string,
   inputs: ComposeInputs,
   resolve: (directory: string) => Promise<ComposeResolution>,

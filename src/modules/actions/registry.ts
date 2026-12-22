@@ -157,7 +157,7 @@ class ActionRegistry {
       const m = (meta ?? {}) as Partial<Record<"triggeredBy" | "commitSha" | "commitMessage" | "commitAuthor" | "branch", unknown>>;
       const str = (value: unknown): string | null => (typeof value === "string" ? value : null);
       getDatabase().prepare(`
-        INSERT INTO actions (id, key, kind, project_id, status, triggered_by, commit_sha, commit_message, commit_author, branch, started_at, log_path)
+        INSERT INTO actions (id, key, kind, instance_id, status, triggered_by, commit_sha, commit_message, commit_author, branch, started_at, log_path)
         VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?, ?)
       `).run(
         record.id, key, kind, record.projectId ?? null, str(m.triggeredBy) ?? "manual",

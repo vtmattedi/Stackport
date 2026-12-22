@@ -21,10 +21,12 @@ import {
 } from "../../modules/deployments/operations";
 import {
   createProject,
-  getProjectOrThrow,
   listCredentials,
   listProjects,
-  setProjectPaused,
+  requireInstance,
+  requireProject,
+  setInstancePaused,
+  updateInstance,
   updateProject,
 } from "../../modules/projects/operations";
 import {
@@ -36,9 +38,13 @@ import {
 import { writeNginxConfig } from "../../modules/ingress/nginx/configWriter";
 import { packageVersion } from "../../modules/maintenance/version";
 import { assignNetworkGroup } from "../../modules/deployments/networkGroupAssignment";
-import { getProjectNetworkView, listNetworkGroupsView } from "./readModel";
+import { getInstanceNetworkView, listNetworkGroupsView } from "./readModel";
+import { createInstance, listInstanceViews } from "../../modules/projects/instanceLifecycle";
+import { destroyInstance, destroyProject } from "../../modules/projects/destroy";
+import { queueInstanceFirstDeploy } from "../../modules/deployments/firstDeploy";
 
-const projectIdSchema = z.coerce.number().int().positive();
+const idSchema = z.coerce.number().int().positive();
+const projectIdSchema = idSchema;
 const credentialTypeSchema = z.enum(["github", "webhook", "api_key"]).optional();
 const nullableStringSchema = z.union([z.string(), z.null()]);
 const optionalNullableStringSchema = nullableStringSchema.optional();
@@ -75,18 +81,18 @@ async function applyNginx(apply: boolean): Promise<unknown | null> {
   return writeNginxConfig();
 }
 
-async function runProjectAction(projectId: number, action: "pull" | "build" | "deploy" | "compose" | "stop"): Promise<unknown> {
+async function runProjectAction(instanceId: number, action: "pull" | "build" | "deploy" | "compose" | "stop"): Promise<unknown> {
   switch (action) {
     case "pull":
-      return pullProject(projectId);
+      return pullProject(instanceId);
     case "build":
-      return buildProject(projectId);
+      return buildProject(instanceId);
     case "deploy":
-      return deployProject(projectId);
+      return deployProject(instanceId);
     case "compose":
-      return composeProject(projectId);
+      return composeProject(instanceId);
     case "stop":
-      return stopProject(projectId);
+      return stopProject(instanceId);
   }
 }
 
@@ -143,21 +149,30 @@ function registerResources(server: McpServer): void {
     }),
     {
       title: "Stackport Project",
-      description: "A single Stackport project record with redacted env-file metadata.",
+      description: "A single Stackport project record with its instances.",
       mimeType: "application/json",
     },
     (uri, variables) => {
       const rawProjectId = Array.isArray(variables["projectId"]) ? variables["projectId"][0] : variables["projectId"];
-      const projectId = Number(rawProjectId);
-      const project = getProjectOrThrow(projectId);
-      const envFiles = listProjectEnvFiles(projectId).map(redactEnvFile);
-      return {
-        contents: [{
-          uri: uri.href,
-          mimeType: "application/json",
-          text: JSON.stringify({ project, envFiles }, null, 2),
-        }],
-      };
+      const project = requireProject(Number(rawProjectId));
+      return { contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify({ project, instances: listInstanceViews(project.id) }, null, 2) }] };
+    }
+  );
+
+  server.registerResource(
+    "stackport-instance",
+    new ResourceTemplate("stackport://instances/{instanceId}", { list: undefined }),
+    {
+      title: "Stackport Instance",
+      description: "A single instance with redacted env-file metadata.",
+      mimeType: "application/json",
+    },
+    (uri, variables) => {
+      const rawId = Array.isArray(variables["instanceId"]) ? variables["instanceId"][0] : variables["instanceId"];
+      const instanceId = Number(rawId);
+      const instance = requireInstance(instanceId);
+      const envFiles = listProjectEnvFiles(instanceId).map(redactEnvFile);
+      return { contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify({ instance, envFiles }, null, 2) }] };
     }
   );
 }
@@ -184,24 +199,37 @@ function registerTools(server: McpServer): void {
     "stackport_list_projects",
     {
       title: "List Projects",
-      description: "List Stackport project records.",
+      description: "List Stackport projects, each with its instances (every instance has its own instanceId for runtime tools).",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
-    () => toolResult({ projects: listProjects() })
+    () => toolResult({ projects: listProjects().map((project) => ({ ...project, instances: listInstanceViews(project.id) })) })
   );
 
   server.registerTool(
     "stackport_get_project",
     {
       title: "Get Project",
-      description: "Get one Stackport project plus redacted env-file metadata.",
+      description: "Get one Stackport project with its instances.",
       inputSchema: { projectId: projectIdSchema },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     (input) => {
-      const project = getProjectOrThrow(input.projectId);
-      const envFiles = listProjectEnvFiles(input.projectId).map(redactEnvFile);
-      return toolResult({ project, envFiles });
+      const project = requireProject(input.projectId);
+      return toolResult({ project, instances: listInstanceViews(project.id) });
+    }
+  );
+
+  server.registerTool(
+    "stackport_get_instance",
+    {
+      title: "Get Instance",
+      description: "Get one instance (its runtime settings and project) plus redacted env-file metadata.",
+      inputSchema: { instanceId: idSchema },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    (input) => {
+      const instance = requireInstance(input.instanceId);
+      return toolResult({ instance, envFiles: listProjectEnvFiles(input.instanceId).map(redactEnvFile) });
     }
   );
 
@@ -220,7 +248,7 @@ function registerTools(server: McpServer): void {
     "stackport_create_project",
     {
       title: "Create Project",
-      description: "Create a Stackport project record for a GitHub repository. Set groupName to organize navigation. Pull/configure the repository, discover ingress targets, then add domains with service and containerPort. Optionally apply nginx after creation.",
+      description: "Create a Stackport project and its primary instance for a GitHub repository. Set groupName to organize navigation. Pull/configure the repository, discover ingress targets, then add domains with service and container port.",
       inputSchema: {
         name: z.string().min(1),
         groupName: optionalNullableStringSchema,
@@ -229,15 +257,15 @@ function registerTools(server: McpServer): void {
         healthCheckIntervalS: z.coerce.number().int().min(0).optional(),
         credentialId: z.coerce.number().int().positive().optional(),
         githubCredentialId: z.coerce.number().int().positive().optional(),
-        autoDeployBranch: z.string().optional(),
+        desiredBranch: z.string().optional(),
         applyNginx: z.boolean().optional().default(true),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     async (input) => {
-      const project = createProject(input);
+      const { project, instance } = createProject(input);
       const nginx = await applyNginx(input.applyNginx);
-      return toolResult({ project, nginx });
+      return toolResult({ project, instance, nginx });
     }
   );
 
@@ -245,18 +273,79 @@ function registerTools(server: McpServer): void {
     "stackport_update_project",
     {
       title: "Update Project",
-      description: "DESTRUCTIVE: overwrites the project's stored settings with the values given (a field set to null is cleared) and can change how it is routed. Update Stackport project metadata. Use healthCheckDomainId to choose which project domain the relative healthCheckEndpoint runs against. Use null to clear nullable fields. Domains are managed separately — see the project-domain tools. Optionally apply nginx when routing fields change.",
+      description: "DESTRUCTIVE: overwrites the project's stored settings with the values given (a field set to null is cleared). Project-level only: name, group, repository, credentials, Compose policy and hardened defaults. Runtime settings belong to an instance: use stackport_update_instance.",
       inputSchema: {
         projectId: projectIdSchema,
         name: z.string().min(1).optional(),
         groupName: optionalNullableStringSchema,
         githubRepo: optionalNullableStringSchema,
+        credentialId: z.union([z.coerce.number().int().positive(), z.null()]).optional(),
+        githubCredentialId: z.union([z.coerce.number().int().positive(), z.null()]).optional(),
+        composePolicyEnforced: z.boolean().optional(),
+        hardenedDefaults: z.boolean().optional(),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+    },
+    (input) => {
+      const { projectId, ...patch } = input;
+      const { project } = updateProject(projectId, patch);
+      return toolResult({ project });
+    }
+  );
+
+  server.registerTool(
+    "stackport_delete_project",
+    {
+      title: "Delete Project",
+      description: "DESTRUCTIVE and permanent: removes the project and every instance it has, with all containers, volumes, checkouts, domains and history.",
+      inputSchema: { projectId: projectIdSchema },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    },
+    async (input) => {
+      const result = await destroyProject(input.projectId);
+      if (!result.ok) throw new Error(result.error);
+      return toolResult({ deleted: true, projectId: input.projectId });
+    }
+  );
+
+  server.registerTool(
+    "stackport_create_instance",
+    {
+      title: "Create Instance",
+      description: "Add a secondary instance to a GitHub project and queue its first deploy. name defaults to the branch; envMode is independent (default) or shared_primary (reads the primary's env files live).",
+      inputSchema: {
+        projectId: projectIdSchema,
+        branch: z.string().min(1),
+        name: z.string().min(1).optional(),
+        environment: z.string().optional(),
+        envMode: z.enum(["independent", "shared_primary"]).optional(),
+        deployTrigger: z.enum(["poller", "webhook", "manual"]).optional(),
+        generateHostname: z.boolean().optional(),
+        commentOnPullRequest: z.boolean().optional(),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    },
+    (input) => {
+      const { projectId, ...rest } = input;
+      const instance = createInstance(projectId, rest);
+      const action = queueInstanceFirstDeploy(instance.id, "mcp");
+      return toolResult({ instance, firstDeployActionId: action?.id ?? null });
+    }
+  );
+
+  server.registerTool(
+    "stackport_update_instance",
+    {
+      title: "Update Instance",
+      description: "DESTRUCTIVE: overwrites an instance's runtime settings with the values given (a field set to null is cleared) and can change how it is routed: name, environment, branch, health check and nginx extras. Project-wide settings use stackport_update_project.",
+      inputSchema: {
+        instanceId: idSchema,
+        name: z.string().min(1).optional(),
+        environment: optionalNullableStringSchema,
+        desiredBranch: optionalNullableStringSchema,
         healthCheckEndpoint: optionalNullableStringSchema,
         healthCheckDomainId: z.union([z.coerce.number().int().positive(), z.null()]).optional(),
         healthCheckIntervalS: z.coerce.number().int().min(0).optional(),
-        credentialId: z.union([z.coerce.number().int().positive(), z.null()]).optional(),
-        githubCredentialId: z.union([z.coerce.number().int().positive(), z.null()]).optional(),
-        autoDeployBranch: optionalNullableStringSchema,
         nginxExtraConfig: optionalNullableStringSchema,
         nginxExtraBlocks: optionalNullableStringSchema,
         applyNginx: z.boolean().optional().default(true),
@@ -264,102 +353,118 @@ function registerTools(server: McpServer): void {
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
     async (input) => {
-      const { project, nginxFieldsChanged } = updateProject(input.projectId, input);
-      const nginx = nginxFieldsChanged ? await applyNginx(input.applyNginx) : null;
-      return toolResult({ project, nginx, nginxFieldsChanged });
+      const { instanceId, applyNginx: apply, ...patch } = input;
+      const { instance, nginxFieldsChanged } = updateInstance(instanceId, patch);
+      const nginx = nginxFieldsChanged ? await applyNginx(apply) : null;
+      return toolResult({ instance, nginx, nginxFieldsChanged });
     }
   );
 
   server.registerTool(
-    "stackport_set_project_paused",
+    "stackport_delete_instance",
     {
-      title: "Set Project Paused",
-      description: "DESTRUCTIVE: pausing removes the project's domains from nginx, so they stop being served. Pause or resume a Stackport project. Paused projects are excluded from generated nginx routes.",
+      title: "Delete Instance",
+      description: "DESTRUCTIVE and permanent: removes a secondary instance with its containers, volumes, checkout, domains and history. The primary instance is deleted only with its project.",
+      inputSchema: { instanceId: idSchema },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    },
+    async (input) => {
+      const result = await destroyInstance(input.instanceId);
+      if (!result.ok) throw new Error(result.error);
+      return toolResult({ deleted: true, instanceId: input.instanceId });
+    }
+  );
+
+  server.registerTool(
+    "stackport_set_instance_paused",
+    {
+      title: "Set Instance Paused",
+      description: "DESTRUCTIVE: pausing removes the instance's domains from nginx, so they stop being served. Paused instances are excluded from generated nginx routes.",
       inputSchema: {
-        projectId: projectIdSchema,
+        instanceId: idSchema,
         paused: z.boolean(),
         applyNginx: z.boolean().optional().default(true),
       },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
     async (input) => {
-      const project = setProjectPaused(input.projectId, input.paused);
+      const instance = setInstancePaused(input.instanceId, input.paused);
       const nginx = await applyNginx(input.applyNginx);
-      return toolResult({ project, nginx });
+      return toolResult({ instance, nginx });
     }
   );
 
   server.registerTool(
-    "stackport_list_project_domains",
+    "stackport_list_instance_domains",
     {
       title: "List Project Domains",
       description: "List every domain routed to a project. Each domain routes to its own Compose service and container port.",
-      inputSchema: { projectId: projectIdSchema },
+      inputSchema: { instanceId: idSchema },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     (input) => {
-      getProjectOrThrow(input.projectId);
-      return toolResult({ domains: listProjectDomains(input.projectId) });
+      requireInstance(input.instanceId);
+      return toolResult({ domains: listProjectDomains(input.instanceId) });
     }
   );
 
-  server.registerTool("stackport_get_project_ingress_targets", {
+  server.registerTool("stackport_get_instance_ingress_targets", {
     title: "Get Project Ingress Targets",
     description: "Discover Compose services and container ports after pulling the repository and configuring env files.",
-    inputSchema: {projectId: projectIdSchema, composeFile: z.string().optional()},
+    inputSchema: {instanceId: idSchema, composeFile: z.string().optional()},
     annotations: {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false},
-  }, async (input) => toolResult({targets: await getProjectIngressTargets(input.projectId, input.composeFile)}));
+  }, async (input) => toolResult({targets: await getProjectIngressTargets(input.instanceId, input.composeFile)}));
 
   server.registerTool(
     "stackport_list_network_groups",
     {
       title: "List Network Groups",
-      description: "List network groups: projects that reach each other's shared services without a public domain, with the hostname (<service>.p<projectId>) each shared service answers to.",
+      description: "List network groups: projects that reach each other's shared services without a public domain, with the hostname (<service>.p<instanceId>) each shared service answers to.",
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     () => toolResult({ ...listNetworkGroupsView() })
   );
 
   server.registerTool(
-    "stackport_get_project_network_group",
+    "stackport_get_instance_network_group",
     {
       title: "Get Project Network Group",
       description: "Show a project's network group, the services it shares, the services its Compose file has, and the other projects in the group.",
-      inputSchema: { projectId: projectIdSchema },
+      inputSchema: { instanceId: idSchema },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (input) => {
-      const view = await getProjectNetworkView(input.projectId);
-      if (!view) throw new Error(`No project with id ${input.projectId}.`);
+      const view = await getInstanceNetworkView(input.instanceId);
+      if (!view) throw new Error(`No project with id ${input.instanceId}.`);
       return toolResult({ ...view });
     }
   );
 
   server.registerTool(
-    "stackport_set_project_network_group",
+    "stackport_set_instance_network_group",
     {
       title: "Set Project Network Group",
-      description: "DESTRUCTIVE (security-sensitive): changes which projects can reach this project's services, and what it can reach, on any port; applied to running containers immediately, and taking a service out cuts live connections. Put a project in a network group (empty group to leave) and choose which of its services the other projects in the group can reach, as <service>.p<projectId>. Nothing is shared unless listed. The shared services can also reach what the others share, on any port. Applied to running containers now and after each deploy.",
+      description: "DESTRUCTIVE (security-sensitive): changes which projects can reach this project's services, and what it can reach, on any port; applied to running containers immediately, and taking a service out cuts live connections. Put a project in a network group (empty group to leave) and choose which of its services the other projects in the group can reach, as <service>.p<instanceId>. Nothing is shared unless listed. The shared services can also reach what the others share, on any port. Applied to running containers now and after each deploy.",
       inputSchema: {
-        projectId: projectIdSchema,
+        instanceId: idSchema,
         group: z.string().max(40).describe("Lower-case letters, digits, - and _. Empty to leave the group."),
         services: z.array(z.string().min(1).max(63)).max(50).optional(),
       },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     async (input) => {
-      const result = await assignNetworkGroup(input.projectId, input.group, input.services ?? []);
-      return toolResult({ ...(await getProjectNetworkView(input.projectId)), applied: result.applied, ...(result.warning ? { warning: result.warning } : {}) });
+      const result = await assignNetworkGroup(input.instanceId, input.group, input.services ?? []);
+      return toolResult({ ...(await getInstanceNetworkView(input.instanceId)), applied: result.applied, ...(result.warning ? { warning: result.warning } : {}) });
     }
   );
 
   server.registerTool(
-    "stackport_add_project_domain",
+    "stackport_add_instance_domain",
     {
       title: "Add Project Domain",
       description: "Route a domain to a detected Compose service/container port. HTTPS is requested by default when applying nginx. Pull the repository first and use the ingress-targets tool to discover valid targets.",
       inputSchema: {
-        projectId: projectIdSchema,
+        instanceId: idSchema,
         domain: z.string().min(1),
         service: z.string().min(1),
         containerPort: z.coerce.number().int().min(1).max(65535),
@@ -369,45 +474,45 @@ function registerTools(server: McpServer): void {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     async (input) => {
-      const targets = await getProjectIngressTargets(input.projectId);
+      const targets = await getProjectIngressTargets(input.instanceId);
       if (!targets.some(target => target.service === input.service && target.containerPort === input.containerPort)) throw new Error("Choose a detected ingress target from the project Compose config.");
-      const domain = addProjectDomain(input.projectId, input.domain, input.allowHttp !== true, input.service, input.containerPort);
+      const domain = addProjectDomain(input.instanceId, input.domain, input.allowHttp !== true, input.service, input.containerPort);
       if (input.applyNginx && domain.useSsl) {
         const action = startProjectDomainTls(domain, "mcp");
         return toolResult({ domain, sslActionId: action?.id });
       }
-      await ensureProjectProxyNetwork(input.projectId);
+      await ensureProjectProxyNetwork(input.instanceId);
       const nginx = await applyNginx(input.applyNginx);
       return toolResult({ domain, nginx });
     }
   );
 
   server.registerTool(
-    "stackport_delete_project_domain",
+    "stackport_delete_instance_domain",
     {
       title: "Delete Project Domain",
       description: "DESTRUCTIVE: removes the route, and the domain stops being served. Stop routing a domain to a project. Does not touch any issued certificate files on disk. Optionally apply nginx after removing.",
       inputSchema: {
-        projectId: projectIdSchema,
+        instanceId: idSchema,
         domainId: z.coerce.number().int().positive(),
         applyNginx: z.boolean().optional().default(true),
       },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
     async (input) => {
-      const deleted = removeProjectDomain(input.projectId, input.domainId);
+      const deleted = removeProjectDomain(input.instanceId, input.domainId);
       const nginx = deleted ? await applyNginx(input.applyNginx) : null;
       return toolResult({ deleted, nginx });
     }
   );
 
   server.registerTool(
-    "stackport_set_project_domain_ssl",
+    "stackport_set_instance_domain_ssl",
     {
       title: "Set Project Domain SSL",
       description: "DESTRUCTIVE: changes how a live domain is served; turning HTTPS on without a certificate breaks it. Toggle whether a project's domain is served over HTTPS. Does not issue a certificate — the domain must already have one (see certbot tools) for this to actually take effect. Optionally apply nginx after toggling.",
       inputSchema: {
-        projectId: projectIdSchema,
+        instanceId: idSchema,
         domainId: z.coerce.number().int().positive(),
         useSsl: z.boolean(),
         applyNginx: z.boolean().optional().default(true),
@@ -415,7 +520,7 @@ function registerTools(server: McpServer): void {
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
     async (input) => {
-      const domain = setProjectDomainSsl(input.projectId, input.domainId, input.useSsl);
+      const domain = setProjectDomainSsl(input.instanceId, input.domainId, input.useSsl);
       if (input.applyNginx && domain?.useSsl && domain.service && domain.containerPort) {
         const action = startProjectDomainTls(domain, "mcp");
         return toolResult({ domain, sslActionId: action?.id });
@@ -426,82 +531,82 @@ function registerTools(server: McpServer): void {
   );
 
   server.registerTool(
-    "stackport_list_project_env_files",
+    "stackport_list_instance_env_files",
     {
       title: "List Project Env Files",
       description: "List Stackport-managed project env files with values redacted.",
-      inputSchema: { projectId: projectIdSchema },
+      inputSchema: { instanceId: idSchema },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     (input) => {
-      getProjectOrThrow(input.projectId);
-      return toolResult({ envFiles: listProjectEnvFiles(input.projectId).map(redactEnvFile) });
+      requireInstance(input.instanceId);
+      return toolResult({ envFiles: listProjectEnvFiles(input.instanceId).map(redactEnvFile) });
     }
   );
 
   server.registerTool(
-    "stackport_set_project_env_file",
+    "stackport_set_instance_env_file",
     {
       title: "Set Project Env File",
       description: "DESTRUCTIVE: replaces the env file's contents (existing values are overwritten); it applies on the next deploy. Create or replace one Stackport-managed .env file. Values are accepted but redacted from the response.",
       inputSchema: {
-        projectId: projectIdSchema,
+        instanceId: idSchema,
         relativePath: z.string().min(1),
         variables: z.array(envVariableSchema),
       },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     (input) => {
-      getProjectOrThrow(input.projectId);
+      requireInstance(input.instanceId);
       const relativePath = normalizeEnvRelativePath(input.relativePath);
       const variables = parseEnvVariables(input.variables);
       if (!relativePath || !variables) {
         throw new Error("Env file needs a safe .env relative path and unique KEY=value pairs");
       }
 
-      const existing = listProjectEnvFiles(input.projectId).find((envFile) => envFile.relativePath === relativePath);
+      const existing = listProjectEnvFiles(input.instanceId).find((envFile) => envFile.relativePath === relativePath);
       const envFile = existing
-        ? updateProjectEnvFile(existing.id, input.projectId, relativePath, variables)
-        : createProjectEnvFile(input.projectId, relativePath, variables);
+        ? updateProjectEnvFile(existing.id, input.instanceId, relativePath, variables)
+        : createProjectEnvFile(input.instanceId, relativePath, variables);
       if (!envFile) throw new Error("Env file could not be saved");
       return toolResult({ envFile: redactEnvFile(envFile) });
     }
   );
 
   server.registerTool(
-    "stackport_delete_project_env_file",
+    "stackport_delete_instance_env_file",
     {
       title: "Delete Project Env File",
       description: "DESTRUCTIVE: deletes the env file and its values. Delete a Stackport-managed env file by id or relative path.",
       inputSchema: {
-        projectId: projectIdSchema,
+        instanceId: idSchema,
         envFileId: z.coerce.number().int().positive().optional(),
         relativePath: z.string().optional(),
       },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     },
     (input) => {
-      getProjectOrThrow(input.projectId);
-      const envFileId = input.envFileId ?? listProjectEnvFiles(input.projectId)
+      requireInstance(input.instanceId);
+      const envFileId = input.envFileId ?? listProjectEnvFiles(input.instanceId)
         .find((envFile) => envFile.relativePath === normalizeEnvRelativePath(input.relativePath ?? ""))?.id;
       if (!envFileId) throw new Error("envFileId or a matching relativePath is required");
-      const deleted = deleteProjectEnvFile(envFileId, input.projectId);
+      const deleted = deleteProjectEnvFile(envFileId, input.instanceId);
       return toolResult({ deleted, envFileId });
     }
   );
 
   server.registerTool(
-    "stackport_run_project_action",
+    "stackport_run_instance_action",
     {
       title: "Run Project Action",
       description: "DESTRUCTIVE for deploy, compose and stop: they replace or stop the running containers (a short outage; a stopped project stays down). pull and build do not touch what is running. Run a project action: pull, build, deploy, compose, or stop.",
       inputSchema: {
-        projectId: projectIdSchema,
+        instanceId: idSchema,
         action: z.enum(["pull", "build", "deploy", "compose", "stop"]),
       },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    async (input) => toolResult({ result: await runProjectAction(input.projectId, input.action) })
+    async (input) => toolResult({ result: await runProjectAction(input.instanceId, input.action) })
   );
 
   server.registerTool(

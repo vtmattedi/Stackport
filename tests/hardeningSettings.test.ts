@@ -1,7 +1,7 @@
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
 import { getDatabase, initializeDatabase } from "../src/config/database";
-import { createProject } from "../src/modules/projects/operations";
+import { createProject, legacyUpdate } from "./helpers/instances";
 import { DEFAULT_HARDENING, getHardeningDefaults, isHardeningEnabled, setHardeningDefaults } from "../src/modules/deployments/compose/hardening";
 import { isComposePolicyEnforced, isVolumesManaged } from "../src/modules/deployments/operations";
 
@@ -30,16 +30,16 @@ test("a new project starts with every 1.3 protection on, an existing one with th
   assert.equal(isVolumesManaged(created), true);
   assert.equal(isComposePolicyEnforced(created), true);
 
-  getDatabase().prepare("UPDATE projects SET hardened_defaults = 0, volumes_managed = 0, compose_policy_enforced = 0 WHERE id = ?").run(created);
+  legacyUpdate(getDatabase(), "UPDATE projects SET hardened_defaults = 0, volumes_managed = 0, compose_policy_enforced = 0 WHERE id = ?", created);
   assert.equal(isHardeningEnabled(created), false);
   assert.equal(isVolumesManaged(created), false);
   assert.equal(isComposePolicyEnforced(created), false);
 });
 
 test("the project exposes the hardened-defaults flag to the client", async () => {
-  const { getProjectById } = await import("../src/modules/deployments/operations");
+  const { getInstance } = await import("../src/modules/projects/instances");
   const id = createProject({ name: "hardening-entity", sourceType: "github", githubRepo: "o/r" }).id;
-  assert.equal(getProjectById(id)?.hardenedDefaults, true);
-  getDatabase().prepare("UPDATE projects SET hardened_defaults = 0 WHERE id = ?").run(id);
-  assert.equal(getProjectById(id)?.hardenedDefaults, false);
+  assert.equal(getInstance(id)?.hardenedDefaults, true);
+  getDatabase().prepare("UPDATE projects SET hardened_defaults = 0 WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)").run(id);
+  assert.equal(getInstance(id)?.hardenedDefaults, false);
 });

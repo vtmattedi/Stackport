@@ -39,7 +39,7 @@ function subscription(suffix = "one") {
   }, label: `Browser ${suffix}` };
 }
 const event = (): StackportNotification => ({ type: "health_check", severity: "error", title: "App is unhealthy",
-  body: "Open Stackport for details.", projectId: 7, url: "/projects/7", createdAt: new Date().toISOString() });
+  body: "Open Stackport for details.", projectId: 7, url: "/instances/7", createdAt: new Date().toISOString() });
 function enablePush(): void { updatePushConfig({ enabled: true, subject: "operator@example.com" }); }
 function enableEmail(): void {
   const existing = getDatabase().prepare("SELECT id FROM credentials WHERE type='api_key' AND alias='notifications'").get() as { id: number } | undefined;
@@ -158,7 +158,7 @@ test("push delivery works independently of email, and payloads contain no diagno
   assert.equal(events.length, 2);
   for (const { payload_json } of events) {
     const payload = JSON.parse(payload_json) as { url: string };
-    assert.equal(payload.url, "/projects/7");
+    assert.equal(payload.url, "/instances/7");
     assert.ok(!payload_json.includes("SECRET"));
   }
   await new PushDeliveryWorker().poll();

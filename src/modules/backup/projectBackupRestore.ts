@@ -63,8 +63,8 @@ export function startProjectRestore(db: Database.Database, id: string, name: str
   const passphrase = backupPassphrase(db);
   running.add(id);
   db.prepare("UPDATE project_backup_runs SET restore_state = 'running', restore_error = NULL, restored_project_id = NULL, restored_name = ? WHERE id = ?").run(projectName, id);
-  auditLog(user, "project-backup.restore.started", id, "ok", { projectId: run.project_id, name: projectName });
-  const local = projectBackupFile(run.project_id, id);
+  auditLog(user, "project-backup.restore.started", id, "ok", { projectId: run.instance_id, name: projectName });
+  const local = projectBackupFile(run.instance_id, id);
   const downloaded = path.join(scheduledBackupsDir(), `.restore-${id}.spbackup`);
   void (async () => {
     try {

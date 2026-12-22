@@ -11,7 +11,7 @@ import { useSocket } from "../context/SocketContext";
 import { useSystem } from "../context/SystemContext";
 import { cn } from "../lib/utils";
 import { HOST_SECTIONS } from "../lib/hostSections";
-import { projectStatusLabel, type ProjectStatusKind } from "../lib/projectStatus";
+import { aggregateStatus, projectStatusLabel, type ProjectStatusKind } from "../lib/projectStatus";
 import { useLocalTelemetry } from "../hooks/useLocalTelemetry";
 import { StackPortBrand } from "../logo/StackPortBrand";
 import styles from "./Nav.module.scss";
@@ -19,7 +19,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { ActionsPanel, useRunningActions } from "./RunningActions";
 import { ConnectionRow, HostPanel, StatusStrip } from "./StatusStrip";
 import { openCommandPalette, PALETTE_SHORTCUT } from "./CommandPalette";
-import type { PeerState, PeerTarget, Project, SystemData } from "../api/types";
+import type { PeerState, PeerTarget, ProjectView, SystemData } from "../api/types";
 import { usePeers } from "../lib/usePeers";
 import { PEER_STATE } from "../lib/peerState";
 
@@ -99,11 +99,11 @@ function PeersSubmenu({ peers }: { peers: PeerTarget[] }) {
   );
 }
 
-function ProjectsSubmenu({ projects }: { projects: Project[] | null }) {
+function ProjectsSubmenu({ projects }: { projects: ProjectView[] | null }) {
   const telemetry = useLocalTelemetry();
   const groups = [...new Set((projects ?? []).map(project => project.groupName).filter((name): name is string => !!name))].sort((a, b) => a.localeCompare(b));
-  const renderProject = (project: Project) => {
-    const status = telemetry.projects.get(project.id)?.displayState ?? "unknown";
+  const renderProject = (project: ProjectView) => {
+    const status = aggregateStatus(project.instances.map((instance) => telemetry.projects.get(instance.id)?.displayState ?? "unknown"));
     return (
       <Link key={project.id} to={`/projects/${project.id}`} className={styles.submenuItem}>
         <span
@@ -114,7 +114,8 @@ function ProjectsSubmenu({ projects }: { projects: Project[] | null }) {
           <Star size={11} fill="currentColor" style={{ color: "var(--brand)", flexShrink: 0 }} />
         )}
         <span className={styles.submenuItemLabel}>{project.name}</span>
-        {project.paused && <span className={styles.submenuBadge}>Paused</span>}
+        {project.instances.length > 1 && <span className={styles.submenuBadge}>{project.instances.length}</span>}
+        {project.instances.length > 0 && project.instances.every((instance) => instance.paused) && <span className={styles.submenuBadge}>Paused</span>}
       </Link>
     );
   };

@@ -4,8 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { getDatabase, initializeDatabase } from "../src/config/database";
-import { createProject } from "../src/modules/projects/operations";
-import { rowToProject } from "../src/modules/projects/types";
+import { createProject } from "./helpers/instances";
+import { rowToInstance } from "../src/modules/projects/types";
 import { INGRESS_NETWORK, isolatedAlias, isolatedNetworkName, isReservedIngressServiceName, upstreamAlias } from "../src/shared/ingressNames";
 import { nthSubnet } from "../src/shared/cidr";
 import { applyStackportProxyNetwork } from "../src/modules/deployments/compose/networking";
@@ -89,8 +89,8 @@ test("nginx: an isolated project is reached by its isolated alias, a shared one 
   const db = getDatabase();
   const now = new Date().toISOString();
   const project = createProject({ name: "iso-nginx", sourceType: "upload" });
-  db.prepare("INSERT INTO project_domains (project_id, domain, use_ssl, service, container_port, created_at, updated_at) VALUES (?, 'iso.example.com', 0, 'web', 3000, ?, ?)").run(project.id, now, now);
-  const render = async (): Promise<string> => generateNginxConfig((db.prepare("SELECT * FROM projects ORDER BY id").all() as Parameters<typeof rowToProject>[0][]).map(rowToProject));
+  db.prepare("INSERT INTO project_domains (instance_id, domain, use_ssl, service, container_port, created_at, updated_at) VALUES (?, 'iso.example.com', 0, 'web', 3000, ?, ?)").run(project.id, now, now);
+  const render = async (): Promise<string> => generateNginxConfig((db.prepare("SELECT * FROM project_instances ORDER BY id").all() as Parameters<typeof rowToInstance>[0][]).map(rowToInstance));
 
   assert.match(await render(), new RegExp(`http://sp${project.id}-web:3000;`));
   setIngressIsolated(project.id, true);

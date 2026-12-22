@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { classifyNetwork, describeNetwork, readNetworkOverview, removalBlocker, removeNetworks, type RawNetwork } from "../src/modules/maintenance/networks";
 import { DEFAULT_ADDRESS_POOLS } from "../src/modules/maintenance/networkHeadroom";
 
-const projects = [{ id: 7, name: "Shop API" }, { id: 8, name: "blog" }];
+const projects = [{ id: 7, name: "Shop API", compose_name: "7-shop-api" }, { id: 8, name: "blog", compose_name: "8-blog" }];
 const compose = (project: string): Record<string, string> => ({ "com.docker.compose.project": project });
 const net = (name: string, extra: Partial<RawNetwork> = {}): RawNetwork => ({ Id: `${name}-id-0123456789abcdef`, Name: name, Driver: "bridge", Scope: "local", IPAM: { Config: [] }, Containers: {}, Labels: {}, ...extra });
 

@@ -12,7 +12,8 @@ import { getDatabase } from "../../config/database";
 import { auditLog, logger } from "../../shared/logger";
 import { FULL_BACKUP_MAX_UPLOAD_BYTES } from "../../shared/backupLimits";
 import { currentVolumeRoots } from "../deployments/compose/managedVolumes";
-import { deployProject, getProjectById } from "../deployments/operations";
+import { deployProject } from "../deployments/operations";
+import { getInstance } from "../projects/instances";
 import { healthChecker } from "../deployments/health";
 import { runCertbotAction } from "../ingress/certificates/operations";
 import { certificateRestoreSuggestions } from "../ingress/certificates/projectExports";
@@ -146,10 +147,10 @@ function validManifest(value: unknown): value is FullManifest {
   return !!m && m.kind === "full" && m.format === FULL_FORMAT && typeof m.createdAt === "string" && !!m.source?.instance && part(m.instance) && m.instance.name === INSTANCE_PART
     && Array.isArray(m.projects) && m.projects.every((p) => part(p) && p.name === `parts/project-${p.id}.spbackup` && Number.isInteger(p.id) && typeof p.projectName === "string" && p.projectName.length > 0 && p.projectName.length <= 200 && Array.isArray(p.hostnames))
     && m.projects.every((p) => p.storageNotes === undefined || (Array.isArray(p.storageNotes) && p.storageNotes.every((note) => typeof note === "string")))
-    && m.projects.every((p) => p.branchDeployment === undefined || (
-      p.branchDeployment && Number.isInteger(p.branchDeployment.parentId) && p.branchDeployment.parentId < p.id
-      && typeof p.branchDeployment.sharedEnv === "boolean" && typeof p.branchDeployment.commentOnPullRequest === "boolean"
-      && m.projects.some((parent) => parent.id === p.branchDeployment?.parentId && parent.branchDeployment === undefined)
+    && m.projects.every((p) => p.secondaryInstance === undefined || (
+      p.secondaryInstance && Number.isInteger(p.secondaryInstance.primaryId) && p.secondaryInstance.primaryId < p.id
+      && (p.secondaryInstance.envMode === "independent" || p.secondaryInstance.envMode === "shared_primary") && typeof p.secondaryInstance.commentOnPullRequest === "boolean"
+      && m.projects.some((parent) => parent.id === p.secondaryInstance?.primaryId && parent.secondaryInstance === undefined)
     ))
     && new Set(m.projects.map((p) => p.id)).size === m.projects.length && Array.isArray(m.notCarried);
 }
@@ -362,12 +363,14 @@ export async function finishProjects(passphrase: string, db: Database.Database =
       const file = path.join(partsDir(), "parts", project.file);
       try {
         outcome.state = "importing";
-        const branch = project.branchDeployment;
-        const parent = branch ? plan.projects.find((candidate) => candidate.id === branch.parentId) : undefined;
-        if (branch && !parent?.completed) throw new Error("Restore the primary project before its branch deployment.");
+        const secondary = project.secondaryInstance;
+        const parent = secondary ? plan.projects.find((candidate) => candidate.id === secondary.primaryId) : undefined;
+        if (secondary && !parent?.completed) throw new Error("Restore the project's primary instance before its additional instances.");
+        const intoProjectId = secondary && parent?.imported ? getInstance(parent.imported.instanceId)?.projectId : undefined;
+        if (secondary && intoProjectId === undefined) throw new Error("The restored primary instance is missing.");
         if (!project.imported && !fs.existsSync(file)) throw new Error("The project's archive is missing; it has not been restored.");
         const result = project.imported ?? await importProject({
-          archivePath: file, passphrase, name: project.projectName, engine, requireVerified: true, allowRawNginx: true, accessGroup: "preserve", db,
+          archivePath: file, passphrase, ...(secondary ? { intoProjectId } : { name: project.projectName }), engine, requireVerified: true, allowRawNginx: true, accessGroup: "preserve", db,
           // The same hostnames as on the source, without TLS until a certificate exists here.
           domains: project.hostnames.map((h) => ({ domain: h.domain, from: h.domain, useSsl: false })),
         });
@@ -375,39 +378,38 @@ export async function finishProjects(passphrase: string, db: Database.Database =
           project.imported = result;
           savePlan(plan);
         }
-        if (getProjectById(result.projectId)?.name !== project.projectName) throw new Error("The previously imported project is missing or was renamed; it cannot be resumed automatically.");
-        for (const domain of result.sslHostnames) sslToIssue.push({ projectId: result.projectId, domain });
+        if (!secondary && getInstance(result.instanceId)?.name !== project.projectName) throw new Error("The previously imported project is missing or was renamed; it cannot be resumed automatically.");
+        for (const domain of result.sslHostnames) sslToIssue.push({ projectId: result.instanceId, domain });
         if (project.completed) { outcome.state = "done"; outcome.message = "Already restored."; continue; }
-        if (branch && parent?.imported) {
-          const owner = getProjectById(parent.imported.projectId);
-          const child = getProjectById(result.projectId);
-          if (!owner?.githubRepo || !child?.autoDeployBranch || owner.githubRepo !== child.githubRepo) throw new Error("The branch deployment does not match its restored primary project.");
+        if (secondary && parent?.imported) {
+          const child = getInstance(result.instanceId);
+          if (!child?.desiredBranch) throw new Error("The restored instance has no branch.");
           db.transaction(() => {
-            db.prepare("UPDATE projects SET branch_parent_id = ?, branch_share_env = ?, branch_comment = ? WHERE id = ?")
-              .run(owner.id, branch.sharedEnv ? 1 : 0, branch.commentOnPullRequest ? 1 : 0, child.id);
-            if (branch.sharedEnv) db.prepare("DELETE FROM project_env_files WHERE project_id = ?").run(child.id);
+            db.prepare("UPDATE project_instances SET env_mode = ?, comment_on_pull_request = ? WHERE id = ?")
+              .run(secondary.envMode, secondary.commentOnPullRequest ? 1 : 0, child.id);
+            if (secondary.envMode === "shared_primary") db.prepare("DELETE FROM project_env_files WHERE instance_id = ?").run(child.id);
             if (plan.mode === "clone" || !project.wasRunning || project.paused || project.storageNotes?.length) {
-              const markTls = db.prepare("UPDATE project_domains SET use_ssl = 1 WHERE project_id = ? AND domain = ?");
+              const markTls = db.prepare("UPDATE project_domains SET use_ssl = 1 WHERE instance_id = ? AND domain = ?");
               for (const domain of result.sslHostnames) markTls.run(child.id, domain);
             }
           }).immediate();
         }
-        applyAuth(result.projectId, project, db);
+        applyAuth(result.instanceId, project, db);
         const notes = [...result.warnings];
-        const certificatesPending = certificateRestoreSuggestions(result.projectId, db).length > 0;
+        const certificatesPending = certificateRestoreSuggestions(result.instanceId, db).length > 0;
         // A recovered project that was running is started again; a clone, and anything that was stopped or paused, stays as it is.
         if (plan.mode === "recover" && project.wasRunning && !project.paused && !project.storageNotes?.length && !certificatesPending) {
           outcome.state = "starting";
-          db.prepare("UPDATE projects SET paused = 0, updated_at = ? WHERE id = ?").run(new Date().toISOString(), result.projectId);
-          const deployed = await restoreDeps.deploy(result.projectId, result.deployedBranch, result.deployedCommit).catch((error: unknown) => ({ ok: false, output: error instanceof Error ? error.message : String(error) }));
+          db.prepare("UPDATE project_instances SET paused = 0, updated_at = ? WHERE id = ?").run(new Date().toISOString(), result.instanceId);
+          const deployed = await restoreDeps.deploy(result.instanceId, result.deployedBranch, result.deployedCommit).catch((error: unknown) => ({ ok: false, output: error instanceof Error ? error.message : String(error) }));
           if (!deployed.ok) {
-            db.prepare("UPDATE projects SET paused = 1 WHERE id = ?").run(result.projectId);
+            db.prepare("UPDATE project_instances SET paused = 1 WHERE id = ?").run(result.instanceId);
             throw new Error(`It did not start: ${deployed.output.slice(-300)}. Its verified data is kept; retry restoring the projects.`);
           }
-          const started = getProjectById(result.projectId);
+          const started = getInstance(result.instanceId);
           if (started && deployed.ok) healthChecker.schedule(started);
         } else {
-          db.prepare("UPDATE projects SET paused = 1 WHERE id = ?").run(result.projectId);
+          db.prepare("UPDATE project_instances SET paused = 1 WHERE id = ?").run(result.instanceId);
           notes.push(certificatesPending ? "Restored paused for managed certificate review." : project.storageNotes?.length ? "Restored paused for storage review." : plan.mode === "clone" ? "Restored paused (a clone)." : "Restored paused, as it was.", ...(project.storageNotes ?? []));
         }
         project.completed = true;
@@ -415,7 +417,7 @@ export async function finishProjects(passphrase: string, db: Database.Database =
         fs.rmSync(file, { force: true });
         outcome.state = "done";
         outcome.message = notes.join(" ") || null;
-        auditLog("system", "full-restore.project", project.projectName, "ok", { projectId: result.projectId });
+        auditLog("system", "full-restore.project", project.projectName, "ok", { projectId: result.instanceId });
       } catch (error) {
         outcome.state = "failed";
         outcome.message = error instanceof Error ? error.message : String(error);
@@ -431,7 +433,7 @@ export async function finishProjects(passphrase: string, db: Database.Database =
     }
     for (const { projectId, domain } of plan.mode === "recover" ? sslToIssue : []) {
       const result = await restoreDeps.issueSsl(projectId, domain).catch((error: unknown) => ({ ok: false, output: error instanceof Error ? error.message : String(error) }));
-      const owner = current.outcomes.find((o) => o.name === getProjectById(projectId)?.name);
+      const owner = current.outcomes.find((o) => o.name === getInstance(projectId)?.name);
       if (owner) owner.message = `${owner.message ? `${owner.message} ` : ""}${domain}: ${result.ok ? "TLS certificate issued." : "no TLS certificate yet (point its DNS here, then issue it from the project's domain settings)."}`;
     }
     current.running = false;
@@ -447,9 +449,9 @@ function applyAuth(projectId: number, project: FullProject, db: Database.Databas
   const hasCredential = (id: number | null): id is number => id !== null && !!db.prepare("SELECT 1 FROM credentials WHERE id = ?").get(id);
   const credential = hasCredential(project.auth.credentialId) ? project.auth.credentialId : null;
   const github = hasCredential(project.auth.githubCredentialId) ? project.auth.githubCredentialId : null;
-  db.prepare("UPDATE projects SET credential_id = ?, github_credential_id = ? WHERE id = ?").run(credential, github, projectId);
+  db.prepare("UPDATE projects SET credential_id = ?, github_credential_id = ? WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)").run(credential, github, projectId);
   if (project.auth.mode === "app" && project.auth.installationId !== null && project.auth.repositoryId !== null) {
     const installed = db.prepare("SELECT 1 FROM github_app_installations WHERE installation_id = ?").get(project.auth.installationId);
-    if (installed) db.prepare("UPDATE projects SET github_auth_mode = 'app', github_installation_id = ?, github_repository_id = ? WHERE id = ?").run(project.auth.installationId, project.auth.repositoryId, projectId);
+    if (installed) db.prepare("UPDATE projects SET github_auth_mode = 'app', github_installation_id = ?, github_repository_id = ? WHERE id = (SELECT project_id FROM project_instances WHERE id = ?)").run(project.auth.installationId, project.auth.repositoryId, projectId);
   }
 }

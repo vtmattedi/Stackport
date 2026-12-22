@@ -49,11 +49,11 @@ export function PeerSettings({ peer, project }: { peer: PeerTarget; project: Rem
     if (!ok) return;
     try {
       if (purge) {
-        await call("POST", `/projects/${project.id}/stop-purge`);
+        await call("POST", `/instances/${project.id}/stop-purge`);
         notify.success(`Stopping ${project.name} on ${peer.name} and deleting its data.`);
         void queryClient.invalidateQueries({ queryKey: queryKeys.peerProject(peer.id, project.id) });
       } else {
-        await call("DELETE", `/projects/${project.id}`);
+        await call("DELETE", `/instances/${project.id}`);
         notify.success(`${project.name} deleted from ${peer.name}.`);
         void queryClient.invalidateQueries({ queryKey: queryKeys.peerProjects(peer.id) });
         navigate(`/peers/${peer.id}`);
@@ -68,15 +68,15 @@ export function PeerSettings({ peer, project }: { peer: PeerTarget; project: Rem
     setSaving(true);
     let saved = false;
     try {
-      await call("PATCH", `/projects/${project.id}`, {
+      await call("PATCH", `/instances/${project.id}`, {
         name: name.trim(),
         groupName: group.trim() || null,
-        autoDeployBranch: branch.trim() || null,
+        desiredBranch: branch.trim() || null,
         healthCheckEndpoint: endpoint.trim() || null,
         healthCheckIntervalS: Number(interval),
       });
       saved = true;
-      if (trigger !== project.deployTrigger) await call("PUT", `/projects/${project.id}/deploy-trigger`, { trigger });
+      if (trigger !== project.deployTrigger) await call("PUT", `/instances/${project.id}/deploy-trigger`, { trigger });
       notify.success(`Saved on ${peer.name}.`);
     } catch (err) {
       // The two changes are separate requests: say which one went through, so the form is not mistaken for the peer's state.

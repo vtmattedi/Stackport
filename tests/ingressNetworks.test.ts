@@ -241,19 +241,19 @@ test("policy: a service named like Stackport or like an alias is refused on the 
 test("nginx reaches a service by its project's alias, not its plain name", async () => {
   const { initializeDatabase, getDatabase } = await import("../src/config/database");
   const { generateNginxConfig } = await import("../src/modules/ingress/nginx/configWriter");
-  const { createProject } = await import("../src/modules/projects/operations");
-  const { rowToProject } = await import("../src/modules/projects/types");
+  const { createProject } = await import("./helpers/instances");
+  const { rowToInstance } = await import("../src/modules/projects/types");
   initializeDatabase();
   const db = getDatabase();
   const now = new Date().toISOString();
   const one = createProject({ name: "shop-one", sourceType: "upload" });
   const two = createProject({ name: "shop-two", sourceType: "upload" });
   for (const [project, domain] of [[one, "one.example.com"], [two, "two.example.com"]] as const) {
-    db.prepare("INSERT INTO project_domains (project_id, domain, use_ssl, service, container_port, created_at, updated_at) VALUES (?, ?, 0, 'web', 3000, ?, ?)")
+    db.prepare("INSERT INTO project_domains (instance_id, domain, use_ssl, service, container_port, created_at, updated_at) VALUES (?, ?, 0, 'web', 3000, ?, ?)")
       .run(project.id, domain, now, now);
   }
-  const rows = db.prepare("SELECT * FROM projects ORDER BY id").all() as Parameters<typeof rowToProject>[0][];
-  const config = await generateNginxConfig(rows.map(rowToProject));
+  const rows = db.prepare("SELECT * FROM project_instances ORDER BY id").all() as Parameters<typeof rowToInstance>[0][];
+  const config = await generateNginxConfig(rows.map(rowToInstance));
   assert.match(config, new RegExp(`set \\$stackport_upstream http://sp${one.id}-web:3000;`));
   assert.match(config, new RegExp(`set \\$stackport_upstream http://sp${two.id}-web:3000;`));
   assert.doesNotMatch(config, /http:\/\/web:3000/, "the plain name is ambiguous between the two projects");

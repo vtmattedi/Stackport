@@ -81,7 +81,7 @@ export function MoveProgress({ moveId, sourceName, targetName, targetPeerId }: {
       {run.state === "certificate-review" && (
         <Alert><AlertDescription>
           Review certificates for <strong>{run.projectName}</strong> on {targetName}. The source project is stopped while review is pending.
-          {targetPeerId === null && run.transfer?.projectId != null && <> <Link to={`/projects/${run.transfer.projectId}/domains`} className="underline">Open project domains</Link>.</>}
+          {targetPeerId === null && run.transfer?.projectId != null && <> <Link to={`/projects/${run.transfer.projectId}/instances`} className="underline">Open project domains</Link>.</>}
         </AlertDescription></Alert>
       )}
 

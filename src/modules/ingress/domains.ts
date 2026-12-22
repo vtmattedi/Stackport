@@ -25,7 +25,7 @@ export interface ProjectDomain {
 
 interface ProjectDomainRow {
   id: number;
-  project_id: number;
+  instance_id: number;
   domain: string;
   use_ssl: number;
   service: string;
@@ -47,7 +47,7 @@ export class ProjectDomainError extends Error {
 function rowToProjectDomain(row: ProjectDomainRow): ProjectDomain {
   return {
     id: row.id,
-    projectId: row.project_id,
+    projectId: row.instance_id,
     domain: row.domain,
     useSsl: !!row.use_ssl,
     service: row.service,
@@ -62,7 +62,7 @@ function rowToProjectDomain(row: ProjectDomainRow): ProjectDomain {
 
 export function listProjectDomains(projectId: number): ProjectDomain[] {
   const rows = getDatabase()
-    .prepare("SELECT * FROM project_domains WHERE project_id = ? ORDER BY id ASC")
+    .prepare("SELECT * FROM project_domains WHERE instance_id = ? ORDER BY id ASC")
     .all(projectId) as ProjectDomainRow[];
   return rows.map(rowToProjectDomain);
 }
@@ -85,8 +85,8 @@ export function listAllRoutableProjectDomains(): Map<number, ProjectDomain[]> {
 
 /** Attaches each project's domains for client-facing responses (the list/get project
  *  routes, and the "projects" WS channel push) — a DTO-assembly step, deliberately not
- *  part of rowToProject/the core Project entity, since most internal callers (the
- *  deploy pipeline's getProjectById, in particular) fetch a project far more often
+ *  part of rowToInstance/the core Project entity, since most internal callers (the
+ *  deploy pipeline's getInstance, in particular) fetch a project far more often
  *  than they need its domains and shouldn't pay for the extra query. */
 export function attachDomains<T extends { id: number }>(projects: T[]): (T & { domains: ProjectDomain[] })[] {
   const byProject = listAllRoutableProjectDomains();
@@ -106,7 +106,7 @@ export function getProjectHealthCheckDomain(projectId: number, preferredDomainId
 /** Ensures a project's stored health-check selection points to one of its domains. */
 export function reconcileProjectHealthCheckDomain(projectId: number): number | null {
   const db = getDatabase();
-  const project = db.prepare("SELECT health_check_domain_id FROM projects WHERE id = ?").get(projectId) as
+  const project = db.prepare("SELECT health_check_domain_id FROM project_instances WHERE id = ?").get(projectId) as
     | { health_check_domain_id: number | null }
     | undefined;
   if (!project) return null;
@@ -114,7 +114,7 @@ export function reconcileProjectHealthCheckDomain(projectId: number): number | n
   const selected = getProjectHealthCheckDomain(projectId, project.health_check_domain_id);
   const selectedId = selected?.id ?? null;
   if (selectedId !== project.health_check_domain_id) {
-    db.prepare("UPDATE projects SET health_check_domain_id = ?, updated_at = ? WHERE id = ?")
+    db.prepare("UPDATE project_instances SET health_check_domain_id = ?, updated_at = ? WHERE id = ?")
       .run(selectedId, new Date().toISOString(), projectId);
   }
   return selectedId;
@@ -126,9 +126,9 @@ export function reconcileProjectHealthCheckDomain(projectId: number): number | n
  *  still "") are excluded — nothing to attach yet. */
 export function listRoutedServiceNames(projectId: number): string[] {
   const rows = getDatabase()
-    .prepare(`SELECT service FROM project_domains WHERE project_id = ? AND service <> ''
-              UNION SELECT service FROM tcp_exposures WHERE project_id = ? AND service <> ''
-              UNION SELECT json_extract(pending_spec, '$.service') AS service FROM tcp_exposures WHERE project_id = ? AND pending_spec IS NOT NULL
+    .prepare(`SELECT service FROM project_domains WHERE instance_id = ? AND service <> ''
+              UNION SELECT service FROM tcp_exposures WHERE instance_id = ? AND service <> ''
+              UNION SELECT json_extract(pending_spec, '$.service') AS service FROM tcp_exposures WHERE instance_id = ? AND pending_spec IS NOT NULL
               ORDER BY service`)
     .all(projectId, projectId, projectId) as { service: string }[];
   return rows.map((row) => row.service);
@@ -145,8 +145,8 @@ export function ensureDomainAvailable(domain: string, exceptDomainId?: number, p
   try { assertRouteDoesNotClaimCertificate(db, domain, projectId, aliases); }
   catch (err) { throw new ProjectDomainError(409, (err as Error).message); }
   const existing = exceptDomainId === undefined
-    ? db.prepare("SELECT project_id FROM project_domains WHERE lower(domain) = lower(?)").get(domain)
-    : db.prepare("SELECT project_id FROM project_domains WHERE lower(domain) = lower(?) AND id <> ?").get(domain, exceptDomainId);
+    ? db.prepare("SELECT instance_id FROM project_domains WHERE lower(domain) = lower(?)").get(domain)
+    : db.prepare("SELECT instance_id FROM project_domains WHERE lower(domain) = lower(?) AND id <> ?").get(domain, exceptDomainId);
   if (existing) throw new ProjectDomainError(409, "domain is already used by another project");
 
   // The bare domain of a hostname that is canonical on www is already answered (by a redirect).
@@ -190,10 +190,10 @@ export function addProjectDomain(
   const db = getDatabase();
   const now = new Date().toISOString();
   const result = db.prepare(
-    "INSERT INTO project_domains (project_id, domain, use_ssl, service, container_port, managed_domain_id, label, redirect_apex, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO project_domains (instance_id, domain, use_ssl, service, container_port, managed_domain_id, label, redirect_apex, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
   ).run(projectId, domain, useSsl ? 1 : 0, service, containerPort, managed?.managedDomainId ?? null, managed?.label ?? null, managed?.redirectApex ? 1 : 0, now, now);
   const row = db.prepare("SELECT * FROM project_domains WHERE id = ?").get(result.lastInsertRowid) as ProjectDomainRow;
-  db.prepare("UPDATE projects SET health_check_domain_id = COALESCE(health_check_domain_id, ?), updated_at = ? WHERE id = ?")
+  db.prepare("UPDATE project_instances SET health_check_domain_id = COALESCE(health_check_domain_id, ?), updated_at = ? WHERE id = ?")
     .run(row.id, now, projectId);
   return rowToProjectDomain(row);
 }
@@ -206,10 +206,10 @@ export function setProjectDomainRoute(projectId: number, domainId: number, servi
   const db = getDatabase();
   const now = new Date().toISOString();
   const result = db.prepare(
-    "UPDATE project_domains SET service = ?, container_port = ?, updated_at = ? WHERE id = ? AND project_id = ?"
+    "UPDATE project_domains SET service = ?, container_port = ?, updated_at = ? WHERE id = ? AND instance_id = ?"
   ).run(service, containerPort, now, domainId, projectId);
   if (result.changes === 0) return null;
-  const row = db.prepare("SELECT * FROM project_domains WHERE id = ? AND project_id = ?").get(domainId, projectId) as ProjectDomainRow;
+  const row = db.prepare("SELECT * FROM project_domains WHERE id = ? AND instance_id = ?").get(domainId, projectId) as ProjectDomainRow;
   return rowToProjectDomain(row);
 }
 
@@ -217,10 +217,10 @@ export function removeProjectDomain(projectId: number, domainId: number, replace
   const db = getDatabase();
   return db.transaction(() => {
     if (replacementId !== undefined) {
-      db.prepare("UPDATE projects SET health_check_domain_id = ? WHERE id = ? AND health_check_domain_id = ?")
+      db.prepare("UPDATE project_instances SET health_check_domain_id = ? WHERE id = ? AND health_check_domain_id = ?")
         .run(replacementId, projectId, domainId);
     }
-    const result = db.prepare("DELETE FROM project_domains WHERE id = ? AND project_id = ?").run(domainId, projectId);
+    const result = db.prepare("DELETE FROM project_domains WHERE id = ? AND instance_id = ?").run(domainId, projectId);
     if (result.changes > 0) reconcileProjectHealthCheckDomain(projectId);
     return result.changes > 0;
   })();
@@ -230,16 +230,16 @@ export function setProjectDomainSsl(projectId: number, domainId: number, useSsl:
   const db = getDatabase();
   const now = new Date().toISOString();
   const result = db.prepare(
-    "UPDATE project_domains SET use_ssl = ?, updated_at = ? WHERE id = ? AND project_id = ?"
+    "UPDATE project_domains SET use_ssl = ?, updated_at = ? WHERE id = ? AND instance_id = ?"
   ).run(useSsl ? 1 : 0, now, domainId, projectId);
   if (result.changes === 0) return null;
-  const row = db.prepare("SELECT * FROM project_domains WHERE id = ? AND project_id = ?").get(domainId, projectId) as ProjectDomainRow;
+  const row = db.prepare("SELECT * FROM project_domains WHERE id = ? AND instance_id = ?").get(domainId, projectId) as ProjectDomainRow;
   return rowToProjectDomain(row);
 }
 
 export function getProjectDomain(projectId: number, domainId: number): ProjectDomain | null {
   const row = getDatabase()
-    .prepare("SELECT * FROM project_domains WHERE id = ? AND project_id = ?")
+    .prepare("SELECT * FROM project_domains WHERE id = ? AND instance_id = ?")
     .get(domainId, projectId) as ProjectDomainRow | undefined;
   return row ? rowToProjectDomain(row) : null;
 }

@@ -4,12 +4,16 @@ import type {
 } from "@simplewebauthn/browser";
 import type {
   PasskeySettings,
+  CreateInstanceInput,
+  ProjectClassification,
+  ProjectView,
+  UpdateInstanceInput,
   AuditLogQuery,
   RevisionPreview,
   ComposePolicyResult,
   ComposeRepairPreview,
   AuditLogResult,
-  Project,
+  Instance,
   OrganizationBatchInput,
   OrganizationBatchResult,
   DeployTrigger,
@@ -388,123 +392,138 @@ export const api = {
     request<AuditLogResult>(`/logs${buildQuery(query)}`),
 
   // Projects
-  listProjects: () => request<Project[]>("/projects"),
-  scanProjectRepoFolders: () => request<ProjectRepoFolderScanResult>("/projects/repo-folder-scan"),
-  cleanupOrphanFolder: (path: string) => request<{ ok: boolean; log: string }>("/projects/repo-folder-scan/cleanup", { method: "POST", body: JSON.stringify({ path }), headers: { "Content-Type": "application/json" } }),
+  listProjects: () => request<ProjectView[]>("/projects"),
+  scanProjectRepoFolders: () => request<ProjectRepoFolderScanResult>("/instances/repo-folder-scan"),
+  cleanupOrphanFolder: (path: string) => request<{ ok: boolean; log: string }>("/instances/repo-folder-scan/cleanup", { method: "POST", body: JSON.stringify({ path }), headers: { "Content-Type": "application/json" } }),
+  /** `projectId` here is the instance whose checkout folder is renamed. */
   renameRepoFolder: (projectId: number, folder: string) =>
-    request<{ ok: boolean; message: string }>("/projects/repo-folder-scan/rename", { method: "POST", body: JSON.stringify({ projectId, folder }), headers: { "Content-Type": "application/json" } }),
-  getProject: (id: number) => request<Project>(`/projects/${id}`),
+    request<{ ok: boolean; message: string }>("/instances/repo-folder-scan/rename", { method: "POST", body: JSON.stringify({ projectId, folder }), headers: { "Content-Type": "application/json" } }),
+  /** A project with all its instances. */
+  getProject: (projectId: number) => request<ProjectView>(`/projects/${projectId}`),
+  /** One instance with its project's context and its domains. */
+  getInstance: (instanceId: number) => request<Instance>(`/instances/${instanceId}`),
   updateOrganizationBatch: (input: OrganizationBatchInput) => request<OrganizationBatchResult>("/projects/organization/batch", { method: "POST", body: JSON.stringify(input) }),
-  /** `githubApp` creates the project from a repository the GitHub App can use, bound by id, with no token. */
-  createProject: (data: Omit<Partial<Project>, "id" | "createdAt" | "updatedAt" | "lastStatus" | "lastResponseMs" | "lastCheckedAt"> & { deferDefaultHostname?: boolean; githubApp?: { installationId: number; repositoryId: number } }) =>
-    request<Project>("/projects", { method: "POST", body: JSON.stringify(data) }),
-  finishProjectImport: (id: number) => request<{ ok: true }>(`/projects/${id}/import/finish`, { method: "POST" }),
-  updateProject: (id: number, data: Partial<Pick<Project, "name" | "groupName" | "classification" | "internalPort" | "healthCheckEndpoint" | "healthCheckDomainId" | "healthCheckIntervalS" | "deployHealthGraceS" | "autoRollbackUnhealthy" | "githubRepo" | "credentialId" | "githubCredentialId" | "autoDeployBranch" | "nginxExtraConfig" | "nginxExtraBlocks">>) =>
-    request<Project>(`/projects/${id}`, { method: "PATCH", body: JSON.stringify(data) }),
+  /** `githubApp` creates the project from a repository the GitHub App can use, bound by id, with no token. Creates the project and its primary instance. */
+  createProject: (data: Partial<Pick<Instance, "groupName" | "classification" | "internalPort" | "healthCheckEndpoint" | "healthCheckIntervalS" | "githubRepo" | "credentialId" | "githubCredentialId" | "desiredBranch" | "sourceType">> & { name?: string; instanceName?: string; domain?: string; useSsl?: boolean; deferDefaultHostname?: boolean; githubApp?: { installationId: number; repositoryId: number } }) =>
+    request<ProjectView>("/projects", { method: "POST", body: JSON.stringify(data) }),
+  finishProjectImport: (instanceId: number) => request<{ ok: true }>(`/instances/${instanceId}/import/finish`, { method: "POST" }),
+  /** Project-level settings only: name, group, purpose and tags, repository and credentials, security policy. */
+  updateProject: (projectId: number, data: Partial<{ name: string; groupName: string | null; classification: ProjectClassification | null; githubRepo: string | null; credentialId: number | null; githubCredentialId: number | null }>) =>
+    request<ProjectView>(`/projects/${projectId}`, { method: "PATCH", body: JSON.stringify(data) }),
+  /** One instance's own settings: its name, environment, branch, health check and nginx extras. */
+  updateInstance: (instanceId: number, data: UpdateInstanceInput) =>
+    request<Instance>(`/instances/${instanceId}`, { method: "PATCH", body: JSON.stringify(data) }),
+  listInstances: (projectId: number) => request<Instance[]>(`/projects/${projectId}/instances`),
+  /** Adds a secondary instance and queues its first deploy. */
+  createInstance: (projectId: number, input: CreateInstanceInput) =>
+    request<Instance & { firstDeploy: { id: string } | null }>(`/projects/${projectId}/instances`, { method: "POST", body: JSON.stringify(input) }),
+  /** Permanently deletes a secondary instance. The primary goes only with its project. */
+  deleteInstance: (instanceId: number) => request<void>(`/instances/${instanceId}`, { method: "DELETE" }),
   listProjectDomains: (projectId: number) =>
-    request<ProjectDomain[]>(`/projects/${projectId}/domains`),
+    request<ProjectDomain[]>(`/instances/${projectId}/domains`),
   getProjectIngressTargets: (projectId: number, composeFile?: string) =>
-    request<ComposeIngressTarget[]>(`/projects/${projectId}/ingress-targets${buildQuery({composeFile})}`),
+    request<ComposeIngressTarget[]>(`/instances/${projectId}/ingress-targets${buildQuery({composeFile})}`),
   /** Policy violations in the selected Compose file of the checkout. */
   getProjectComposePolicy: (projectId: number) =>
-    request<ComposePolicyResult>(`/projects/${projectId}/compose-policy`),
+    request<ComposePolicyResult>(`/instances/${projectId}/compose-policy`),
   previewComposeRepair: (projectId: number) =>
-    request<ComposeRepairPreview>(`/projects/${projectId}/compose-repair/preview`, { method: "POST" }),
+    request<ComposeRepairPreview>(`/instances/${projectId}/compose-repair/preview`, { method: "POST" }),
   publishComposeRepair: (projectId: number, confirmationId: string) =>
-    request<{ commitSha: string; commitUrl: string }>(`/projects/${projectId}/compose-repair/publish`, {
+    request<{ commitSha: string; commitUrl: string }>(`/instances/${projectId}/compose-repair/publish`, {
       method: "POST", body: JSON.stringify({ confirmationId }),
     }),
   getProjectComposeVariables: (projectId: number) =>
-    request<ComposeVariableStatus[]>(`/projects/${projectId}/compose-variables`),
+    request<ComposeVariableStatus[]>(`/instances/${projectId}/compose-variables`),
   getProjectComposeEnvFiles: (projectId: number, composeFile?: string) =>
-    request<ComposeEnvFileRef[]>(`/projects/${projectId}/compose-env-files${buildQuery({composeFile})}`),
+    request<ComposeEnvFileRef[]>(`/instances/${projectId}/compose-env-files${buildQuery({composeFile})}`),
   addProjectDomain: (projectId: number, domain: string, service: string, containerPort: number, allowHttp = false) =>
-    request<ProjectDomain & { sslActionId?: string }>(`/projects/${projectId}/domains`, { method: "POST", body: JSON.stringify({ domain, service, containerPort, allowHttp }) }),
+    request<ProjectDomain & { sslActionId?: string }>(`/instances/${projectId}/domains`, { method: "POST", body: JSON.stringify({ domain, service, containerPort, allowHttp }) }),
   removeProjectDomain: (projectId: number, domainId: number) =>
-    request<{ ok: boolean }>(`/projects/${projectId}/domains/${domainId}`, { method: "DELETE" }),
+    request<{ ok: boolean }>(`/instances/${projectId}/domains/${domainId}`, { method: "DELETE" }),
   setProjectDomainSsl: (projectId: number, domainId: number, useSsl: boolean) =>
-    request<ProjectDomain>(`/projects/${projectId}/domains/${domainId}`, { method: "PATCH", body: JSON.stringify({ useSsl }) }),
+    request<ProjectDomain>(`/instances/${projectId}/domains/${domainId}`, { method: "PATCH", body: JSON.stringify({ useSsl }) }),
   setProjectDomainRoute: (projectId: number, domainId: number, service: string, containerPort: number) =>
-    request<ProjectDomain & { sslActionId?: string }>(`/projects/${projectId}/domains/${domainId}/route`, { method: "PATCH", body: JSON.stringify({ service, containerPort }) }),
+    request<ProjectDomain & { sslActionId?: string }>(`/instances/${projectId}/domains/${domainId}/route`, { method: "PATCH", body: JSON.stringify({ service, containerPort }) }),
   listTcpExposures: (projectId: number) =>
-    request<TcpExposure[]>(`/projects/${projectId}/tcp-exposures`),
+    request<TcpExposure[]>(`/instances/${projectId}/tcp-exposures`),
   addTcpExposure: (projectId: number, publicPort: number, service: string, containerPort: number, proxyProtocol: ProxyProtocol = "off") =>
-    request<TcpExposure>(`/projects/${projectId}/tcp-exposures`, { method: "POST", body: JSON.stringify({ publicPort, service, containerPort, proxyProtocol }) }),
+    request<TcpExposure>(`/instances/${projectId}/tcp-exposures`, { method: "POST", body: JSON.stringify({ publicPort, service, containerPort, proxyProtocol }) }),
   updateTcpExposure: (projectId: number, exposureId: number, service: string, containerPort: number, proxyProtocol: ProxyProtocol) =>
-    request<TcpExposure>(`/projects/${projectId}/tcp-exposures/${exposureId}`, { method: "PATCH", body: JSON.stringify({ service, containerPort, proxyProtocol }) }),
+    request<TcpExposure>(`/instances/${projectId}/tcp-exposures/${exposureId}`, { method: "PATCH", body: JSON.stringify({ service, containerPort, proxyProtocol }) }),
   retryTcpExposure: (projectId: number, exposureId: number) =>
-    request<{ ok: boolean }>(`/projects/${projectId}/tcp-exposures/${exposureId}/retry`, { method: "POST" }),
+    request<{ ok: boolean }>(`/instances/${projectId}/tcp-exposures/${exposureId}/retry`, { method: "POST" }),
   removeTcpExposure: (projectId: number, exposureId: number) =>
-    request<{ ok: boolean }>(`/projects/${projectId}/tcp-exposures/${exposureId}`, { method: "DELETE" }),
-  listProjectCertificates: (projectId: number) => request<ProjectCertificate[]>(`/projects/${projectId}/certificates`),
+    request<{ ok: boolean }>(`/instances/${projectId}/tcp-exposures/${exposureId}`, { method: "DELETE" }),
+  listProjectCertificates: (projectId: number) => request<ProjectCertificate[]>(`/instances/${projectId}/certificates`),
   listCertificateSuggestions: (projectId: number) =>
-    request<{ hostname: string; consumers: CertificateConsumer[] }[]>(`/projects/${projectId}/certificate-suggestions`),
+    request<{ hostname: string; consumers: CertificateConsumer[] }[]>(`/instances/${projectId}/certificate-suggestions`),
   dismissCertificateSuggestion: (projectId: number, hostname: string) =>
-    request<{ ok: boolean }>(`/projects/${projectId}/certificate-suggestions/${encodeURIComponent(hostname)}`, { method: "DELETE" }),
+    request<{ ok: boolean }>(`/instances/${projectId}/certificate-suggestions/${encodeURIComponent(hostname)}`, { method: "DELETE" }),
   addProjectCertificate: (projectId: number, hostname: string, consumers: CertificateConsumer[]) =>
-    request<ProjectCertificate>(`/projects/${projectId}/certificates`, { method: "POST", body: JSON.stringify({ hostname, consumers }) }),
+    request<ProjectCertificate>(`/instances/${projectId}/certificates`, { method: "POST", body: JSON.stringify({ hostname, consumers }) }),
   updateProjectCertificate: (projectId: number, id: number, consumers: CertificateConsumer[]) =>
-    request<{ ok: boolean }>(`/projects/${projectId}/certificates/${id}`, { method: "PATCH", body: JSON.stringify({ consumers }) }),
+    request<{ ok: boolean }>(`/instances/${projectId}/certificates/${id}`, { method: "PATCH", body: JSON.stringify({ consumers }) }),
   retryProjectCertificate: (projectId: number, id: number) =>
-    request<{ ok: boolean }>(`/projects/${projectId}/certificates/${id}/retry`, { method: "POST" }),
+    request<{ ok: boolean }>(`/instances/${projectId}/certificates/${id}/retry`, { method: "POST" }),
   removeProjectCertificate: (projectId: number, id: number) =>
-    request<{ ok: boolean }>(`/projects/${projectId}/certificates/${id}`, { method: "DELETE" }),
-  deleteProject: (id: number) => request<void>(`/projects/${id}`, { method: "DELETE" }),
-  pauseProject: (id: number) => request<Project>(`/projects/${id}/pause`, { method: "POST" }),
-  resumeProject: (id: number) => request<Project>(`/projects/${id}/resume`, { method: "POST" }),
-  favoriteProject: (id: number) => request<Project>(`/projects/${id}/favorite`, { method: "POST" }),
-  unfavoriteProject: (id: number) => request<Project>(`/projects/${id}/unfavorite`, { method: "POST" }),
+    request<{ ok: boolean }>(`/instances/${projectId}/certificates/${id}`, { method: "DELETE" }),
+  /** Permanently deletes the project and every instance it has. */
+  deleteProject: (projectId: number) => request<void>(`/projects/${projectId}`, { method: "DELETE" }),
+  pauseProject: (id: number) => request<Instance>(`/instances/${id}/pause`, { method: "POST" }),
+  resumeProject: (id: number) => request<Instance>(`/instances/${id}/resume`, { method: "POST" }),
+  favoriteProject: (projectId: number) => request<ProjectView>(`/projects/${projectId}/favorite`, { method: "POST" }),
+  unfavoriteProject: (projectId: number) => request<ProjectView>(`/projects/${projectId}/unfavorite`, { method: "POST" }),
   setDeployTrigger: (id: number, trigger: DeployTrigger) =>
-    request<DeployTriggerResult>(`/projects/${id}/deploy-trigger`, { method: "PUT", body: JSON.stringify({ trigger }) }),
-  getProjectWebhook: (id: number) => request<ProjectWebhookInfo>(`/projects/${id}/webhook`),
-  pingProjectWebhook: (id: number) => request<{ ok: boolean }>(`/projects/${id}/webhook/ping`, { method: "POST" }),
-  reinstallProjectWebhook: (id: number) => request<DeployTriggerResult>(`/projects/${id}/webhook/reinstall`, { method: "POST" }),
-  checkProject: (id: number) => request<Project>(`/projects/${id}/check`, { method: "POST" }),
+    request<DeployTriggerResult>(`/instances/${id}/deploy-trigger`, { method: "PUT", body: JSON.stringify({ trigger }) }),
+  getProjectWebhook: (id: number) => request<ProjectWebhookInfo>(`/instances/${id}/webhook`),
+  pingProjectWebhook: (id: number) => request<{ ok: boolean }>(`/instances/${id}/webhook/ping`, { method: "POST" }),
+  reinstallProjectWebhook: (id: number) => request<DeployTriggerResult>(`/instances/${id}/webhook/reinstall`, { method: "POST" }),
+  checkProject: (id: number) => request<Instance>(`/instances/${id}/check`, { method: "POST" }),
   listProjectEnvFiles: (projectId: number) =>
-    request<ProjectEnvFile[]>(`/projects/${projectId}/env-files`),
+    request<ProjectEnvFile[]>(`/instances/${projectId}/env-files`),
   createProjectEnvFile: (projectId: number, data: Pick<ProjectEnvFile, "relativePath" | "variables">) =>
-    request<ProjectEnvFile>(`/projects/${projectId}/env-files`, {
+    request<ProjectEnvFile>(`/instances/${projectId}/env-files`, {
       method: "POST",
       body: JSON.stringify(data),
     }),
   updateProjectEnvFile: (projectId: number, envId: number, data: Pick<ProjectEnvFile, "relativePath" | "variables">) =>
-    request<ProjectEnvFile>(`/projects/${projectId}/env-files/${envId}`, {
+    request<ProjectEnvFile>(`/instances/${projectId}/env-files/${envId}`, {
       method: "PUT",
       body: JSON.stringify(data),
     }),
   deleteProjectEnvFile: (projectId: number, envId: number) =>
-    request<void>(`/projects/${projectId}/env-files/${envId}`, { method: "DELETE" }),
+    request<void>(`/instances/${projectId}/env-files/${envId}`, { method: "DELETE" }),
   buildProject: (projectId: number) =>
-    requestActionStart(`/projects/${projectId}/build`),
+    requestActionStart(`/instances/${projectId}/build`),
   pullProject: (projectId: number, branch?: string | null) =>
-    requestActionStart(`/projects/${projectId}/pull`, branch
+    requestActionStart(`/instances/${projectId}/pull`, branch
       ? { method: "POST", body: JSON.stringify({ branch }) }
       : undefined),
   composeProject: (projectId: number) =>
-    requestActionStart(`/projects/${projectId}/compose`),
+    requestActionStart(`/instances/${projectId}/compose`),
   recreateProject: (projectId: number) =>
-    requestActionStart(`/projects/${projectId}/recreate`),
+    requestActionStart(`/instances/${projectId}/recreate`),
   forceRebuildProject: (projectId: number) =>
-    requestActionStart(`/projects/${projectId}/force-rebuild`),
+    requestActionStart(`/instances/${projectId}/force-rebuild`),
   redeployProjectContainer: (projectId: number, service: string) =>
-    requestActionStart(`/projects/${projectId}/containers/${encodeURIComponent(service)}/redeploy`),
+    requestActionStart(`/instances/${projectId}/containers/${encodeURIComponent(service)}/redeploy`),
   dropProjectServiceVolumes: (projectId: number, service: string) =>
-    requestActionStart(`/projects/${projectId}/containers/${encodeURIComponent(service)}/drop-volumes`),
+    requestActionStart(`/instances/${projectId}/containers/${encodeURIComponent(service)}/drop-volumes`),
   deployProject: (projectId: number, branch?: string | null) =>
-    requestActionStart(`/projects/${projectId}/deploy`, branch
+    requestActionStart(`/instances/${projectId}/deploy`, branch
       ? { method: "POST", body: JSON.stringify({ branch }) }
       : undefined),
   stopProject: (projectId: number) =>
-    requestActionStart(`/projects/${projectId}/stop`),
+    requestActionStart(`/instances/${projectId}/stop`),
   stopAndPurgeProject: (projectId: number) =>
-    requestActionStart(`/projects/${projectId}/stop-purge`),
+    requestActionStart(`/instances/${projectId}/stop-purge`),
   setProjectComposeFile: (projectId: number, composeFile: string) =>
-    request<Project>(`/projects/${projectId}/compose-file`, {
+    request<Instance>(`/instances/${projectId}/compose-file`, {
       method: "PATCH",
       body: JSON.stringify({ composeFile }),
     }),
   getProjectComposeFileContent: (projectId: number) =>
-    request<ComposeFileContent>(`/projects/${projectId}/compose-file/content`),
+    request<ComposeFileContent>(`/instances/${projectId}/compose-file/content`),
   /** `deploy: false` only stages and validates the files; nothing is started. */
   uploadProjectCompose: (projectId: number, composeFile: File, supportFiles: { file: File; path: string }[], opts: { deploy?: boolean } = {}) => {
     const formData = new FormData();
@@ -512,10 +531,10 @@ export const api = {
     for (const { file } of supportFiles) formData.append("files", file);
     formData.append("paths", JSON.stringify(supportFiles.map((f) => f.path)));
     if (opts.deploy === false) formData.append("deploy", "false");
-    return requestActionStartMultipart(`/projects/${projectId}/upload`, formData);
+    return requestActionStartMultipart(`/instances/${projectId}/upload`, formData);
   },
   getProjectActions: (projectId: number) =>
-    request<ProjectActionsSnapshot>(`/projects/${projectId}/actions`),
+    request<ProjectActionsSnapshot>(`/instances/${projectId}/actions`),
   listRunningActions: () => request<ActionSummary[]>("/actions/running"),
   getAction: (id: string, signal?: AbortSignal) => request<ActionSummary>(`/actions/${encodeURIComponent(id)}`, { signal }),
   getActionLog: async (id: string, signal?: AbortSignal): Promise<string> => {
@@ -523,26 +542,22 @@ export const api = {
     return res.ok ? res.text() : "";
   },
   clearProjectActionLogs: (projectId: number) =>
-    request<{ deleted: number }>(`/projects/${projectId}/action-logs`, { method: "DELETE" }),
+    request<{ deleted: number }>(`/instances/${projectId}/action-logs`, { method: "DELETE" }),
   cancelProjectAction: (projectId: number, actionId: string) =>
-    request<{ ok: boolean }>(`/projects/${projectId}/actions/cancel`, { method: "POST", body: JSON.stringify({ actionId }) }),
-  listBranchDeployments: (projectId: number) =>
-    request<(Project & { domains: ProjectDomain[] })[]>(`/projects/${projectId}/branch-deployments`),
-  createBranchDeployment: (projectId: number, input: { branch: string; env: "shared" | "separate"; commentOnPullRequest: boolean }) =>
-    request<Project & { domains: ProjectDomain[] }>(`/projects/${projectId}/branch-deployments`, { method: "POST", body: JSON.stringify(input) }),
-  /** Cached branch list (kept fresh by the GitHub poller); `refresh` forces a live GitHub fetch. */
+    request<{ ok: boolean }>(`/instances/${projectId}/actions/cancel`, { method: "POST", body: JSON.stringify({ actionId }) }),
+  /** Cached branch list of the repository an instance deploys from (kept fresh by the GitHub poller); `refresh` forces a live GitHub fetch. */
   getProjectBranches: (projectId: number, refresh = false) =>
-    request<ProjectBranchesResult>(`/projects/${projectId}/branches${refresh ? "?refresh=1" : ""}`),
+    request<ProjectBranchesResult>(`/instances/${projectId}/branches${refresh ? "?refresh=1" : ""}`),
   issueProjectDomainSsl: (projectId: number, domainId: number) =>
-    requestActionStart(`/projects/${projectId}/domains/${domainId}/ssl/issue`),
+    requestActionStart(`/instances/${projectId}/domains/${domainId}/ssl/issue`),
   /** What a deploy would change (commits since the running revision, Compose diff). */
   getDeployPreview: (projectId: number, branch?: string | null) =>
-    request<RevisionPreview>(`/projects/${projectId}/deploy-preview${branch ? `?branch=${encodeURIComponent(branch)}` : ""}`),
+    request<RevisionPreview>(`/instances/${projectId}/deploy-preview${branch ? `?branch=${encodeURIComponent(branch)}` : ""}`),
   /** What a rollback would change; no `deploymentId` previews the default target. */
   getRollbackPreview: (projectId: number, deploymentId?: number) =>
-    request<RevisionPreview>(`/projects/${projectId}/rollback-preview${deploymentId ? `?deploymentId=${deploymentId}` : ""}`),
+    request<RevisionPreview>(`/instances/${projectId}/rollback-preview${deploymentId ? `?deploymentId=${deploymentId}` : ""}`),
   getProjectDeploys: (projectId: number) =>
-    request<ProjectDeploy[]>(`/projects/${projectId}/deploys`),
+    request<ProjectDeploy[]>(`/instances/${projectId}/deploys`),
   listApiTokens: () => request<ApiToken[]>("/api-tokens"),
   listMcpTools: () => request<{ tools: McpToolInfo[] }>("/api-tokens/tools"),
   createApiToken: (name: string, expiresInDays: number | null, scope: "read" | "write" | "status" = "read", projectGroup: string | null = null, logs = false, actionLogs = false, dns?: { dnsReadConfirmed: boolean; dnsWriteConfirmed: boolean }) =>
@@ -557,16 +572,16 @@ export const api = {
   getStatusStream: () => request<StatusStreamInfo>("/status-stream"),
   setStatusStream: (enabled: boolean) => request<StatusStreamInfo>("/status-stream", { method: "PUT", body: JSON.stringify({ enabled }) }),
   getProjectDeploymentRevisions: (projectId: number) =>
-    request<ProjectDeploymentRevision[]>(`/projects/${projectId}/deployments`),
+    request<ProjectDeploymentRevision[]>(`/instances/${projectId}/deployments`),
   /** Without `deploymentId`, the server picks the newest earlier revision not rolled back from. */
   rollbackProject: (projectId: number, deploymentId?: number) =>
-    requestActionStart(`/projects/${projectId}/rollback`, deploymentId
+    requestActionStart(`/instances/${projectId}/rollback`, deploymentId
       ? { method: "POST", body: JSON.stringify({ deploymentId }) }
       : undefined),
   getProjectLogs: (projectId: number, tail: number, service?: string) => {
     const params = new URLSearchParams({ tail: String(tail) });
     if (service) params.set("service", service);
-    return request<{ ok: boolean; output: string }>(`/projects/${projectId}/logs?${params}`);
+    return request<{ ok: boolean; output: string }>(`/instances/${projectId}/logs?${params}`);
   },
 
   // Credentials
@@ -598,7 +613,7 @@ export const api = {
   rotateGithubCredentials: (input: { privateKey?: string; webhookSecret?: string }) =>
     request<{ privateKey: boolean; webhookSecret: boolean }>("/github-app/credentials", { method: "PUT", body: JSON.stringify(input) }),
   setProjectGithubDeployOn: (projectId: number, mode: "push" | "ci" | "release") =>
-    request<{ githubDeployOn: "push" | "ci" | "release" }>(`/projects/${projectId}/github-deploy-on`, { method: "PUT", body: JSON.stringify({ mode }) }),
+    request<{ githubDeployOn: "push" | "ci" | "release" }>(`/instances/${projectId}/github-deploy-on`, { method: "PUT", body: JSON.stringify({ mode }) }),
   scanGithubInstallation: (installationId: number) =>
     request<{ entries: GithubScanEntry[]; truncated: boolean; warning: string }>("/github-app/import/scan", { method: "POST", body: JSON.stringify({ installationId }) }),
   importGithubRepositories: (installationId: number, repositoryIds: number[]) =>
@@ -614,7 +629,7 @@ export const api = {
   setProjectGithubAuth: (projectId: number, input: { mode: "app" | "token"; installationId?: number; repositoryId?: number }) =>
     request<{ githubAuthMode: "app" | null; githubInstallationId?: number; githubRepositoryId?: number }>(`/projects/${projectId}/github-auth`, { method: "PUT", body: JSON.stringify(input) }),
   renameProjectHostname: (projectId: number, domainId: number, input: { domain?: string; managedDomainId?: number; label?: string; canonical?: "apex" | "www"; allowHttp: boolean }) =>
-    requestActionStart(`/projects/${projectId}/domains/${domainId}/rename`, { method: "POST", body: JSON.stringify({ ...input, background: true }) }),
+    requestActionStart(`/instances/${projectId}/domains/${domainId}/rename`, { method: "POST", body: JSON.stringify({ ...input, background: true }) }),
   getManagedDomains: () => request<{ domains: ManagedDomain[] }>("/domains"),
   getHostnames: () => request<{ hostnames: HostnameOverview[] }>("/domains/hostnames"),
   addManagedDomain: (name: string, isDefault = false) =>
@@ -623,7 +638,7 @@ export const api = {
     request<{ domains: ManagedDomain[] }>(`/domains/${id}`, { method: "PATCH", body: JSON.stringify({ isDefault: true }) }),
   removeManagedDomain: (id: number) => request<{ domains: ManagedDomain[] }>(`/domains/${id}`, { method: "DELETE" }),
   addManagedProjectDomain: (projectId: number, input: { managedDomainId: number; label: string; canonical?: "apex" | "www"; service: string; containerPort: number; allowHttp?: boolean }) =>
-    request<ProjectDomain & { sslActionId?: string }>(`/projects/${projectId}/domains`, { method: "POST", body: JSON.stringify(input) }),
+    request<ProjectDomain & { sslActionId?: string }>(`/instances/${projectId}/domains`, { method: "POST", body: JSON.stringify(input) }),
   getGithubSettings: () => request<GithubSettings>("/github-app"),
   startGithubManifest: (input: { modules: string[]; owner: string; isPublic: boolean }) =>
     request<GithubManifestStart>("/github-app/manifest/start", { method: "POST", body: JSON.stringify(input) }),
@@ -633,8 +648,8 @@ export const api = {
     request<{ repositories: number }>(`/github-app/installations/${installationId}/refresh`, { method: "POST" }),
   forgetGithubApp: () => request<void>("/github-app", { method: "DELETE" }),
   setProjectIngressIsolation: (projectId: number, enabled: boolean, retryCleanup = false) =>
-    request<IngressIsolationResult>(`/projects/${projectId}/ingress-isolation`, { method: "PUT", body: JSON.stringify({ enabled, retryCleanup }) }),
-  getProjectIngressHealth: (projectId: number) => request<IngressHealth>(`/projects/${projectId}/ingress-health`),
+    request<IngressIsolationResult>(`/instances/${projectId}/ingress-isolation`, { method: "PUT", body: JSON.stringify({ enabled, retryCleanup }) }),
+  getProjectIngressHealth: (projectId: number) => request<IngressHealth>(`/instances/${projectId}/ingress-health`),
   getNetworkHeadroom: () => request<NetworkHeadroom>("/system/network-headroom"),
   getNetworks: () => request<NetworkOverview>("/system/networks"),
   removeNetworks: (names: string[], expectedNetworkIds?: string[]) =>
@@ -644,9 +659,9 @@ export const api = {
     request<{ state: PowerState; preflight: PowerPreflight }>("/system/power/reboot", { method: "POST", body: JSON.stringify(input) }),
   cancelHostReboot: () => request<{ state: PowerState }>("/system/power/cancel", { method: "POST" }),
   getProjectEnforcement: () => request<{ projects: ProjectEnforcement[] }>("/system/project-enforcement"),
-  getProjectNetworkGroup: (projectId: number) => request<NetworkGroupView>(`/projects/${projectId}/network-group`),
+  getProjectNetworkGroup: (projectId: number) => request<NetworkGroupView>(`/instances/${projectId}/network-group`),
   setProjectNetworkGroup: (projectId: number, group: string, services: string[]) =>
-    request<NetworkGroupView>(`/projects/${projectId}/network-group`, { method: "PUT", body: JSON.stringify({ group, services }) }),
+    request<NetworkGroupView>(`/instances/${projectId}/network-group`, { method: "PUT", body: JSON.stringify({ group, services }) }),
   setProjectHardening: (projectId: number, enabled: boolean) =>
     request<{ hardenedDefaults: boolean }>(`/projects/${projectId}/hardening`, { method: "PUT", body: JSON.stringify({ enabled }) }),
   getDockerStorageThresholds: () => request<DockerStorageThresholds>("/system/docker/storage-thresholds"),
@@ -729,11 +744,11 @@ export const api = {
 
   // Project resource usage (per docker compose stack)
   getProjectResources: (projectId: number, hours?: number) =>
-    request<ProjectResourceData>(`/projects/${projectId}/resources${buildQuery({ hours: hours ?? "" })}`),
+    request<ProjectResourceData>(`/instances/${projectId}/resources${buildQuery({ hours: hours ?? "" })}`),
   getProjectResourcesSummary: (hours?: number) =>
-    request<ProjectResourceSummary>(`/projects/resources-summary${buildQuery({ hours: hours ?? "" })}`),
+    request<ProjectResourceSummary>(`/instances/resources-summary${buildQuery({ hours: hours ?? "" })}`),
   getProjectResourcesTimeseries: (params: { hours?: number; metric: ResourceMetric; projectIds?: number[] }) =>
-    request<ProjectResourcesTimeseries>(`/projects/resources-timeseries${buildQuery({
+    request<ProjectResourcesTimeseries>(`/instances/resources-timeseries${buildQuery({
       hours: params.hours ?? "",
       metric: params.metric,
       projectIds: params.projectIds && params.projectIds.length > 0 ? params.projectIds.join(",") : "",

@@ -17,7 +17,7 @@ interface ActionRow {
   id: string;
   key: string;
   kind: string;
-  project_id: number | null;
+  instance_id: number | null;
   status: string;
   triggered_by: string;
   commit_sha: string | null;
@@ -38,7 +38,7 @@ router.get("/:id", requireAuth, (req: Request<{ id: string }>, res: Response): v
     id: row.id,
     key: row.key,
     kind: row.kind,
-    projectId: row.project_id ?? undefined,
+    projectId: row.instance_id ?? undefined,
     meta: { triggeredBy: row.triggered_by, commitSha: row.commit_sha, branch: row.branch },
     status: row.status === "success" ? "success" : row.status === "running" ? "running" : "failed",
     ok: row.status === "success" ? true : row.status === "running" ? null : false,

@@ -5,14 +5,14 @@ import { ExpandableCard } from "../../components/ExpandableCard";
 import { Switch } from "../../components/ui/switch";
 import { Button } from "../../components/ui/button";
 import { api } from "../../api/client";
-import type { IngressIsolationResult, Project } from "../../api/types";
+import type { IngressIsolationResult, Instance } from "../../api/types";
 import { notify } from "../../lib/notify";
 import styles from "../ProjectDetails.module.scss";
 
 /** Per-project switch for a network of the project's own. The change is made while the request waits: nginx's
  *  config only changes after the new route has been seen working from inside nginx, and everything is put back
  *  if it cannot be, so the steps that were taken are shown either way. */
-export function IsolationCard({ project, setProject }: { project: Project; setProject: (next: Project) => void }) {
+export function IsolationCard({ project, setProject }: { project: Instance; setProject: (next: Instance) => void }) {
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<IngressIsolationResult | null>(null);
   const queryClient = useQueryClient();

@@ -1,3 +1,4 @@
+import { INSTANCE_NAMES_SQL } from "../projects/types";
 import type Database from "better-sqlite3";
 import { z } from "zod";
 
@@ -48,13 +49,13 @@ export type ProjectBackupSettingsInput = z.infer<typeof projectBackupSettingsInp
 interface Row { copy_mode: CopyMode; dump_service: string | null; dump_command: string | null }
 
 export function projectBackupSettings(db: Database.Database, projectId: number): ProjectBackupSettings {
-  const row = db.prepare("SELECT copy_mode, dump_service, dump_command FROM project_backup_copy_modes WHERE project_id = ?").get(projectId) as Row | undefined;
+  const row = db.prepare("SELECT copy_mode, dump_service, dump_command FROM project_backup_copy_modes WHERE instance_id = ?").get(projectId) as Row | undefined;
   if (!row || !COPY_MODES.includes(row.copy_mode)) return { copyMode: DEFAULT_COPY_MODE, dumpService: null, dumpCommand: null };
   return { copyMode: row.copy_mode, dumpService: row.dump_service, dumpCommand: row.dump_command };
 }
 
 export function listProjectBackupSettings(db: Database.Database): ProjectBackupSettingsView[] {
-  const projects = db.prepare("SELECT id, name FROM projects ORDER BY name COLLATE NOCASE, id").all() as { id: number; name: string }[];
+  const projects = db.prepare(`${INSTANCE_NAMES_SQL} ORDER BY name COLLATE NOCASE, id`).all() as { id: number; name: string }[];
   return projects.map((project) => ({ projectId: project.id, projectName: project.name, ...projectBackupSettings(db, project.id) }));
 }
 
@@ -65,10 +66,10 @@ export function parseProjectBackupSettings(body: unknown): ProjectBackupSettings
 }
 
 export function saveProjectBackupSettings(db: Database.Database, projectId: number, input: ProjectBackupSettingsInput, at: Date = new Date()): ProjectBackupSettingsView {
-  const project = db.prepare("SELECT id, name FROM projects WHERE id = ?").get(projectId) as { id: number; name: string } | undefined;
-  if (!project) throw new ProjectBackupSettingsError(404, "The project does not exist.");
-  db.prepare(`INSERT INTO project_backup_copy_modes (project_id, copy_mode, dump_service, dump_command, updated_at) VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(project_id) DO UPDATE SET copy_mode = excluded.copy_mode, dump_service = excluded.dump_service, dump_command = excluded.dump_command, updated_at = excluded.updated_at`)
+  const project = db.prepare(`${INSTANCE_NAMES_SQL} WHERE i.id = ?`).get(projectId) as { id: number; name: string } | undefined;
+  if (!project) throw new ProjectBackupSettingsError(404, "The instance does not exist.");
+  db.prepare(`INSERT INTO project_backup_copy_modes (instance_id, copy_mode, dump_service, dump_command, updated_at) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(instance_id) DO UPDATE SET copy_mode = excluded.copy_mode, dump_service = excluded.dump_service, dump_command = excluded.dump_command, updated_at = excluded.updated_at`)
     .run(projectId, input.copyMode, input.dumpService || null, input.dumpCommand || null, at.toISOString());
   return { projectId: project.id, projectName: project.name, ...projectBackupSettings(db, projectId) };
 }

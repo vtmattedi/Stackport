@@ -1,3 +1,4 @@
+import { INSTANCE_DISPLAY_NAME_SQL } from "../../projects/types";
 import { getDatabase } from "../../../config/database";
 
 /**
@@ -27,10 +28,10 @@ interface EnforcementRow {
   hardened_defaults: number;
 }
 
-/** Every project with its three flags, unprotected ones first. */
+/** Every instance with its three flags (two are the project's policy), unprotected ones first. */
 export function listProjectEnforcement(): ProjectEnforcement[] {
   const rows = getDatabase()
-    .prepare("SELECT id, name, compose_policy_enforced, volumes_managed, hardened_defaults FROM projects ORDER BY name COLLATE NOCASE")
+    .prepare(`SELECT i.id AS id, ${INSTANCE_DISPLAY_NAME_SQL} AS name, p.compose_policy_enforced, i.volumes_managed, p.hardened_defaults FROM project_instances i JOIN projects p ON p.id = i.project_id ORDER BY name COLLATE NOCASE`)
     .all() as EnforcementRow[];
   const projects = rows.map((row) => ({
     id: row.id,

@@ -4,7 +4,8 @@ import type { AddressInfo } from "net";
 import type { Server } from "http";
 import app from "../src/app";
 import { initializeDatabase, getDatabase } from "../src/config/database";
-import { createProject, getProjectOrThrow } from "../src/modules/projects/operations";
+import { requireInstance as getProjectOrThrow } from "../src/modules/projects/operations";
+import { createProject } from "./helpers/instances";
 import { issueAuthToken } from "../src/modules/identity/sessions";
 import { getNetworkGroup, listNetworkGroupPeers, setNetworkGroup } from "../src/modules/projects/networkGroups";
 import { groupAlias, groupNetworkName, isServiceName, normalizeNetworkGroup } from "../src/shared/networkGroups";
@@ -14,7 +15,7 @@ let server: Server; let base: string; let token: string;
 before(async () => {
   initializeDatabase(); token = issueAuthToken("admin"); server = app.listen(0);
   await new Promise<void>((resolve) => server.once("listening", resolve));
-  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/projects`;
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/instances`;
 });
 after(() => { server.close(); });
 
@@ -42,14 +43,14 @@ test("membership: stored per project, services cleared with the group, separate 
   assert.deepEqual(listNetworkGroupPeers("team", a.id), [{ projectId: b.id, name: "ng-b", services: ["cache"] }]);
   setNetworkGroup(a.id, null, ["db"]);
   assert.deepEqual(getNetworkGroup(a.id), { group: null, services: [] });
-  assert.equal((getDatabase().prepare("SELECT COUNT(*) AS n FROM network_group_services WHERE project_id = ?").get(a.id) as { n: number }).n, 0);
+  assert.equal((getDatabase().prepare("SELECT COUNT(*) AS n FROM network_group_services WHERE instance_id = ?").get(a.id) as { n: number }).n, 0);
 });
 
 test("membership: deleting the project removes its services", () => {
   const p = createProject({ name: "ng-gone", sourceType: "upload" });
   setNetworkGroup(p.id, "team", ["db"]);
   getDatabase().prepare("DELETE FROM projects WHERE id = ?").run(p.id);
-  assert.equal((getDatabase().prepare("SELECT COUNT(*) AS n FROM network_group_services WHERE project_id = ?").get(p.id) as { n: number }).n, 0);
+  assert.equal((getDatabase().prepare("SELECT COUNT(*) AS n FROM network_group_services WHERE instance_id = ?").get(p.id) as { n: number }).n, 0);
 });
 
 /** A Docker with a few containers and the networks they are on; records what was asked of it. */

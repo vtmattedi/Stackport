@@ -61,7 +61,7 @@ export function setHardeningDefaults(values: unknown): HardeningDefaults {
 }
 
 export function isHardeningEnabled(projectId: number): boolean {
-  const row = getDatabase().prepare("SELECT hardened_defaults AS enabled FROM projects WHERE id = ?").get(projectId) as { enabled: number } | undefined;
+  const row = getDatabase().prepare("SELECT p.hardened_defaults AS enabled FROM project_instances i JOIN projects p ON p.id = i.project_id WHERE i.id = ?").get(projectId) as { enabled: number } | undefined;
   return row?.enabled !== 0;
 }
 

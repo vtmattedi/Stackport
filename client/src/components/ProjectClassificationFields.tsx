@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Plus, X } from "lucide-react";
-import type { Project } from "../api/types";
+import type { Instance } from "../api/types";
 import {
   classificationLabelError, MAX_CLASSIFICATION_TAGS, splitTags, type ClassificationDraft,
 } from "../lib/projectClassification";
@@ -173,10 +173,12 @@ export function TagEditor({ value, onChange, options, disabled, label = "Tags", 
   </Field>;
 }
 
-export function ProjectClassificationFields({ value, onChange, projects, disabled }: {
+export function ProjectClassificationFields({ value, onChange, projects, disabled, hideEnvironment }: {
+  /** The environment belongs to an instance, so project-level forms leave it out. */
+  hideEnvironment?: boolean;
   value: ClassificationDraft;
   onChange: (value: ClassificationDraft) => void;
-  projects: readonly Pick<Project, "classification">[];
+  projects: readonly Pick<Instance, "classification">[];
   disabled?: boolean;
 }) {
   function options(labels: string[]) {
@@ -187,23 +189,24 @@ export function ProjectClassificationFields({ value, onChange, projects, disable
   const tags = options(projects.flatMap((project) => project.classification?.tags ?? []));
   return <div className="grid min-w-0 gap-3 sm:grid-cols-2">
     <LabelCombobox label="Purpose" options={purposes} value={value.purpose} disabled={disabled} onChange={(purpose) => onChange({ ...value, purpose })} />
-    <LabelCombobox label="Environment" options={environments} value={value.environment} disabled={disabled} onChange={(environment) => onChange({ ...value, environment })} />
+    {!hideEnvironment && <LabelCombobox label="Environment" options={environments} value={value.environment} disabled={disabled} onChange={(environment) => onChange({ ...value, environment })} />}
     <div className="min-w-0 sm:col-span-2">
       <TagEditor options={tags} value={value.tags} disabled={disabled} onChange={(tags) => onChange({ ...value, tags })} />
     </div>
   </div>;
 }
 
-export function ProjectOrganizationFields({ group, onGroupChange, classification, onClassificationChange, projects, disabled }: {
+export function ProjectOrganizationFields({ group, onGroupChange, classification, onClassificationChange, projects, disabled, hideEnvironment }: {
+  hideEnvironment?: boolean;
   group: string;
   onGroupChange: (group: string) => void;
   classification: ClassificationDraft;
   onClassificationChange: (value: ClassificationDraft) => void;
-  projects: Project[];
+  projects: readonly Pick<Instance, "classification" | "groupName">[];
   disabled?: boolean;
 }) {
   return <div className="grid min-w-0 gap-4">
     <ProjectGroupField value={group} onValueChange={onGroupChange} projects={projects} disabled={disabled} />
-    <ProjectClassificationFields value={classification} onChange={onClassificationChange} projects={projects} disabled={disabled} />
+    <ProjectClassificationFields value={classification} onChange={onClassificationChange} projects={projects} disabled={disabled} hideEnvironment={hideEnvironment} />
   </div>;
 }

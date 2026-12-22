@@ -3,14 +3,8 @@ import * as fs from "fs/promises";
 import * as path from "path";
 import { randomUUID } from "crypto";
 import { getDatabase } from "../../config/database";
-import {
-  composeProject,
-  deployRoot,
-  getProjectById,
-  projectRepoDir,
-  validateComposeDir,
-  type DeployResult,
-} from "./operations";
+import { composeProject, deployRoot, projectRepoDir, validateComposeDir, type DeployResult } from "./operations";
+import { getInstance } from "../projects/instances";
 import { normalizeRelativePath, resolveContainedPath } from "../../shared/safePath";
 import { emitProjectDeploy } from "../../application/realtime";
 import { loadYamlDoc } from "./compose/yaml";
@@ -61,7 +55,7 @@ export async function stageAndApplyUpload(
   supportFiles: UploadFileInput[],
   options: { deploy?: boolean } = {}
 ): Promise<DeployResult> {
-  const project = getProjectById(projectId);
+  const project = getInstance(projectId);
   if (!project) return failure(projectId, "", "Project not found");
   if (project.sourceType !== "upload") return failure(projectId, "", "Project is not configured for manual upload");
 
@@ -120,7 +114,7 @@ export async function stageAndApplyUpload(
     return failure(projectId, repoPath, `Failed to apply uploaded files: ${err instanceof Error ? err.message : String(err)}`);
   }
 
-  getDatabase().prepare("UPDATE projects SET compose_file = ?, available_compose_files = ?, updated_at = ? WHERE id = ?")
+  getDatabase().prepare("UPDATE project_instances SET compose_file = ?, available_compose_files = ?, updated_at = ? WHERE id = ?")
     .run(composeBasename, JSON.stringify([composeBasename]), new Date().toISOString(), projectId);
 
   // No `done: true` here — the compose stage below emits its own final

@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { GitBranch, RefreshCw } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api } from "../../api/client";
-import type { GithubDelivery, Project } from "../../api/types";
+import type { GithubDelivery, Instance } from "../../api/types";
 import { AppSelect } from "../../components/AppSelect";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { Alert, AlertDescription } from "../../components/ui/alert";
@@ -43,7 +43,7 @@ function replayEffect(delivery: GithubDelivery) {
   }
 }
 
-function RepoWebhookDeliveries({ project }: { project: Project }) {
+function RepoWebhookDeliveries({ project }: { project: Instance }) {
   const query = useQuery({
     queryKey: ["project", project.id, "webhook"],
     queryFn: () => api.getProjectWebhook(project.id),
@@ -74,13 +74,13 @@ function RepoWebhookDeliveries({ project }: { project: Project }) {
   );
 }
 
-export function GithubDeliveriesSection({ project }: { project?: Project }) {
+export function GithubDeliveriesSection({ project }: { project?: Instance }) {
   if (project?.sourceType === "upload") return <section className="card"><Hint>Uploaded projects have no GitHub deliveries.</Hint></section>;
   if (project && project.githubAuthMode !== "app") return <RepoWebhookDeliveries project={project} />;
   return <AppDeliveries project={project} />;
 }
 
-function AppDeliveries({ project }: { project?: Project }) {
+function AppDeliveries({ project }: { project?: Instance }) {
   const confirm = useConfirm();
   const cache = useQueryClient();
   const settings = useQuery({ queryKey: ["github-app", "settings"], queryFn: api.getGithubSettings });

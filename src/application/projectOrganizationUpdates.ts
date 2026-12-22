@@ -1,20 +1,17 @@
 import { getDatabase } from "../config/database";
-import { rowToProject, type ProjectRow } from "../modules/projects/types";
+import { getInstance } from "../modules/projects/instances";
 import { statusHub } from "../modules/status/hub";
 import { emitProjectDataUpdate, emitProjectInventoryChanged } from "./realtime";
 
-/** Publish committed metadata, including inherited branch changes, using the existing dashboards' channels. */
+/** Publishes committed project metadata to every instance of each project, on the channels the dashboards already use. */
 export function publishProjectOrganization(projectIds: readonly number[], membershipChanged: ReadonlySet<number>): void {
-  const select = getDatabase().prepare("SELECT * FROM projects WHERE id = ? OR branch_parent_id = ?");
+  const select = getDatabase().prepare("SELECT i.id AS id, p.group_name AS group_name FROM project_instances i JOIN projects p ON p.id = i.project_id WHERE p.id = ?");
   const groups = new Map<number, string | null>();
-  const emitted = new Set<number>();
-  for (const id of projectIds) {
-    const rows = select.all(id, id) as ProjectRow[];
-    for (const row of rows) {
-      if (membershipChanged.has(id)) groups.set(row.id, row.group_name);
-      if (emitted.has(row.id)) continue;
-      emitted.add(row.id);
-      emitProjectDataUpdate(row.id, rowToProject(row));
+  for (const projectId of projectIds) {
+    for (const row of select.all(projectId) as { id: number; group_name: string | null }[]) {
+      if (membershipChanged.has(projectId)) groups.set(row.id, row.group_name);
+      const instance = getInstance(row.id);
+      if (instance) emitProjectDataUpdate(instance.id, instance);
     }
   }
   statusHub.organizationChanged(groups);

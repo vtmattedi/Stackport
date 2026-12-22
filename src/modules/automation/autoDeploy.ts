@@ -1,5 +1,6 @@
+import { getInstanceRow } from "../projects/instances";
 import { getDatabase } from "../../config/database";
-import { rowToProject, type ProjectRow } from "../projects/types";
+import { rowToInstance } from "../projects/types";
 import { deployProject } from "../deployments/operations";
 import { emitProjectDataUpdate } from "../../application/realtime";
 import { actionRegistry, projectRepoKey } from "../actions/registry";
@@ -21,13 +22,13 @@ export type AutoDeployOutcome = "started" | "queued";
 const pending = new Map<number, { commit: AutoDeployCommit; source: AutoDeploySource }>();
 
 function emitProject(projectId: number): void {
-  const row = getDatabase().prepare("SELECT * FROM projects WHERE id = ?").get(projectId) as ProjectRow | undefined;
-  if (row) emitProjectDataUpdate(projectId, rowToProject(row));
+  const row = getInstanceRow(projectId);
+  if (row) emitProjectDataUpdate(projectId, rowToInstance(row));
 }
 
 function recordCommit(projectId: number, commit: AutoDeployCommit): void {
   getDatabase().prepare(
-    "UPDATE projects SET last_commit_sha = ?, last_commit_message = ?, last_commit_author = ?, last_commit_at = ?, pending_deploy_sha = NULL WHERE id = ?"
+    "UPDATE project_instances SET last_commit_sha = ?, last_commit_message = ?, last_commit_author = ?, last_commit_at = ?, pending_deploy_sha = NULL WHERE id = ?"
   ).run(commit.sha, commit.commitMessage, commit.commitAuthor, commit.commitAt, projectId);
 }
 
@@ -58,7 +59,7 @@ export function requestAutoDeploy(projectId: number, commit: AutoDeployCommit, s
     return "started";
   }
   pending.set(projectId, { commit, source });
-  getDatabase().prepare("UPDATE projects SET pending_deploy_sha = ? WHERE id = ?").run(commit.sha, projectId);
+  getDatabase().prepare("UPDATE project_instances SET pending_deploy_sha = ? WHERE id = ?").run(commit.sha, projectId);
   emitProject(projectId);
   return "queued";
 }
@@ -66,7 +67,7 @@ export function requestAutoDeploy(projectId: number, commit: AutoDeployCommit, s
 /** Drops a queued deploy, e.g. when the project is paused or switched to manual. */
 export function clearPendingAutoDeploy(projectId: number): void {
   if (!pending.delete(projectId)) return;
-  getDatabase().prepare("UPDATE projects SET pending_deploy_sha = NULL WHERE id = ?").run(projectId);
+  getDatabase().prepare("UPDATE project_instances SET pending_deploy_sha = NULL WHERE id = ?").run(projectId);
 }
 
 actionRegistry.onFinish((record) => {
@@ -77,7 +78,7 @@ actionRegistry.onFinish((record) => {
   // Let the finishing action settle before starting the next one in the same slot.
   setImmediate(() => {
     if (pending.get(projectId) !== queued) return;
-    const row = getDatabase().prepare("SELECT paused, deploy_trigger FROM projects WHERE id = ?").get(projectId) as { paused: number; deploy_trigger: string } | undefined;
+    const row = getDatabase().prepare("SELECT paused, deploy_trigger FROM project_instances WHERE id = ?").get(projectId) as { paused: number; deploy_trigger: string } | undefined;
     if (!row || row.paused || row.deploy_trigger === "manual") {
       clearPendingAutoDeploy(projectId);
       emitProject(projectId);
@@ -91,5 +92,5 @@ actionRegistry.onFinish((record) => {
  *  deploy that will never start. The commit still differs from last_commit_sha, so
  *  the poller picks it up on its next pass. */
 export function resetPendingAutoDeploys(): void {
-  getDatabase().prepare("UPDATE projects SET pending_deploy_sha = NULL WHERE pending_deploy_sha IS NOT NULL").run();
+  getDatabase().prepare("UPDATE project_instances SET pending_deploy_sha = NULL WHERE pending_deploy_sha IS NOT NULL").run();
 }

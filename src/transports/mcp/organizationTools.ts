@@ -4,8 +4,8 @@ import { z } from "zod";
 import { updateOrganizationBatch } from "../../modules/projects/organizationBatch";
 import { classificationLabel, classificationTag, encodeClassification } from "../../modules/projects/classification";
 import { parseProjectGroupName, ProjectAdminError, updateProject } from "../../modules/projects/operations";
-import { getProjectById } from "../../modules/deployments/operations";
-import { emitProjectDataUpdate, emitProjectInventoryChanged } from "../../application/realtime";
+import { getProjectRecord } from "../../modules/projects/instances";
+import { emitProjectInventoryChanged } from "../../application/realtime";
 import { publishProjectOrganization } from "../../application/projectOrganizationUpdates";
 import type { ApiToken } from "../../modules/identity/apiTokens";
 import { auditLog } from "../../shared/logger";
@@ -22,12 +22,11 @@ const DESTRUCTIVE = { readOnlyHint: false, destructiveHint: true, idempotentHint
 export interface OrganizationChange {
   group?: string | null;
   purpose?: string | null;
-  environment?: string | null;
   addTags?: string[];
   removeTags?: string[];
 }
 
-interface Current { group: string | null; purpose: string | null; environment: string | null; tags: string[]; inheritsFrom: number | null; name: string }
+interface Current { group: string | null; purpose: string | null; tags: string[]; name: string }
 
 export interface OrganizationDeps {
   current(projectId: number): Current | null;
@@ -39,30 +38,26 @@ export interface OrganizationDeps {
 
 export function defaultOrganizationDeps(): OrganizationDeps {
   const current = (projectId: number): Current | null => {
-    const project = getProjectById(projectId);
+    const project = getProjectRecord(projectId);
     if (!project) return null;
-    return {
-      name: project.name, group: project.groupName, inheritsFrom: project.branchParentId ?? null,
-      purpose: project.classification?.purpose ?? null, environment: project.classification?.environment ?? null, tags: project.classification?.tags ?? [],
-    };
+    return { name: project.name, group: project.groupName, purpose: project.classification?.purpose ?? null, tags: project.classification?.tags ?? [] };
   };
   return {
     current,
     rename: (projectId, name) => {
-      const { project } = updateProject(projectId, { name });
-      emitProjectDataUpdate(project.id, project);
+      updateProject(projectId, { name });
+      publishProjectOrganization([projectId], new Set());
       emitProjectInventoryChanged();
     },
     apply: (projectId, change) => {
       const now = current(projectId);
       if (!now) throw new ProjectAdminError(404, "Project not found");
-      const classification = now.purpose || now.environment || now.tags.length ? { purpose: now.purpose, environment: now.environment, tags: now.tags } : null;
+      const classification = now.purpose || now.tags.length ? { purpose: now.purpose, environment: null, tags: now.tags } : null;
       const { updated } = updateOrganizationBatch({
         targets: [{ id: projectId, expected: { groupName: now.group, classification: classification && JSON.parse(encodeClassification(classification) ?? "null") } }],
         changes: {
           ...(change.group !== undefined ? { groupName: change.group } : {}),
           ...(change.purpose !== undefined ? { purpose: change.purpose } : {}),
-          ...(change.environment !== undefined ? { environment: change.environment } : {}),
           ...(change.addTags || change.removeTags ? { tags: { add: change.addTags, remove: change.removeTags } } : {}),
         },
       });
@@ -82,14 +77,13 @@ function data(payload: Record<string, unknown>): CallToolResult {
 }
 
 /** The values the project would have, from the current ones and the requested change (tags match case-insensitively). */
-export function plannedOrganization(now: Current, change: OrganizationChange): Pick<Current, "group" | "purpose" | "environment" | "tags"> {
+export function plannedOrganization(now: Current, change: OrganizationChange): Pick<Current, "group" | "purpose" | "tags"> {
   const tags = new Map(now.tags.map((tag) => [tag.toLowerCase(), tag]));
   for (const tag of change.addTags ?? []) if (!tags.has(tag.toLowerCase())) tags.set(tag.toLowerCase(), tag);
   for (const tag of change.removeTags ?? []) tags.delete(tag.toLowerCase());
   return {
     group: change.group === undefined ? now.group : change.group,
     purpose: change.purpose === undefined ? now.purpose : change.purpose,
-    environment: change.environment === undefined ? now.environment : change.environment,
     tags: [...tags.values()].sort(),
   };
 }
@@ -162,20 +156,19 @@ export function registerOrganizationTools(server: McpServer, token: ApiToken, de
   server.registerTool(
     tool,
     {
-      title: "Set project group, purpose, environment and tags (destructive)",
-      description: "DESTRUCTIVE (security-sensitive): changes how a project is grouped. The group scopes API tokens and OAuth grants, so moving a project changes who can act on it; purpose, environment and tags are labels for finding it. Set group, purpose or environment (empty string clears it), and add or remove tags (at most 20 per project, 64 characters each, no commas). Leave a field out to keep it. A branch deployment inherits from its primary project: change that one. A token limited to a project group cannot change groups. Two steps: the first call returns what would change and a confirmationId; call again with the same arguments and that id to apply it.",
+      title: "Set project group, purpose and tags (destructive)",
+      description: "DESTRUCTIVE (security-sensitive): changes how a project is grouped. The group scopes API tokens and OAuth grants, so moving a project changes who can act on it; purpose and tags are labels for finding it. An instance's environment is set with stackport_update_instance. Set group or purpose (empty string clears it), and add or remove tags (at most 20 per project, 64 characters each, no commas). Leave a field out to keep it. A token limited to a project group cannot change groups. Two steps: the first call returns what would change and a confirmationId; call again with the same arguments and that id to apply it.",
       inputSchema: {
         projectId: z.number().int().positive(),
         group: z.string().max(100).optional().describe("The project group. Empty to leave its group."),
         purpose: z.string().max(64).optional().describe("What the project is for, such as \"api\". Empty to clear."),
-        environment: z.string().max(64).optional().describe("Such as \"production\" or \"staging\". Empty to clear."),
         addTags: z.array(z.string().min(1).max(64)).max(20).optional(),
         removeTags: z.array(z.string().min(1).max(64)).max(20).optional(),
         confirmationId: z.string().uuid().optional(),
       },
       annotations: DESTRUCTIVE,
     },
-    async (input: { projectId: number; group?: string; purpose?: string; environment?: string; addTags?: string[]; removeTags?: string[]; confirmationId?: string }) => {
+    async (input: { projectId: number; group?: string; purpose?: string; addTags?: string[]; removeTags?: string[]; confirmationId?: string }) => {
       const { projectId, confirmationId } = input;
       const refuse = (reason: string, message: string): CallToolResult => {
         auditLog(actor, "mcp.write", tool, "fail", { tokenId: token.id, projectId, reason });
@@ -186,14 +179,12 @@ export function registerOrganizationTools(server: McpServer, token: ApiToken, de
       if (token.projectGroup !== null && now.group !== token.projectGroup) {
         return refuse("outside-group", `This token may only act on projects in the group "${token.projectGroup}". Project ${projectId} is not in it.`);
       }
-      if (now.inheritsFrom !== null) return refuse("branch", `Project ${projectId} is a branch deployment and inherits its organization from project ${now.inheritsFrom}. Change that one.`);
 
       let change: OrganizationChange;
       try {
         change = {
           ...(input.group !== undefined ? { group: parseProjectGroupName(input.group) } : {}),
           ...(input.purpose !== undefined ? { purpose: input.purpose.trim() === "" ? null : classificationLabel.parse(input.purpose) } : {}),
-          ...(input.environment !== undefined ? { environment: input.environment.trim() === "" ? null : classificationLabel.parse(input.environment) } : {}),
           ...(input.addTags ? { addTags: input.addTags.map((tag) => classificationTag.parse(tag)) } : {}),
           ...(input.removeTags ? { removeTags: input.removeTags.map((tag) => classificationTag.parse(tag)) } : {}),
         };
@@ -208,7 +199,6 @@ export function registerOrganizationTools(server: McpServer, token: ApiToken, de
       const changed = [
         ...(next.group !== now.group ? ["group"] : []),
         ...(next.purpose !== now.purpose ? ["purpose"] : []),
-        ...(next.environment !== now.environment ? ["environment"] : []),
         ...(next.tags.join("\n") !== [...now.tags].sort().join("\n") ? ["tags"] : []),
       ];
       if (changed.length === 0) return data({ done: true, projectId, unchanged: true, organization: next });
@@ -220,7 +210,7 @@ export function registerOrganizationTools(server: McpServer, token: ApiToken, de
         auditLog(actor, "mcp.write.preview", tool, "ok", { tokenId: token.id, projectId, fields: changed });
         return data({
           requiresConfirmation: true,
-          summary: `Change ${changed.join(", ")} of "${now.name}". Now: ${JSON.stringify({ group: now.group, purpose: now.purpose, environment: now.environment, tags: now.tags })}. After: ${JSON.stringify(next)}.${changed.includes("group") ? " The group scopes API tokens and OAuth grants limited to a group, so who can act on this project changes." : ""}`,
+          summary: `Change ${changed.join(", ")} of "${now.name}". Now: ${JSON.stringify({ group: now.group, purpose: now.purpose, tags: now.tags })}. After: ${JSON.stringify(next)}.${changed.includes("group") ? " The group scopes API tokens and OAuth grants limited to a group, so who can act on this project changes." : ""}`,
           confirmationId: id,
           expiresAt: new Date(expiresAt).toISOString(),
           next: `Nothing has changed. To proceed, call ${tool} again with the same arguments and this confirmationId.`,

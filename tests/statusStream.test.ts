@@ -9,7 +9,7 @@ import { collectStatus } from "../src/modules/status/collect";
 import type { SectionUpdate } from "../src/modules/status/hub";
 import { STATUS_SECTIONS, type StatusSnapshot } from "../src/modules/status/types";
 import { clientAddress, isSecureTransport, attachStatusStream, STREAM_PATH, type StatusStream } from "../src/transports/status/stream";
-import { createProject } from "../src/modules/projects/operations";
+import { createProject, legacyUpdate } from "./helpers/instances";
 
 before(() => { initializeDatabase(); });
 
@@ -319,8 +319,7 @@ test("repeated failures from one address lock it out, even for a valid token", a
 
 test("a snapshot is built field by field: a project's secrets and paths are not in it, and its name is cleaned", async () => {
   const project = createProject({ name: "bad\u0000name\u001b[31m", groupName: "grp", sourceType: "upload" });
-  getDatabase().prepare("UPDATE projects SET github_repo = ?, nginx_extra_config = ?, nginx_extra_blocks = ?, health_check_endpoint = ? WHERE id = ?")
-    .run("owner/very-secret-repo", "proxy_pass http://internal-secret-host", "location /secret-block {}", "/internal-health-secret", project.id);
+  legacyUpdate(getDatabase(), "UPDATE projects SET github_repo = ?, nginx_extra_config = ?, nginx_extra_blocks = ?, health_check_endpoint = ? WHERE id = ?", "owner/very-secret-repo", "proxy_pass http://internal-secret-host", "location /secret-block {}", "/internal-health-secret", project.id);
   const { snapshot } = await collectStatus();
   const mine = snapshot.projects.find((p) => p.id === project.id)!;
   assert.deepEqual(Object.keys(mine).sort(), ["containers", "group", "health", "id", "lastCheckedAt", "name", "state", "traffic"]);

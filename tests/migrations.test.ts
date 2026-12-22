@@ -6,12 +6,13 @@ import path from "path";
 import Database from "better-sqlite3";
 import { closeDatabase, getDatabase, initializeDatabase } from "../src/config/database";
 import { MIGRATIONS, runMigrations, schemaVersion, type Migration } from "../src/migrations";
+import { config } from "../src/config/env";
+import { createLegacyDatabase, legacySnapshot } from "./helpers/legacyDatabase";
 
 test("migration 007 preserves an existing 006 identity/preferences/subscriptions and older code can still use its tables", () => {
-  initializeDatabase();
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "stackport-migration006-"));
   const fixture = path.join(scratch, "legacy.sqlite");
-  fs.writeFileSync(fixture, getDatabase().serialize());
+  fs.writeFileSync(fixture, legacySnapshot());
   const legacy = new Database(fixture);
   try {
     legacy.exec("DROP TABLE push_deliveries; DROP TABLE push_events; ALTER TABLE projects DROP COLUMN health_incident_key; ALTER TABLE projects DROP COLUMN health_probe_started_at_ms;");
@@ -48,20 +49,22 @@ test("initializing an already-migrated database changes nothing", () => {
 });
 
 function projectColumns(): string[] {
-  return (getDatabase().prepare("PRAGMA table_info(projects)").all() as { name: string; type: string; notnull: number; dflt_value: unknown }[])
-    .map((c) => `${c.name} ${c.type} ${c.notnull} ${String(c.dflt_value)}`)
+  return ["projects", "project_instances"].flatMap((table) => (getDatabase().prepare(`PRAGMA table_info(${table})`).all() as { name: string; type: string; notnull: number; dflt_value: unknown }[])
+    .map((c) => `${table}.${c.name} ${c.type} ${c.notnull} ${String(c.dflt_value)}`))
     .sort();
 }
 
 test("a database missing later columns is brought up to date", () => {
-  const db = initializeDatabase();
-  const fresh = projectColumns();
-  // Columns added by recent releases: an install from before them must gain them on boot.
-  db.exec("DROP INDEX IF EXISTS idx_projects_hook_public_id");
+  const fresh = (() => { initializeDatabase(); const columns = projectColumns(); closeDatabase(); return columns; })();
+  fs.rmSync(config.sqlitePath, { force: true });
+  // Columns added by recent releases: an install from before them must gain them on boot, and then move to the instance model.
+  const legacy = createLegacyDatabase(config.sqlitePath);
+  legacy.exec("DROP INDEX IF EXISTS idx_projects_hook_public_id");
   for (const column of ["group_name", "deploy_trigger", "pending_deploy_sha", "hook_public_id"]) {
-    db.exec(`ALTER TABLE projects DROP COLUMN ${column}`);
+    legacy.exec(`ALTER TABLE projects DROP COLUMN ${column}`);
   }
-  closeDatabase();
+  legacy.pragma("user_version = 0");
+  legacy.close();
   initializeDatabase();
   assert.deepEqual(projectColumns(), fresh);
   closeDatabase();
@@ -71,6 +74,11 @@ test("a database missing later columns is brought up to date", () => {
 // migration that removes or renames something old code reads would strand the
 // server. New migrations may only add. The two drops below predate this rule and
 // only removed columns that no released code reads any more.
+// Migration 046 (project instances) is the one deliberate exception: it replaces the flat projects table with projects and instances, renames the
+// runtime tables' project_id columns, and cannot be rolled back. It writes a verified snapshot beside the database first (<db>.before-migration-046.bak),
+// and the release notes say that rolling back means restoring that snapshot.
+const BREAKING_MIGRATIONS = ["046_project_instances.ts"];
+
 const GRANDFATHERED = [
   "ALTER TABLE vps_providers DROP COLUMN api_key_enc",
   "ALTER TABLE notification_config DROP COLUMN api_key_enc",
@@ -82,7 +90,11 @@ test("migrations only add to the schema", () => {
     path.join(__dirname, "../src/config/database.ts"),
     ...fs.readdirSync(migrationsDir).map((file) => path.join(migrationsDir, file)),
   ].map((file) => fs.readFileSync(file, "utf8")).join("\n");
-  const offending = source
+  const checked = [
+    path.join(__dirname, "../src/config/database.ts"),
+    ...fs.readdirSync(migrationsDir).filter((file) => !BREAKING_MIGRATIONS.includes(file)).map((file) => path.join(migrationsDir, file)),
+  ].map((file) => fs.readFileSync(file, "utf8")).join("\n");
+  const offending = checked
     .split("\n")
     .map((line, index) => ({ line: line.trim(), number: index + 1 }))
     .filter(({ line }) => /\b(DROP\s+(TABLE|COLUMN)|RENAME\s+(TO|COLUMN))\b/i.test(line))
@@ -102,10 +114,9 @@ test("a fresh database ends at the latest migration", () => {
 });
 
 test("Hostinger keeps the latest token across upgrade, rollback and re-upgrade", () => {
-  const current = initializeDatabase();
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "stackport-migration038-"));
   const fixture = path.join(scratch, "legacy.sqlite");
-  fs.writeFileSync(fixture, current.serialize());
+  fs.writeFileSync(fixture, legacySnapshot());
   const legacy = new Database(fixture);
   try {
     legacy.exec("DROP TRIGGER hostinger_legacy_token_update; ALTER TABLE hostinger_settings DROP COLUMN credential_id");
@@ -144,7 +155,7 @@ test("Hostinger keeps the latest token across upgrade, rollback and re-upgrade",
 });
 
 test("migration 039 preserves the token last entered after rollback from the original 038", () => {
-  const db = initializeDatabase();
+  const db = createLegacyDatabase();
   try {
     db.exec("DROP TRIGGER hostinger_legacy_token_update");
     db.pragma("user_version = 38");
@@ -157,7 +168,7 @@ test("migration 039 preserves the token last entered after rollback from the ori
     });
     assert.equal(db.prepare("SELECT type FROM credentials WHERE id = ?").pluck().get(generic.lastInsertRowid), "api_key");
   } finally {
-    closeDatabase();
+    db.close();
   }
 });
 
@@ -241,14 +252,15 @@ test("a second process sees migrations the first applied and skips them", () => 
 });
 
 test("an install from before the migration runner is brought to the latest version", () => {
-  const db = initializeDatabase();
+  fs.rmSync(config.sqlitePath, { force: true });
   // What a released install looks like: baseline schema, no migrations recorded.
-  db.exec("ALTER TABLE project_deployments DROP COLUMN rolled_back_at");
-  db.pragma("user_version = 0");
-  closeDatabase();
+  const legacy = createLegacyDatabase(config.sqlitePath);
+  legacy.exec("ALTER TABLE project_deployments DROP COLUMN rolled_back_at");
+  legacy.pragma("user_version = 0");
+  legacy.close();
 
   const upgraded = initializeDatabase();
-  const cols = (upgraded.prepare("PRAGMA table_info(project_deployments)").all() as { name: string }[]).map((c) => c.name);
+  const cols = (upgraded.prepare("PRAGMA table_info(instance_deployments)").all() as { name: string }[]).map((c) => c.name);
   assert.ok(cols.includes("rolled_back_at"));
   assert.equal(schemaVersion(upgraded), Math.max(...MIGRATIONS.map((m) => m.id)));
   closeDatabase();

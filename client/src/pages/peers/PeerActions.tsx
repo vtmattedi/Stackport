@@ -72,7 +72,7 @@ export function PeerActions({ peer, project }: { peer: PeerTarget; project: Remo
     if (options.confirmWith && !(await confirm({ ...options.confirmWith, confirmLabel: label }))) return;
     setBusy(label);
     try {
-      const result = await call<Started | unknown>("POST", `/projects/${project.id}${path}`, options.body);
+      const result = await call<Started | unknown>("POST", `/instances/${project.id}${path}`, options.body);
       const started = result as Partial<Started>;
       if (started?.started && started.action) setActionId(started.action.id);
       else notify.success(`${label}: done on ${peer.name}.`);

@@ -1,7 +1,7 @@
 import { before, test } from "node:test";
 import assert from "node:assert/strict";
 import { getDatabase, initializeDatabase } from "../src/config/database";
-import { createProject } from "../src/modules/projects/operations";
+import { createProject } from "./helpers/instances";
 import { recordFailedDeployment, recordSuccessfulDeployment, resolveRollbackTarget } from "../src/modules/deployments/history";
 
 before(() => { initializeDatabase(); });
@@ -85,7 +85,7 @@ test("failed attempts retain the active artifact and default rollback target wit
   }
   assert.equal(targetSha(id), "aaaaaaa");
   assert.ok(idOf(id, "bbbbbbb", "active"));
-  assert.equal((getDatabase().prepare("SELECT COUNT(*) AS count FROM project_deployments WHERE project_id=?").get(id) as { count: number }).count, 22);
+  assert.equal((getDatabase().prepare("SELECT COUNT(*) AS count FROM instance_deployments WHERE instance_id=?").get(id) as { count: number }).count, 22);
   deploy(id, "aaaaaaa", { rollback: true });
   assert.equal(targetSha(id), null, "the broken revision must remain excluded after rollback");
 });
@@ -114,7 +114,7 @@ test("an explicit target from another project is rejected", () => {
 
 function idOf(projectId: number, sha: string, status = "superseded"): number {
   const row = getDatabase()
-    .prepare("SELECT id FROM project_deployments WHERE project_id = ? AND commit_sha = ? AND status = ? ORDER BY id DESC LIMIT 1")
+    .prepare("SELECT id FROM instance_deployments WHERE instance_id = ? AND commit_sha = ? AND status = ? ORDER BY id DESC LIMIT 1")
     .get(projectId, sha, status) as { id: number };
   return row.id;
 }

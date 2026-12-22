@@ -2,7 +2,7 @@ import { getDatabase } from "../../config/database";
 import { logger } from "../../shared/logger";
 import { reserveDefaultHostnameIfEmpty } from "../ingress/managedDomains";
 import { createProject } from "../projects/operations";
-import type { Project } from "../projects/types";
+import type { InstanceContext } from "../projects/types";
 import { GithubAppError } from "./app";
 import { bindProjectToApp, inspectRepository, resolveAppRepository, type AppRepository } from "./binding";
 import { defaultGithubClient, GithubClient } from "./client";
@@ -33,14 +33,14 @@ export function projectForRepository(repositoryId: number): { id: number; name: 
   return row ?? null;
 }
 
-export function createAppProject(repository: AppRepository, options: { name?: string; groupName?: string | null } = {}): Project {
+export function createAppProject(repository: AppRepository, options: { name?: string; groupName?: string | null } = {}): InstanceContext {
   const repoName = repository.fullName.split("/")[1] ?? repository.fullName;
   const db = getDatabase();
   const project = db.transaction(() => {
     if (projectForRepository(repository.repositoryId)) throw new GithubAppError("This repository already belongs to an imported project.", 409);
-    const created = createProject({ name: uniqueProjectName(options.name ?? repoName), sourceType: "github", githubRepo: repository.fullName, autoDeployBranch: repository.defaultBranch, groupName: options.groupName ?? null });
-    bindProjectToApp(created.id, repository);
-    return created;
+    const created = createProject({ name: uniqueProjectName(options.name ?? repoName), sourceType: "github", githubRepo: repository.fullName, desiredBranch: repository.defaultBranch, groupName: options.groupName ?? null });
+    bindProjectToApp(created.instance.id, repository);
+    return created.instance;
   }).immediate();
   // With a default managed domain the project reserves <name>.<domain>; a failure there never fails the creation.
   try { reserveDefaultHostnameIfEmpty(project.id, project.name); }
