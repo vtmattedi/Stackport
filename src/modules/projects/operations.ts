@@ -281,7 +281,8 @@ export function updateInstance(instanceId: number, input: UpdateInstanceInput, o
   // A different branch makes the stored commit baseline the other branch's head; without the reset the next poll would deploy it as news.
   resetGithubTrackingIfChanged(db, instanceId, { github_repo: existing.githubRepo, desired_branch: existing.desiredBranch }, existing.githubRepo, desiredBranch);
 
-  const routed = internalPort != null;
+  // An instance is routed through its legacy port or through at least one domain with a service and port, the same test the config writer applies.
+  const routed = internalPort != null || !!db.prepare("SELECT 1 FROM project_domains WHERE instance_id = ? AND service IS NOT NULL AND service <> '' AND container_port IS NOT NULL LIMIT 1").get(instanceId);
   return {
     instance: requireInstance(instanceId),
     organizationChanged: (existing.classification?.environment ?? null) !== environment,
