@@ -130,11 +130,50 @@ export async function getAppVersion(): Promise<AppVersion> {
 
 let inFlight: Promise<UpdateCheck> | null = null;
 
+/** What the console shows without asking the repository: the outcome of the last completed check. */
+export interface UpdateSummary {
+  checkedAt: string;
+  mode: "release" | "branch";
+  installed: string | null;
+  /** The installed release has been withdrawn: the operator should move off it. */
+  installedWithdrawn: boolean;
+  /** The newest release (or, on a branch install, the newest commit) this server could install now. */
+  latest: { tag: string | null; label: string; publishedAt: string | null } | null;
+  downgrades: number;
+}
+
+let lastSummary: UpdateSummary | null = null;
+
+export function getUpdateSummary(): UpdateSummary | null {
+  return lastSummary;
+}
+
+function summarize(check: UpdateCheck): UpdateSummary {
+  const release = check.releases[0];
+  const commit = check.available[0];
+  return {
+    checkedAt: check.checkedAt,
+    mode: check.mode,
+    installed: check.installedRelease?.tag ?? null,
+    installedWithdrawn: check.installedRelease?.withdrawn === true,
+    latest: check.mode === "release"
+      ? (release ? { tag: release.tag, label: release.tag, publishedAt: release.publishedAt } : null)
+      : (commit ? { tag: null, label: commit.shortSha, publishedAt: commit.date } : null),
+    downgrades: check.downgrades.length,
+  };
+}
+
 /** Fetches the release and development branches and lists what this server could
  *  install now and what is still waiting to be promoted. Concurrent callers share
  *  one fetch, since two writers in the same git dir would trip over each other. */
 export function checkForUpdates(authHeader: string | null): Promise<UpdateCheck> {
-  inFlight ??= runCheck(authHeader).finally(() => { inFlight = null; });
+  inFlight ??= runCheck(authHeader)
+    .then((check) => {
+      // A failed check keeps the last good summary: a network blip must not hide a withdrawal notice.
+      if (check.ok) lastSummary = summarize(check);
+      return check;
+    })
+    .finally(() => { inFlight = null; });
   return inFlight;
 }
 

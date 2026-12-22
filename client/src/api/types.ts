@@ -1102,6 +1102,17 @@ export interface AppUpdateCheck {
   releaseUrl: string | null;
 }
 
+/** The last completed update check, served from the server's memory. */
+export interface AppUpdateSummary {
+  checkedAt: string;
+  mode: "release" | "branch";
+  installed: string | null;
+  /** The installed release has been withdrawn: move off it. */
+  installedWithdrawn: boolean;
+  latest: { tag: string | null; label: string; publishedAt: string | null } | null;
+  downgrades: number;
+}
+
 export interface StackportRelease {
   tag: string;
   sha: string;

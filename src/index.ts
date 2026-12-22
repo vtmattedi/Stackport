@@ -23,6 +23,8 @@ import { reconcileAllTcpExposures } from "./modules/ingress/tcp";
 import { reconcileIngressNetworks, reconcileNetworkGroups } from "./modules/deployments/operations";
 import { removeLegacyIngressNetworks } from "./modules/ingress/networks";
 import { startSelfUpdateNotifications, stopSelfUpdateNotifications } from "./modules/maintenance/selfUpdate";
+import { startUpdateMonitor, stopUpdateMonitor } from "./modules/maintenance/updateMonitor";
+import { updateCheckAuthHeader } from "./application/http/system";
 import { getPushConfig } from "./modules/notifications/push/transport";
 import { pushDeliveryWorker } from "./modules/notifications/push/worker";
 import { ensureInstanceIdentity } from "./modules/backup/instance";
@@ -80,6 +82,7 @@ try {
   dockerStorageMonitor.start();
   certbotRenewalMonitor.start();
   startSelfUpdateNotifications();
+  startUpdateMonitor(updateCheckAuthHeader);
   peerMonitor.start();
   const backupStartup = reconcileBackupHelpers().catch((err: unknown) => logger.warn({ err }, "backup.helper-recovery-failed"));
   void backupStartup.then(() => scheduledBackupWorker.start());
@@ -114,6 +117,7 @@ try {
     dockerStorageMonitor.stop();
     certbotRenewalMonitor.stop();
     stopSelfUpdateNotifications();
+    stopUpdateMonitor();
     peerMonitor.stop();
     const workersDrained = Promise.allSettled([pushDeliveryWorker.stop(), backupStartup.then(() => scheduledBackupWorker.stop()), stopFullBackups(), hostingerUsageMonitor.stop()]);
     httpServer.close(() => { void workersDrained.then(() => {

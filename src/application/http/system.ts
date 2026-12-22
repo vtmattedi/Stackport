@@ -42,7 +42,7 @@ import { PowerError, readPowerPreflight, readPowerState, requestCancel, requestR
 import { getStorageThresholds, setStorageThresholds, type StorageThresholds } from "../../modules/maintenance/storage/operations";
 
 import { startSelfUpdate, getSelfUpdateStatus, SelfUpdateBusyError } from "../../modules/maintenance/selfUpdate";
-import { getAppVersion, checkForUpdates } from "../../modules/maintenance/version";
+import { getAppVersion, checkForUpdates, getUpdateSummary } from "../../modules/maintenance/version";
 import { COMMIT_SHA, RELEASE_TAG } from "../../modules/maintenance/releaseCatalog";
 import { basicAuthHeader } from "../../shared/gitAuth";
 
@@ -348,6 +348,16 @@ router.post("/update", requireAuth, async (req: Request, res: Response): Promise
     res.status(busy ? 409 : 500).json({error: busy ? error.message : "Cannot start the Stackport updater. Check Docker access and the installed host CLI."});
   }
 });
+
+/** The last completed check, from memory: cheap enough for the console to poll. Null until the first check has finished. */
+router.get("/update/summary", requireAuth, (_req: Request, res: Response): void => {
+  res.json(getUpdateSummary());
+});
+
+/** The git credential header the update checks use, for the background monitor. */
+export function updateCheckAuthHeader(): string | null {
+  return gitCredentialHeader(getAppUpdateCredentialId());
+}
 
 router.get("/update/check", requireAuth, async (_req: Request, res: Response): Promise<void> => {
   res.json(await checkForUpdates(gitCredentialHeader(getAppUpdateCredentialId())));

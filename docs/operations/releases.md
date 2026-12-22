@@ -22,6 +22,10 @@ A fresh install on the official stable channel selects the newest available rele
 
 To remove a dangerous release from the picker and automatic target selection, run **Withdraw Stackport release** in GitHub Actions with its tag and a reason. This records the withdrawal in the catalog and marks the GitHub Release as a prerelease. The original tag, release notes and commit history remain accessible. The picker displays a warning if the withdrawn version is already installed. Publish a safe successor promptly when a withdrawn release is still the legacy `stable` tip, since older clients follow that branch until they receive catalog support.
 
+## Update notices
+
+Stackport checks the release catalog about a minute after it starts and every two hours after that. When a newer release exists, every page shows a notice that links to **Host → Maintenance**, where you can install it or pick another version. You can dismiss it for that version. If the installed release is withdrawn, the notice turns red, says the version is not suited for use and asks you to update; it stays until you move off that release. A failed check keeps the last good result, so a network error does not hide a withdrawal.
+
 ## Install an older version
 
 Releases from **v1.12.0** on can be installed over a newer one. Migration 046 (v1.12.0) is the last that rewrote the database schema, and every later migration only adds, so any release from v1.12.0 on can read a database a newer one migrated. Older releases cannot, so they are never offered.

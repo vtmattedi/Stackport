@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader, GitPullRequestArrow, Boxes, RefreshCw, GitBranch } from "lucide-react";
 import { api, ApiError } from "../../api/client";
 import type { CommitInfo, SelfUpdateStatus } from "../../api/types";
@@ -28,6 +28,7 @@ const PHASE_LABEL = {
 
 export default function StackportUpdates() {
   const confirm = useConfirm();
+  const queryClient = useQueryClient();
   const version = useQuery({ queryKey: ["stackport-version"], queryFn: api.getVersion });
   const check = useQuery({
     queryKey: ["stackport-update-check"], queryFn: api.checkAppUpdate, retry: false, refetchOnWindowFocus: false,
@@ -66,7 +67,7 @@ export default function StackportUpdates() {
           if (status.status !== "running") {
             setUpdating(false);
             void version.refetch();
-            void check.refetch();
+            void check.refetch().then(() => queryClient.invalidateQueries({ queryKey: ["stackport-update-summary"] }));
             return;
           }
         }
@@ -181,7 +182,7 @@ export default function StackportUpdates() {
           {updating ? <Loader size={13} className="spin" /> : <GitPullRequestArrow size={13} />}
           {targetLabel ? `Review update to ${targetLabel}` : "Review update"}
         </button>
-        <button className="btn btn-ghost" type="button" onClick={() => void check.refetch()} disabled={check.isFetching || updating}>
+        <button className="btn btn-ghost" type="button" onClick={() => void check.refetch().then(() => queryClient.invalidateQueries({ queryKey: ["stackport-update-summary"] }))} disabled={check.isFetching || updating}>
           <RefreshCw size={13} className={check.isFetching ? "spin" : undefined} />
           Check for updates
         </button>
