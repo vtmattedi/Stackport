@@ -4,7 +4,7 @@ import { execFile } from "child_process";
 import { promisify } from "util";
 import { config } from "../../config/env";
 import { basicAuthHeader, buildGitEnv, gitCredentialProblem, gitUrlScope } from "../../shared/gitAuth";
-import { readReleaseCatalog, RELEASE_CATALOG_REF, type StackportRelease } from "./releaseCatalog";
+import { canDowngradeTo, readReleaseCatalog, RELEASE_CATALOG_REF, type StackportRelease } from "./releaseCatalog";
 
 const exec = promisify(execFile);
 
@@ -36,6 +36,8 @@ export interface UpdateCheck {
   checkedAt: string;
   mode: "release" | "branch";
   releases: StackportRelease[];
+  /** Older available releases this server may go back to (v1.12.0 and later). */
+  downgrades: StackportRelease[];
   installedRelease: StackportRelease | null;
   releaseUrl: string | null;
 }
@@ -143,7 +145,7 @@ async function runCheck(authHeader: string | null): Promise<UpdateCheck> {
   const result: UpdateCheck = {
     ok: false, error: null, branch, current: sha ? await describe(sha) : null,
     available: [], pending: [], commitUrl: githubCommitUrl(url), checkedAt: new Date().toISOString(),
-    mode: "branch", releases: [], installedRelease: null, releaseUrl: null,
+    mode: "branch", releases: [], downgrades: [], installedRelease: null, releaseUrl: null,
   };
   if (!url) {
     result.error = "Stackport's repository is not configured. Run 'sudo stackport repair' on the server.";
@@ -179,7 +181,9 @@ async function runCheck(authHeader: string | null): Promise<UpdateCheck> {
       const catalog = readReleaseCatalog(await git(["show", `${CATALOG_CACHE_REF}:releases.tsv`]));
       result.installedRelease = catalog.find((release) => release.sha === running.sha) ?? null;
       for (const release of catalog) {
-        if (!release.withdrawn && await isForwardUpdate(running.sha, release.sha)) result.releases.push(release);
+        if (release.withdrawn) continue;
+        if (await isForwardUpdate(running.sha, release.sha)) result.releases.push(release);
+        else if (canDowngradeTo(release.tag) && await isForwardUpdate(release.sha, running.sha)) result.downgrades.push(release);
       }
       result.ok = true;
       return result;

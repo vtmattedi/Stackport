@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { canDowngradeTo, compareTags } from "../src/modules/maintenance/releaseCatalog";
 
 const root = path.resolve(__dirname, "..");
 
@@ -188,4 +189,66 @@ echo "release planning verified"
 `;
   const output = execFileSync("bash", ["-c", fixture, "fixture", root], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   assert.match(output, /release planning verified/);
+});
+
+test("downgrade targets start at v1.12.0 and compare tags numerically", () => {
+  assert.equal(canDowngradeTo("v1.12.0"), true);
+  assert.equal(canDowngradeTo("v1.12.1"), true);
+  assert.equal(canDowngradeTo("v1.100.0"), true);
+  assert.equal(canDowngradeTo("v1.11.0"), false);
+  assert.equal(canDowngradeTo("v1.9.9"), false);
+  assert.ok(compareTags("v1.10.0", "v1.9.0") > 0);
+});
+
+test("the host installs an older release only with --allow-downgrade, never below v1.12.0", { skip: process.platform === "win32" }, () => {
+  const fixture = String.raw`
+set -euo pipefail
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+export APP_DIR="$work/app" ETC_DIR="$work/etc" VAR_DIR="$work/var"
+source "$1"
+catalog_script="$2"
+git init --quiet --bare --initial-branch=stable "$work/origin.git"
+git clone --quiet "file://$work/origin.git" "$APP_DIR"
+cd "$APP_DIR"
+c() { git -c user.name=Fixture -c user.email=fixture@example.test commit --quiet --allow-empty -m "$1"; git rev-parse HEAD; }
+old="$(c old)"; git tag v1.11.0
+mid="$(c mid)"; git tag v1.12.0
+top="$(c top)"; git tag v1.12.1
+git push --quiet origin stable --tags
+bash "$catalog_script" publish v1.11.0 "$old" 2026-12-01
+bash "$catalog_script" publish v1.12.0 "$mid" 2026-12-02
+bash "$catalog_script" publish v1.12.1 "$top" 2026-12-03
+print_network_headroom() { :; }
+cleanup_staging() { :; }
+stage_update() { echo "$1" > "$work/staged"; STAGED_IMAGE=dummy; }
+create_update_backup() { echo "$2" > "$work/backup"; }
+running_image_id() { :; }
+swap_to_image() { :; }
+verify_running_version() { :; }
+install() { :; }
+ensure_power_units() { :; }
+prune_staged_images() { :; }
+
+# Without the flag a backwards step is refused, and the checkout stays put.
+if update_stackport --version v1.12.0; then exit 10; fi
+[[ "$(git rev-parse HEAD)" == "$top" && ! -f "$work/staged" ]]
+# Below the floor is refused even with the flag: those releases cannot read the migrated database.
+if update_stackport --version v1.11.0 --allow-downgrade; then exit 11; fi
+[[ "$(git rev-parse HEAD)" == "$top" && ! -f "$work/staged" ]]
+# The same release is not a downgrade, and a newer one is not either.
+if update_stackport --version v1.12.1 --allow-downgrade; then exit 12; fi
+# The flag alone, without a version, is refused.
+if update_stackport --allow-downgrade; then exit 13; fi
+# A release at or above the floor installs, with a backup first.
+update_stackport --version v1.12.0 --allow-downgrade
+[[ "$(cat "$work/backup")" == "$mid" && "$(git rev-parse HEAD)" == "$mid" ]]
+# And going forward again still works as before.
+update_stackport --version v1.12.1
+[[ "$(git rev-parse HEAD)" == "$top" ]]
+echo "downgrade rules verified"
+`;
+  const output = execFileSync("bash", ["-c", fixture, "fixture", path.join(root, "stackport.sh"),
+    path.join(root, "scripts/ci/release-catalog.sh")], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  assert.match(output, /downgrade rules verified/);
 });

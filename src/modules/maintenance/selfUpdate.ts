@@ -99,6 +99,7 @@ export async function startSelfUpdate(selection?: UpdateTarget): Promise<SelfUpd
     if (previous) await docker(["rm", NAME]);
     const command = ["/usr/local/bin/stackport", "update"];
     if (selection?.tag) command.push(`--version=${selection.tag}`);
+    if (selection?.downgrade) command.push("--allow-downgrade");
     if (selection) command.push(`--expected-sha=${selection.sha}`);
     const target = selection?.tag ?? selection?.sha.slice(0, 7);
     const started = await docker(updaterRunArgs(await currentImage(), NAME, command, {detach: true, target}));

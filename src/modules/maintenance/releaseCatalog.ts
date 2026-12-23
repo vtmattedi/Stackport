@@ -12,6 +12,30 @@ export interface StackportRelease {
 export interface UpdateTarget {
   sha: string;
   tag?: string;
+  /** Install an older release over the running one. Only releases at or above DOWNGRADE_FLOOR qualify. */
+  downgrade?: boolean;
+}
+
+/** Releases from here on only add to the database schema, so each can run on a database a newer one migrated.
+ *  v1.12.0 introduced the instance model, whose migration rewrote the schema; nothing older can read it. */
+export const DOWNGRADE_FLOOR = "v1.12.0";
+
+function tagParts(tag: string): number[] {
+  return tag.slice(1).split(".").map(Number);
+}
+
+export function compareTags(a: string, b: string): number {
+  const left = tagParts(a);
+  const right = tagParts(b);
+  for (let index = 0; index < 3; index++) {
+    const difference = (left.at(index) ?? 0) - (right.at(index) ?? 0);
+    if (difference !== 0) return difference;
+  }
+  return 0;
+}
+
+export function canDowngradeTo(tag: string): boolean {
+  return compareTags(tag, DOWNGRADE_FLOOR) >= 0;
 }
 
 export function readReleaseCatalog(content: string): StackportRelease[] {

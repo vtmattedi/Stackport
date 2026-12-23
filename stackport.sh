@@ -51,7 +51,7 @@ usage() {
 Usage:
   stackport install [--domain=<domain>] [--email=<email>] [--branch=<branch>] [--yes]
                     (--branch defaults to stable and is remembered for updates)
-  stackport update [--version vMAJOR.MINOR.PATCH]
+  stackport update [--version vMAJOR.MINOR.PATCH [--allow-downgrade]]
   stackport rollback
   stackport status
   stackport selfcheck
@@ -782,11 +782,12 @@ prune_staged_images() {
 }
 
 update_stackport() {
-  local branch current target tag="" expected="" selected="" origin="" known_catalog="" requested=""
+  local branch current target tag="" expected="" selected="" origin="" known_catalog="" requested="" downgrade=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --version) [[ -n "${2:-}" ]] || { error "missing release tag"; return 1; }; tag="$2"; shift ;;
       --version=*) tag="${1#*=}"; [[ -n "$tag" ]] || { error "missing release tag"; return 1; } ;;
+      --allow-downgrade) downgrade=1 ;;
       --expected-sha=*) expected="${1#*=}"; [[ "$expected" =~ ^[0-9a-f]{40}$ ]] || { error "invalid expected commit"; return 1; } ;;
       *) error "unknown update option: $1"; return 1 ;;
     esac
@@ -794,6 +795,10 @@ update_stackport() {
   done
   [[ -z "$tag" || "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { error "invalid release tag"; return 1; }
   requested="$tag"
+  if [[ "$downgrade" == 1 ]]; then
+    [[ -n "$tag" ]] || { error "--allow-downgrade needs --version"; return 1; }
+    release_at_least "$tag" "$DOWNGRADE_FLOOR" || { error "$tag cannot be installed over a newer version: downgrades start at $DOWNGRADE_FLOOR"; return 1; }
+  fi
   branch="$(configured_branch)"
   load_secrets
   current="$(git -C "$APP_DIR" rev-parse HEAD)"
@@ -809,7 +814,12 @@ update_stackport() {
       return 0
     fi
     read -r tag target <<< "$selected"
-    if [[ "$current" != "$target" ]] && ! git -C "$APP_DIR" merge-base --is-ancestor "$current" "$target"; then
+    if [[ "$downgrade" == 1 ]]; then
+      if [[ "$current" == "$target" ]] || ! git -C "$APP_DIR" merge-base --is-ancestor "$target" "$current"; then
+        error "$tag is not older than the installed version"
+        return 1
+      fi
+    elif [[ "$current" != "$target" ]] && ! git -C "$APP_DIR" merge-base --is-ancestor "$current" "$target"; then
       if [[ -z "$requested" ]] && git -C "$APP_DIR" merge-base --is-ancestor "$target" "$current"; then
         log "no newer available Stackport release"
         return 0
@@ -835,11 +845,12 @@ update_stackport() {
     return 0
   fi
   # Never step backwards, e.g. a server installed from main while stable catches up.
-  if git -C "$APP_DIR" merge-base --is-ancestor "$target" "$current"; then
+  if [[ "$downgrade" != 1 ]] && git -C "$APP_DIR" merge-base --is-ancestor "$target" "$current"; then
     log "already up to date (${current:0:7} is ahead of origin/$branch)"
     return 0
   fi
 
+  if [[ "$downgrade" == 1 ]]; then warn "installing an older version: $tag. Releases from $DOWNGRADE_FLOOR on only add to the database, so it stays readable"; fi
   log "updating StackPort: ${current:0:7} -> ${tag:-${target:0:7}}"
   log "update phase: preparing"
   print_network_headroom
@@ -892,6 +903,15 @@ update_stackport() {
     cleanup_staging
     rollback_stackport
   fi
+}
+
+# Releases from v1.12.0 on only add to the database schema (the instance model's migration 046 is
+# the last one that rewrote it), so each of them can run on a database a newer one migrated.
+# Anything older cannot read it and is never offered as a downgrade target.
+DOWNGRADE_FLOOR="v1.12.0"
+
+release_at_least() {
+  [[ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" == "$2" ]]
 }
 
 is_official_release_repo() {
