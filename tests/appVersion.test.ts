@@ -4,7 +4,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { execFileSync } from "child_process";
-import { checkForUpdates, getAppVersion } from "../src/modules/maintenance/version";
+import { checkForUpdates, getAppVersion, getUpdateSummary } from "../src/modules/maintenance/version";
 
 const origin = fs.mkdtempSync(path.join(os.tmpdir(), "stackport-origin-"));
 process.on("exit", () => fs.rmSync(origin, { recursive: true, force: true }));
@@ -111,4 +111,24 @@ test("older available releases are offered as downgrades only from v1.12.0, neve
   assert.equal(result.ok, true, result.error ?? "");
   assert.deepEqual(result.downgrades.map(({ tag }) => tag), ["v1.12.1", "v1.12.0"]);
   assert.deepEqual(result.releases, []);
+});
+
+test("the last good check is kept as a summary, flagging a withdrawn installation and the newest release", async () => {
+  const summary = getUpdateSummary;
+  // Running the withdrawn v1.12.2: the summary says so, offers no newer release and counts the older ones.
+  const withdrawn = summary();
+  assert.equal(withdrawn?.installedWithdrawn, true);
+  assert.equal(withdrawn?.installed, "v1.12.2");
+  assert.equal(withdrawn?.latest, null);
+  assert.equal(withdrawn?.downgrades, 2);
+  // A failed check does not replace it.
+  const saved = process.env["STACKPORT_REPO_URL"];
+  delete process.env["STACKPORT_REPO_URL"];
+  try { assert.equal((await checkForUpdates(null)).ok, false); } finally { process.env["STACKPORT_REPO_URL"] = saved; }
+  assert.equal(summary()?.installedWithdrawn, true);
+  // Moving back to v1.12.0 on a newer catalog: the newest release is offered.
+  process.env["STACKPORT_COMMIT"] = sha.b;
+  await checkForUpdates(null);
+  assert.equal(summary()?.installedWithdrawn, false);
+  assert.equal(summary()?.latest?.tag, "v1.12.1");
 });

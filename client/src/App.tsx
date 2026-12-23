@@ -10,6 +10,7 @@ import { ConfirmProvider } from "./components/ConfirmDialog";
 import { GlobalRealtime } from "./components/GlobalRealtime";
 import { GlobalActionToasts } from "./components/GlobalActionToasts";
 import { BrowserPushRecoveryNotice } from "./components/BrowserPushRecoveryNotice";
+import { UpdateNotice } from "./components/UpdateNotice";
 import { SystemProvider } from "./context/SystemContext";
 
 // Each page is its own chunk, so the login screen and first page don't download
@@ -69,6 +70,7 @@ function PrivateLayout() {
         <GlobalActionToasts />
         <CommandPalette />
         <div className="app-content">
+          <UpdateNotice />
           <BrowserPushRecoveryNotice />
           <Suspense
             fallback={(

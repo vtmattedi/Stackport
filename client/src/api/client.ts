@@ -45,6 +45,7 @@ import type {
   NginxDocumentKind,
   SelfUpdateStatus,
   AppUpdateCheck,
+  AppUpdateSummary,
   SystemUpdateConfig,
   DockerStorageThresholds,
   HardeningDefaults,
@@ -601,6 +602,7 @@ export const api = {
   getSelfUpdateStatus: () => request<SelfUpdateStatus | null>("/system/update/status"),
   runSelfUpdate: (target: { sha: string; tag?: string; downgrade?: boolean }) =>
     request<SelfUpdateStatus>("/system/update", { method: "POST", body: JSON.stringify(target) }),
+  getAppUpdateSummary: () => request<AppUpdateSummary | null>("/system/update/summary"),
   checkAppUpdate: () => request<AppUpdateCheck>("/system/update/check"),
   getUpdateConfig: () => request<SystemUpdateConfig>("/system/update-config"),
   updateUpdateConfig: (credentialId: number | null) =>
