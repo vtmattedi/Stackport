@@ -4,7 +4,7 @@ import type { AddressInfo } from "net";
 import type { Server } from "http";
 import app from "../src/app";
 import { initializeDatabase, getDatabase } from "../src/config/database";
-import { requireInstance } from "../src/modules/projects/operations";
+import { requireInstance, updateInstance } from "../src/modules/projects/operations";
 import { createProject, updateProject } from "./helpers/instances";
 import { issueAuthToken } from "../src/modules/identity/sessions";
 import { encryptSecret } from "../src/shared/crypto";
@@ -73,4 +73,16 @@ test("HTTP invalid branch types keep the existing selection and object ports sta
   assert.equal(requireInstance(source.id).desiredBranch, "release");
   assert.equal((await patch(source.id, { internalPort: [8080] })).status, 400);
   assert.equal(requireInstance(source.id).internalPort, null);
+});
+
+test("extra nginx directives re-apply nginx for a project routed through a domain, with no legacy port", () => {
+  const source = project();
+  const db = getDatabase();
+  assert.equal(updateInstance(source.id, { nginxExtraConfig: "client_max_body_size 1m;" }).nginxFieldsChanged, false, "an unrouted project has nothing to rewrite");
+  db.prepare("INSERT INTO project_domains (instance_id, domain, service, container_port) VALUES (?, 'routed-extra.example.test', 'web', 80)").run(source.id);
+  assert.equal(requireInstance(source.id).internalPort, null);
+  const changed = updateInstance(source.id, { nginxExtraConfig: "client_max_body_size 130m;" });
+  assert.equal(changed.nginxFieldsChanged, true);
+  assert.equal(updateInstance(source.id, { nginxExtraConfig: "client_max_body_size 130m;" }).nginxFieldsChanged, false, "an unchanged value needs no apply");
+  assert.equal(updateInstance(source.id, { nginxExtraBlocks: "location /x { return 204; }" }).nginxFieldsChanged, true);
 });
