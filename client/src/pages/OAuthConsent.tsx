@@ -1,20 +1,14 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Loader, ShieldCheck } from "lucide-react";
+import { Loader } from "lucide-react";
 import { AppSelect } from "../components/AppSelect";
 import { Button } from "../components/ui/button";
-import { CheckRow, Field } from "../components/ui/field";
-import { Stack } from "../components/ui/stack";
-import { Switch } from "../components/ui/switch";
-import { Hint, Prose } from "../components/ui/text";
+import { Field } from "../components/ui/field";
 import { api } from "../api/client";
 import type { OAuthRequestInfo } from "../api/types";
 import { notify } from "../lib/notify";
-
-const ACCESS_OPTIONS = [
-  { value: "read", label: "Read only" },
-  { value: "write", label: "Read and write" },
-];
+import settings from "./project/settings/Settings.module.scss";
+import { SwitchRow } from "./project/settings/parts";
 
 const ALL_PROJECTS = "";
 
@@ -32,7 +26,7 @@ export default function OAuthConsent() {
   const [recognised, setRecognised] = useState(false);
 
   useEffect(() => {
-    if (!requestId) { setProblem("This page opens from an MCP client. Start the connection from the client."); return; }
+    if (!requestId) { setProblem("This page is opened by an assistant such as Claude Code. Start the connection there."); return; }
     let live = true;
     api.getOAuthRequest(requestId)
       .then((result) => { if (live) setInfo(result); })
@@ -50,65 +44,37 @@ export default function OAuthConsent() {
       if (/^(?:javascript|data|vbscript|file|blob):/i.test(redirectUrl.trim())) throw new Error("The client's redirect address is not allowed.");
       window.location.assign(redirectUrl);
     } catch (err) {
-      notify.error(err, kind === "approve" ? "Couldn't approve the connection" : "Couldn't deny the connection");
+      notify.error(err, kind === "approve" ? "The connection was not made" : "The refusal was not sent");
       setBusy(null);
     }
   }
 
+  const limited = access === "write" || logs || actionLogs;
   return (
     <main className="main">
-      <div className="card" style={{ maxWidth: 560, margin: "48px auto" }}>
-        <div className="card-title"><ShieldCheck size={13} />Connect an MCP client</div>
-        {problem ? (
-          <Prose>{problem}</Prose>
-        ) : !info ? (
-          <div className="empty" style={{ padding: 24 }}><Loader size={20} className="spin" /></div>
-        ) : (
-          <Stack gap={4}>
-            <Prose><strong>{info.clientName}</strong> wants to use this Stackport through MCP.</Prose>
-            <div className="alert mb-0!" style={{ display: "grid", gap: 6 }}>
-              <strong>The name above was chosen by the client and is not verified.</strong>
-              <span>{info.local ? "This client runs on this computer." : <>Your approval will be sent to <span className="mono">{info.redirectHost}</span>.</>}</span>
-              <span className="mono" style={{ wordBreak: "break-all", fontSize: 12 }}>{info.redirectUri}</span>
-            </div>
-            <Hint>Approve only a connection you just started. You can disconnect this client in <Link className="ext-link" to="/settings/api?view=access">MCP access settings</Link>.</Hint>
-            <Field label="Base access" htmlFor="oauth-client-access" hint="Read only includes project and host metadata. Read and write also allows project changes.">
-              <AppSelect id="oauth-client-access" value={access} onValueChange={setAccess} options={ACCESS_OPTIONS} />
-            </Field>
-            {(access === "write" || logs || actionLogs) && (
-              <Field label="Projects for writes and logs" htmlFor="oauth-client-group" hint="Basic project and host metadata stays available across the instance.">
-                <AppSelect
-                  id="oauth-client-group"
-                  value={group}
-                  onValueChange={setGroup}
-                  options={[{ value: ALL_PROJECTS, label: "All projects" }, ...info.groups.map((name) => ({ value: name, label: `Group: ${name}` }))]}
-                />
-              </Field>
-            )}
-            <CheckRow
-              control={<Switch checked={logs} onCheckedChange={setLogs} />}
-              title="Allow reading container logs"
-              hint="Running applications can print sensitive data in their logs."
-            />
-            <CheckRow
-              control={<Switch checked={actionLogs} onCheckedChange={setActionLogs} />}
-              title="Allow reading deployment action logs"
-              hint="Build, deploy, pull, and certificate output can contain sensitive data."
-            />
-            {!info.local && (
-              <CheckRow
-                control={<Switch checked={recognised} onCheckedChange={setRecognised} />}
-                title={<>I recognise <span className="mono">{info.redirectHost}</span> and started this connection</>}
-              />
-            )}
-            <div className="form-actions">
-              <Button type="button" disabled={busy !== null || (!info.local && !recognised)} onClick={() => void answer("approve")}>
-                {busy === "approve" && <Loader size={13} className="spin" />}Approve
-              </Button>
-              <Button type="button" variant="outline" disabled={busy !== null} onClick={() => void answer("deny")}>Deny</Button>
-            </div>
-          </Stack>
-        )}
+      <div className="mx-auto grid max-w-[600px] gap-5 md:py-8">
+        <header><h1 className="text-xl font-semibold">{info ? `Let ${info.clientName} use this server?` : "Connect an assistant"}</h1>
+          {info && <p className="mt-1 text-[15px] text-[var(--dim)]">Approve only if you started this a moment ago. You can end it any time under <Link className="ext-link" to="/settings/api#access">Settings</Link>.</p>}</header>
+        {!info ? <p role={problem ? "alert" : "status"} className="text-[15px] text-[var(--dim)]">{problem ?? "Loading…"}</p> : <>
+          <div className={settings.card}>
+            <p className="text-[15px]">{info.local ? "It runs on the computer you are using." : <>Your approval is sent to <strong className="wrap-anywhere">{info.redirectHost}</strong>.</>}</p>
+            <p className="text-sm text-[var(--dim)]">The name is what the app calls itself. Nobody checked it.</p>
+            <code className="text-[13px] break-all text-[var(--dim)]">{info.redirectUri}</code>
+          </div>
+          <div className={settings.card}>
+            <SwitchRow title="Change projects" hint="Deploy, restart, edit settings. Off means it only reads, including the names of variables." checked={access === "write"} onChange={(on) => setAccess(on ? "write" : "read")} />
+            <SwitchRow title="Read container logs" hint="Apps sometimes print private data in them." checked={logs} onChange={setLogs} />
+            <SwitchRow title="Read deploy logs" hint="Build output can hold private data." checked={actionLogs} onChange={setActionLogs} />
+            {limited && info.groups.length > 0 && <Field label="Which projects it may change or read logs of" htmlFor="oauth-client-group" hint="It can always see the list of projects and the server's state.">
+              <AppSelect id="oauth-client-group" value={group} onValueChange={setGroup} options={[{ value: ALL_PROJECTS, label: "All projects" }, ...info.groups.map((name) => ({ value: name, label: `Only ${name}` }))]} />
+            </Field>}
+            {!info.local && <SwitchRow title={<>I know {info.redirectHost} and started this</>} checked={recognised} onChange={setRecognised} />}
+          </div>
+          <div className="flex flex-wrap gap-2 max-md:[&>*]:flex-1">
+            <Button type="button" size="lg" disabled={busy !== null || (!info.local && !recognised)} onClick={() => void answer("approve")}>{busy === "approve" && <Loader size={15} className="spin" />}Allow</Button>
+            <Button type="button" size="lg" variant="outline" disabled={busy !== null} onClick={() => void answer("deny")}>Refuse</Button>
+          </div>
+        </>}
       </div>
     </main>
   );

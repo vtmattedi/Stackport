@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertTriangle, CheckCircle, Loader } from "lucide-react";
 import { api, ApiError } from "../../api/client";
 import type { GithubRepositoryInspection, ProjectView } from "../../api/types";
 import { Combobox, type ComboboxOption } from "../Combobox";
 import { Badge } from "../ui/badge";
 import { Field } from "../ui/field";
-import { Hint } from "../ui/text";
+import styles from "./NewProjectWizard.module.scss";
 import type { AppRepository, GithubRepositories } from "./useGithubRepositories";
 
 export interface AppRepositoryChoice { installationId: number; repositoryId: number; fullName: string }
@@ -29,28 +28,12 @@ function RepositoryCheck({ repository }: { repository: AppRepository }) {
     return () => { live = false; };
   }, [repository.installationId, repository.repositoryId, branch]);
 
-  if (!branch) return <Hint>This repository has no default branch yet (it is empty). Push something to it first.</Hint>;
-  if (!result) return <Hint className="flex items-center gap-2"><Loader size={12} className="spin" />Looking at <span className="mono">{branch}</span>…</Hint>;
-  if ("error" in result) return <Hint className="flex items-center gap-2"><AlertTriangle size={12} />{result.error} You can still continue; the files are checked when they are fetched.</Hint>;
-
+  if (!branch) return <p className={styles.warning}>This repository is empty. Push something to it first.</p>;
+  if (!result) return <p className={styles.note}>Looking inside…</p>;
+  if ("error" in result) return <p className={styles.warning}>{result.error} You can continue; the files are checked when they are fetched.</p>;
   const { composeFiles, envVariableNames, truncated } = result.inspection;
-  if (composeFiles.length === 0) {
-    return (
-      <div className="flex items-start gap-2 text-xs text-[var(--warning)]">
-        <AlertTriangle size={13} className="mt-0.5 shrink-0" />
-        <span>No Compose file found on <span className="mono">{branch}</span>{truncated ? " (the repository is large, so GitHub's file list was cut short)" : ""}. Stackport deploys Compose projects: pick another repository, or choose another branch in the next step.</span>
-      </div>
-    );
-  }
-  return (
-    <div className="flex items-start gap-2 text-xs text-[var(--success)]">
-      <CheckCircle size={13} className="mt-0.5 shrink-0" />
-      <span>
-        <span className="mono">{branch}</span> has {composeFiles.length === 1 ? "a Compose file" : `${composeFiles.length} Compose files`}: <span className="mono">{composeFiles.slice(0, 3).join(", ")}{composeFiles.length > 3 ? ", …" : ""}</span>.
-        {envVariableNames.length > 0 && <> Its <span className="mono">.env.example</span> lists {envVariableNames.length} {envVariableNames.length === 1 ? "variable" : "variables"} to set.</>}
-      </span>
-    </div>
-  );
+  if (composeFiles.length === 0) return <p className={styles.warning}>There is no Compose file on {branch}{truncated ? ", as far as GitHub's shortened list shows" : ""}. Choose another repository, or another branch in the next step.</p>;
+  return <p className={styles.note}>Found {composeFiles.slice(0, 3).join(", ")}{composeFiles.length > 3 && ` and ${composeFiles.length - 3} more`} on {branch}{envVariableNames.length > 0 && `. It asks for ${envVariableNames.length} ${envVariableNames.length === 1 ? "variable" : "variables"}`}.</p>;
 }
 
 /** Picks one of the repositories the GitHub App can use: every account it is installed on, searchable, with what each repository is and
@@ -72,7 +55,7 @@ export function GithubRepositoryField({ github, projects, value, onChange, disab
       return {
         value: key(repository),
         label: repository.fullName,
-        description: project ? `Already the project "${project}"` : repository.defaultBranch ? `Default branch ${repository.defaultBranch}` : "Empty repository",
+        description: project ? `Already the project ${project}` : repository.defaultBranch ? `Default branch ${repository.defaultBranch}` : "Empty repository",
         group: accounts.get(repository.installationId),
         badges: repository.isPrivate ? <Badge variant="outline">private</Badge> : undefined,
       };
@@ -80,13 +63,12 @@ export function GithubRepositoryField({ github, projects, value, onChange, disab
 
   const selected = value ? github.repositories.find((repository) => key(repository) === key(value)) ?? null : null;
 
-  if (github.loading) return <Hint className="flex items-center gap-2"><Loader size={12} className="spin" />Reading the repositories the GitHub App can use…</Hint>;
-  if (github.error) return <Hint>{github.error}</Hint>;
-  if (!github.appReady) return <Hint>No GitHub account is connected yet. Set it up in <Link to="/settings/git">Source control</Link>.</Hint>;
+  if (github.loading) return <p className={styles.note}>Reading your repositories…</p>;
+  if (github.error) return <p className={styles.warning}>{github.error}</p>;
 
   return (
     <div className="grid gap-3">
-      <Field label="Repository" htmlFor="wizard-repository" hint={`${options.length} ${options.length === 1 ? "repository" : "repositories"} across ${accounts.size} ${accounts.size === 1 ? "account" : "accounts"}. Missing one? Give the App access to it on GitHub, then refresh the account in Settings > Git.`}>
+      <Field label="Repository" htmlFor="wizard-repository" hint={<>Is one missing? Give the App access to it on GitHub, then refresh the account under <Link className="ext-link" to="/settings/git">Git</Link>.</>}>
         <Combobox
           id="wizard-repository"
           value={value ? key(value) : ""}

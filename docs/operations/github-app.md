@@ -6,12 +6,12 @@ What an admin needs after the App is registered. The earlier 1.3.7 implementatio
 
 | Where | What |
 |---|---|
-| Settings > Git > Connection | Register, install, and connect the App. Review installations, repository counts, and credential rotation |
+| Settings > Git | Register, install, and connect the App. Review its accounts and repository counts, and replace its key or webhook secret |
 | Activity > From GitHub | Review webhook results and confirm replay of a stored delivery |
-| New-project wizard | "The GitHub App" as a way to reach a repository: pick from the connected repositories; no token is typed |
+| New project panel | "GitHub" as a way to reach a repository: pick from the connected repositories; no token is typed |
 | Project > Settings > Source and trigger | Move a project to the App (after a real read of its repository) or back to its token |
 | Project > Settings > Source and trigger > Deploy when | A push (default), a push once its checks pass (M2), or a published release (M3) |
-| Settings > Git > Connection > Import repositories | Scan an installation for repositories with a Compose file and turn selected repositories into projects |
+| Settings > Git > Accounts > Import | Scan an installation for repositories with a Compose file and turn selected repositories into projects |
 | `/api/hooks/github/app` | The App's one webhook: pushes, installation and repository changes, finished checks, releases |
 | MCP | `stackport_list_github_repositories` (read) and `stackport_create_project_from_repository` (two-step, destructive-marked) |
 
@@ -38,7 +38,7 @@ A mode the App was not registered for, or (for CI) whose permissions the install
 
 ## Importing
 
-Settings > Git > Connection > an installation > **Import repositories** looks at the default branch of each repository for a Compose file,
+Settings > Git > Accounts > **Import** beside an account looks at the default branch of each repository for a Compose file,
 shows the result, and creates a project for each one ticked: bound by repository id, on the default branch, named after the
 repository (numbered if taken), with a reserved hostname when a default managed domain is set. **Nothing is cloned or deployed.** A
 repository that is already a project, has no Compose file, or has no default branch is skipped with the reason and does not stop the
@@ -46,15 +46,15 @@ others. At most 100 repositories are looked at, and 50 imported, at a time.
 
 ## Before you start
 
-- The Stackport hostname in Domains > This console is reachable over HTTPS with a certificate GitHub trusts. Connection shows any missing requirements.
+- The Stackport hostname in Domains > This console is reachable over HTTPS with a certificate GitHub trusts. Settings > Git shows any missing requirements.
 - **Anyone who can push to a connected repository controls what runs on this host.** S11 (Docker socket containment) is not done.
 
 ## Registering and connecting
 
-1. In Settings > Git > Connection, select **Register on GitHub**. Confirm the App details and this server's addresses on GitHub.
-2. **Install on an account** (GitHub's page), choose the repositories.
-3. **Connect an account**. GitHub asks you to authorize; Stackport uses that one call to list the installations you can access, links this App's, and drops the token. An installation Stackport only hears about (from GitHub's webhook) stays **unlinked** and unusable until this step.
-4. Select **Refresh repositories** for an installation. Use those repositories in the wizard or move an existing project through Project > Settings > Source and trigger.
+1. In Settings > Git, select **Continue on GitHub**. Confirm the App details and this server's addresses on GitHub.
+2. **Add an account** (GitHub's page), choose the repositories.
+3. **Confirm** the account. GitHub asks you to authorize; Stackport uses that one call to list the installations you can access, links this App's, and drops the token. An installation Stackport only hears about (from GitHub's webhook) stays **unlinked** and unusable until this step.
+4. Use the refresh button beside an account to read its repositories again. Use them in the new project panel or move an existing project through Project > Settings > Source and trigger.
 
 ## Moving a project
 
@@ -74,7 +74,7 @@ Publishing creates one commit on the project's pinned branch. A moved branch hea
 
 ## Rotating credentials
 
-**The App's private key** (Source control > Connection > Rotate credentials). Generate a new key in the App's settings on GitHub and paste it. Stackport signs a JWT with
+**The App's private key** (Settings > Git > the menu beside the App > **Replace key or secret**). Generate a new key in the App's settings on GitHub and paste it. Stackport signs a JWT with
 it and asks GitHub who it is; only if GitHub answers with this App's id is the key stored. The old key keeps working on GitHub until you delete it there:
 do that after the new one is accepted.
 

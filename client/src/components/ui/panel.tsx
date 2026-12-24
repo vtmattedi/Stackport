@@ -32,7 +32,9 @@ export function Panel({ open, onOpenChange, title, description, children, footer
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className={styles.overlay} />
-        <Dialog.Content {...(description ? {} : { "aria-describedby": undefined })} {...contentProps}
+        <Dialog.Content {...(description ? {} : { "aria-describedby": undefined })}
+          // Not the close button, and not a field either: that would raise the keyboard on a phone.
+          onOpenAutoFocus={(event) => { event.preventDefault(); (event.currentTarget as HTMLElement | null)?.focus(); }} {...contentProps}
           style={{ "--keyboard": `${keyboard}px`, ...contentProps?.style } as React.CSSProperties}
           className={cn(styles.panel, size === "wide" && styles.wide, contentProps?.className)}>
           <span className={styles.grip} aria-hidden="true" />

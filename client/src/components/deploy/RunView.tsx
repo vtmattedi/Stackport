@@ -5,7 +5,7 @@ import { waitForActionResult } from "../../context/ActionTracker";
 import { useActionOutput } from "../../hooks/useActionOutput";
 import { useBuildProgress } from "../../hooks/useBuildProgress";
 import { isCancelableProjectAction } from "../../lib/actionLabels";
-import { deploySteps, failureLines, type DeployStep } from "../../lib/deploySteps";
+import { deploySteps, failureLines, type DeployStep, type StepState } from "../../lib/deploySteps";
 import { formatElapsed, formatEta } from "../../lib/format";
 import { notify } from "../../lib/notify";
 import { cn } from "../../lib/utils";
@@ -110,6 +110,19 @@ export function RunView({ run }: { run: Run }) {
   );
 }
 
+/** The same picture for work that is several runs in a row, such as setting a new project up. */
+export function StepsView({ steps, ok, log }: { steps: { id: string; label: string; state: StepState }[]; ok: boolean | null; log: string }) {
+  const why = ok === false ? failureLines(log) : [];
+  return (
+    <div className={styles.run}>
+      <Stage steps={steps} ok={ok} />
+      <ol className={styles.list}>{steps.map((step) => <li key={step.id} data-state={step.state} aria-current={step.state === "now" ? "step" : undefined}>{step.label}<span>{{ done: "Done", now: "Working", next: "", failed: "Failed" }[step.state]}</span></li>)}</ol>
+      {why.length > 0 && <div className={styles.why}><h3>What went wrong</h3><pre>{why.join("\n")}</pre></div>}
+      {ok === null ? <Output log={log} /> : log && <details className={styles.details}><summary>Full output</summary><Output log={log} /></details>}
+    </div>
+  );
+}
+
 /** The build output, kept at its end unless the reader has scrolled up. */
 function Output({ log }: { log: string }) {
   const box = useRef<HTMLPreElement>(null);
@@ -122,7 +135,7 @@ function Output({ log }: { log: string }) {
 const MIN_PLATES = 3;
 
 /** The logo's plates, dropped into place one step at a time: the deploy as something being built. */
-function Stage({ steps, ok }: { steps: DeployStep[]; ok: boolean | null }) {
+function Stage({ steps, ok }: { steps: { state: StepState }[]; ok: boolean | null }) {
   const plates = Math.max(MIN_PLATES, steps.length);
   const done = steps.filter((step) => step.state === "done").length;
   const landed = ok ? plates : Math.floor((done / steps.length) * plates);

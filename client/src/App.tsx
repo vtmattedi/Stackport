@@ -6,6 +6,7 @@ import { Shell } from "./components/shell/Shell";
 import { usePhone } from "./hooks/useMediaQuery";
 import { legacyTarget } from "./lib/legacyRoutes";
 import Login from "./pages/Login";
+import ErrorPage from "./pages/ErrorPage";
 import { Toaster } from "./components/ui/sonner";
 import { CommandPalette } from "./components/CommandPalette";
 import { ConfirmProvider } from "./components/ConfirmDialog";
@@ -51,10 +52,10 @@ const UpdatesPage = lazy(() => import("./pages/server/UpdatesPage"));
 const SettingsLayout = lazy(() => import("./pages/settings/SettingsLayout"));
 const NotificationsSection = lazy(() => import("./pages/settings/NotificationsSection"));
 const AccountSection = lazy(() => import("./pages/settings/AccountSection"));
-const SourceControlSection = lazy(() => import("./pages/settings/SourceControlSection"));
-const ProtectionsSection = lazy(() => import("./pages/settings/ProtectionsSection"));
+const GitPage = lazy(() => import("./pages/settings/GitPage"));
+const DefaultsPage = lazy(() => import("./pages/settings/DefaultsPage"));
 const CredentialsPage = lazy(() => import("./pages/settings/CredentialsPage"));
-const McpSection = lazy(() => import("./pages/settings/McpSection"));
+const ApiPage = lazy(() => import("./pages/settings/ApiPage"));
 const ServersPage = lazy(() => import("./pages/settings/ServersPage"));
 
 const PeerLayout = lazy(() => import("./pages/peers/PeerLayout"));
@@ -154,10 +155,10 @@ function AppRoutes() {
             <Route path="/settings" element={<SettingsLayout />}>
               <Route path="notifications" element={<NotificationsSection />} />
               <Route path="account" element={<AccountSection />} />
-              <Route path="git" element={<SourceControlSection />} />
-              <Route path="defaults" element={<ProtectionsSection />} />
+              <Route path="git" element={<GitPage />} />
+              <Route path="defaults" element={<DefaultsPage />} />
               <Route path="credentials" element={<CredentialsPage />} />
-              <Route path="api" element={<McpSection />} />
+              <Route path="api" element={<ApiPage />} />
               <Route path="servers" element={<ServersPage />} />
               <Route path="*" element={<MovedSetting />} />
             </Route>
@@ -172,7 +173,7 @@ function AppRoutes() {
 }
 
 // useBlocker, which guards unsaved forms, only works in a data router.
-const router = createBrowserRouter([{ path: "*", element: <AppRoutes /> }]);
+const router = createBrowserRouter([{ path: "*", element: <AppRoutes />, errorElement: <ErrorPage /> }]);
 
 export default function App() {
   return <RouterProvider router={router} />;
