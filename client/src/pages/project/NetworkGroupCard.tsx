@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { Loader, Network, Save } from "lucide-react";
 import { ExpandableCard } from "../../components/ExpandableCard";
 import { Button } from "../../components/ui/button";
@@ -30,6 +31,8 @@ export function NetworkGroupCard({ project }: { project: Instance }) {
   }, [project.id]);
 
   const changed = view !== null && (group.trim().toLowerCase() !== (view.group ?? "") || services.join() !== view.services.join());
+  // The settings stay mounted while another tab of this instance is open.
+  useUnsavedChanges(changed, ({ pathname }) => `${pathname}/`.startsWith(`/instances/${project.id}/`));
 
   async function save() {
     setSaving(true);

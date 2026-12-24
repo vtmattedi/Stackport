@@ -1,4 +1,5 @@
 import { PolicyViolations } from "./project/PolicyViolations";
+import { useDiscardUnsavedChanges } from "../components/UnsavedChanges";
 import { RevisionPreview, useDeployWithPreview } from "../components/RevisionPreview";
 import { lazy, memo, Suspense, useEffect, useMemo, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
@@ -275,6 +276,7 @@ export default function ProjectDetails() {
   const confirm = useConfirm();
   const { refreshSystem, startProjectAction, redeployProjectContainer, dropProjectServiceVolumes } = useSystemActions();
   const deployWithPreview = useDeployWithPreview();
+  const discardUnsaved = useDiscardUnsavedChanges();
   const projectId = Number(id);
   const projectValid = Number.isInteger(projectId) && projectId > 0;
   // Server data lives in the query cache (useProjectData.ts); socket events and the
@@ -549,6 +551,7 @@ export default function ProjectDetails() {
       if (project.isPrimary) await api.deleteProject(project.projectId);
       else await api.deleteInstance(project.id);
       notify.success(`${projectName} deleted.`, { id: toastId });
+      discardUnsaved();
       navigate(project.isPrimary ? "/projects" : `/projects/${project.projectId}/instances`);
     } catch (err) {
       notify.error(err, `Failed to delete ${projectName}`, { id: toastId });
@@ -724,8 +727,8 @@ export default function ProjectDetails() {
                         {loadingBranches ? <Loader size={13} className="spin" /> : <RefreshCw size={13} />}
                       </Button>
                     </div>
-                    <div id="deploy-branch-refresh-status" className="muted-text" role="status">
-                      {loadingBranches ? "Refreshing branches…" : branchError ? `Could not refresh branches. ${branchError}` : ""}
+                    <div id="deploy-branch-refresh-status" className="muted-text wrap-anywhere" role="status">
+                      {loadingBranches ? "Refreshing branches…" : branchError ? <>Could not refresh branches. {branchError} <Link className="ext-link" to={`/projects/${project.projectId}/settings`}>Check GitHub access</Link></> : ""}
                     </div>
                   </div>
                 )}
@@ -1097,9 +1100,11 @@ export default function ProjectDetails() {
                     <div className={styles.commandRow}>
                       <Button type="button" variant="outline" className={styles.dangerAction}
                         onClick={() => void deleteCurrentProject()} disabled={repoBusy}>
-                        {deletingProject ? <Loader size={13} className="spin" /> : <Trash2 size={13} />} Delete project
+                        {deletingProject ? <Loader size={13} className="spin" /> : <Trash2 size={13} />} {project.isPrimary ? "Delete project" : `Delete instance ${project.instanceName}`}
                       </Button>
-                      <p>Removes the project record, settings, routes, and history from Stackport.</p>
+                      <p>{project.isPrimary
+                        ? "Removes the project with all its instances: settings, routes, and history leave Stackport."
+                        : "Removes only this instance, with its containers, checkout, routes, and history. The project and its other instances stay."}</p>
                     </div>
                   </div>
                 </section>

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader, Mail, Save, Send } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -34,6 +35,7 @@ export function EmailNotifications({ onDelivery }: { onDelivery: () => void }) {
     draft.enabled !== saved.enabled || draft.provider !== saved.provider || draft.credentialId !== saved.credentialId ||
     draft.fromAddress !== saved.fromAddress || draft.toAddress !== saved.toAddress
   );
+  useUnsavedChanges(changed);
   const testBlocked = !saved?.hasApiKey || !saved.fromAddress || !saved.toAddress
     ? "Save an API key and both email addresses to send a test." : undefined;
   const testHelp = changed ? "Save your email changes before sending a test." : testBlocked;

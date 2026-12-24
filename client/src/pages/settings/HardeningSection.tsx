@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { AlertCircle, Container, Loader, Save } from "lucide-react";
 import { api, ApiError } from "../../api/client";
 import type { HardeningDefaults } from "../../api/types";
@@ -41,6 +42,7 @@ export default function HardeningSection() {
   if (!draft || !saved) return <Loader size={14} className="spin" />;
 
   const dirty = draft.pidsLimit !== saved.pidsLimit || draft.memoryMb !== saved.memoryMb;
+  useUnsavedChanges(dirty);
   return (
     <section className="card" aria-labelledby="container-defaults-heading">
       <h3 className="card-title" id="container-defaults-heading"><Container size={13} />Container defaults</h3>

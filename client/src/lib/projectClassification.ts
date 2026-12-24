@@ -13,6 +13,7 @@ export function splitTags(value: string): string[] {
 export function classificationLabelError(value: string): string | undefined {
   if (value.trim().length > MAX_CLASSIFICATION_LABEL) return "Use 64 characters or fewer.";
   if (Array.from(value.trim()).some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) return "Remove control characters.";
+  return undefined;
 }
 
 export function classificationDraft(value?: ProjectClassification | null): ClassificationDraft {
@@ -26,6 +27,11 @@ export function classificationValue(value: ClassificationDraft): ProjectClassifi
   return purpose || environment || tags.length ? { purpose, environment, tags } : null;
 }
 
+function sameClassification(a: ProjectClassification | null, b: ProjectClassification | null): boolean {
+  return (a?.purpose ?? null) === (b?.purpose ?? null) && (a?.environment ?? null) === (b?.environment ?? null) &&
+    (a?.tags ?? []).join("\n") === (b?.tags ?? []).join("\n");
+}
+
 export function organizationPatch(
   project: { groupName: string | null; classification?: ProjectClassification | null },
   group: string, draft: ClassificationDraft,
@@ -34,6 +40,6 @@ export function organizationPatch(
   const classification = classificationValue(draft);
   const patch: { groupName?: string | null; classification?: ProjectClassification | null } = {};
   if (group !== (project.groupName ?? "") && groupName !== project.groupName) patch.groupName = groupName;
-  if (JSON.stringify(classification) !== JSON.stringify(project.classification ?? null)) patch.classification = classification;
+  if (!sameClassification(classification, project.classification ?? null)) patch.classification = classification;
   return patch;
 }

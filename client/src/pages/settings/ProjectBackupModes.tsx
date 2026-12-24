@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { useQuery } from "@tanstack/react-query";
 import { Loader } from "lucide-react";
 import { api } from "../../api/client";
@@ -29,6 +30,7 @@ function ProjectRow({ project, postgresDumpCommand, reload }: { project: Project
   const id = `project-backup-${project.projectId}`;
   const dump = copyMode === "dump";
   const changed = copyMode !== project.copyMode || dumpService !== (project.dumpService ?? "") || dumpCommand !== (project.dumpCommand ?? "");
+  useUnsavedChanges(changed);
   const serviceError = dump && dumpService.trim() && !SERVICE_NAME.test(dumpService.trim()) ? "Enter the Compose service name, such as db." : undefined;
   const ready = !dump || (SERVICE_NAME.test(dumpService.trim()) && dumpCommand.trim().length > 0);
   async function submit(event: FormEvent) {

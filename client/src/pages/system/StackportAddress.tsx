@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { KeyRound, Loader, Radio, RotateCw, Save, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { NginxAppConfig } from "../../api/types";
@@ -32,6 +33,7 @@ export function StackportAddress() {
   const [certResult, setCertResult] = useState<{ ok: boolean; output: string } | null>(null);
 
   const changed = dirty && (!app || enabled !== app.enabled || domain !== app.domain || useSsl !== app.useSsl);
+  useUnsavedChanges(changed);
 
   useEffect(() => {
     if (changed || !app) return;

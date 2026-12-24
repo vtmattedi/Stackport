@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api, ApiError } from "../../api/client";
@@ -38,6 +39,7 @@ function HostingerPanel({ settings, reload, onSaved }: {
   const [busy, setBusy] = useState(false);
   const { enabled, credentialId, vpsId, revision } = draft ?? settings;
   const stale = revision !== settings.revision;
+  useUnsavedChanges(enabled !== settings.enabled || credentialId !== settings.credentialId || vpsId !== settings.vpsId);
   const vps = String(vpsId ?? "");
   const credentials = useQuery({ queryKey: ["credentials"], queryFn: api.listCredentials });
   const servers = useQuery({

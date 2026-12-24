@@ -12,6 +12,7 @@ import { useLocalStorageState } from "../hooks/useLocalStorageState";
 import { actionLabel } from "../lib/actionLabels";
 import { buildHomeModel, projectNeedsAttention, summarizeHomeGroups, type HomeGroup, type HomeIssue, type HomeState } from "../lib/homeStatus";
 import { useHomeStatus } from "../hooks/useHomeStatus";
+import { useSystemSelector } from "../context/SystemContext";
 import { cn } from "../lib/utils";
 import styles from "./Home.module.scss";
 
@@ -68,7 +69,7 @@ function Group({ group, stale, groupBy, filters }: {
   return <section className={styles.panel}>
     <button type="button" className={styles.groupHeader} onClick={() => setOpen(v => !v)} aria-expanded={open} aria-controls={detailsId}>
       <FolderDot size={17} />
-      <span className={styles.groupName}><strong>{group.label}</strong><span className={styles.dim}>{n} {n === 1 ? "project" : "projects"}</span></span>
+      <span className={styles.groupName}><strong>{group.label}</strong><span className={styles.dim}>{countLabel(n, "instance")}</span></span>
       {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
     </button>
     <div className={styles.groupStatus}>
@@ -130,7 +131,8 @@ export default function Home() {
   const filtered = ORGANIZATION_DIMENSIONS.some((dimension) => filters[dimension].kind !== "any") || filters.tags.kind !== "any";
   const clearFilters = () => setFilters(EMPTY_ORGANIZATION_FILTERS);
   const host = report?.host;
-  const affectedProjects = model?.projects.filter(projectNeedsAttention).length ?? 0;
+  const projectCount = useSystemSelector((snap) => snap.projects?.length ?? null);
+  const affectedInstances = model?.projects.filter(projectNeedsAttention).length ?? 0;
   const hostConditions = model?.alerts.filter(a => a.scope === "host").length ?? 0;
   const trafficMissing = report?.projects.some(p => p.state === "ready" && p.traffic === null) ?? false;
   return <main className={cn("main main-wide", styles.home)}>
@@ -156,9 +158,9 @@ export default function Home() {
         ))}
         {model.alerts.length > 0 && <Attention alerts={model.alerts} stale={stale} trafficMissing={trafficMissing} />}
         <div className={styles.stats}>
-          <Stat label="Projects" value={report.projects.length} sub={stale ? "Last known inventory" : "Local inventory"} />
-          <Stat label="Ready" value={model.uncertain ? "—" : `${model.counts.ready} / ${report.projects.length}`} sub={model.uncertain ? "Unconfirmed" : `${model.counts.paused} paused · ${model.counts["not-deployed"]} not deployed`} tone={!model.uncertain && model.counts.ready > 0 ? styles.good : undefined} />
-          <Stat label="Needs attention" value={stale ? "—" : model.alerts.length} sub={stale ? "Unconfirmed" : `${countLabel(affectedProjects, "project")} · ${countLabel(hostConditions, "host condition")}`} tone={!stale && model.alerts.length > 0 ? styles.warn : undefined} />
+          <Stat label="Projects" value={projectCount ?? "—"} sub={countLabel(report.projects.length, "instance")} />
+          <Stat label="Instances ready" value={model.uncertain ? "—" : `${model.counts.ready} / ${report.projects.length}`} sub={model.uncertain ? "Unconfirmed" : `${model.counts.paused} paused · ${model.counts["not-deployed"]} not deployed`} tone={!model.uncertain && model.counts.ready > 0 ? styles.good : undefined} />
+          <Stat label="Needs attention" value={stale ? "—" : model.alerts.length} sub={stale ? "Unconfirmed" : `${countLabel(affectedInstances, "instance")} · ${countLabel(hostConditions, "host condition")}`} tone={!stale && model.alerts.length > 0 ? styles.warn : undefined} />
           <Stat label="Running actions" value={stale ? "—" : report.actions.length} sub={stale ? "Unconfirmed" : "Deploys and other operations"} />
         </div>
         <div className={model.alerts.length === 0 ? styles.overview : undefined}>
@@ -197,7 +199,7 @@ export default function Home() {
               </Field>
               <OrganizationFilterButton filters={filters} facets={overview.facets} onChange={setFilters} />
             </div>
-            <p className={styles.dim} role="status">{filtered ? `Filtered scope · ${overview.items.length} of ${report.projects.length} projects` : countLabel(report.projects.length, "project")}</p>
+            <p className={styles.dim} role="status">{filtered ? `Filtered scope · ${overview.items.length} of ${report.projects.length} instances` : countLabel(report.projects.length, "instance")}</p>
             <OrganizationFilterChips filters={filters} facets={overview.facets} onChange={setFilters} onClear={clearFilters} />
           </>}
           {groups.length === 0 ? <section className={styles.panel}><div className={styles.body}><p>{!report.projects.length ? stale ? "Project inventory unconfirmed." : "No projects yet." : "No projects match these filters."}</p>{!report.projects.length && !stale && <Link to="/projects" className="ext-link">Set up a project</Link>}</div></section>

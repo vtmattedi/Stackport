@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { FileText, FolderDot, GitBranch, HeartPulse, KeyRound, Loader, Network, RefreshCw, Save, ShieldAlert } from "lucide-react";
 import { Link } from "react-router-dom";
 import { ActionSelect, AppSelect } from "../../components/AppSelect";
@@ -111,6 +112,8 @@ export function SettingsTab({ project, setProject, domains, branches, loadingBra
     healthValues.deployHealthGraceS !== project.deployHealthGraceS ||
     healthValues.autoRollbackUnhealthy !== project.autoRollbackUnhealthy;
   const proxyChanged = proxyValues.nginxExtraConfig !== project.nginxExtraConfig || proxyValues.nginxExtraBlocks !== project.nginxExtraBlocks;
+  // The settings stay mounted while another tab of this instance is open.
+  useUnsavedChanges(sourceChanged || healthChanged || proxyChanged || nameChanged, ({ pathname }) => `${pathname}/`.startsWith(`/instances/${project.id}/`));
 
   async function save(section: Section, update: () => Promise<Instance>) {
     setSaving(section);

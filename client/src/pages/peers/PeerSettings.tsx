@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useDiscardUnsavedChanges, useUnsavedChanges } from "../../components/UnsavedChanges";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader, MoveRight } from "lucide-react";
@@ -35,6 +36,9 @@ export function PeerSettings({ peer, project }: { peer: PeerTarget; project: Rem
   const call = usePeerCall(peer.id);
   const confirm = useConfirm();
   const navigate = useNavigate();
+  const discardUnsaved = useDiscardUnsavedChanges();
+  useUnsavedChanges(canWrite && (name.trim() !== project.name || group.trim() !== (project.group ?? "") || branch.trim() !== (project.branch ?? "") ||
+    endpoint.trim() !== (project.healthCheck.endpoint ?? "") || interval !== String(project.healthCheck.intervalS) || trigger !== project.deployTrigger));
 
   async function destroy(purge: boolean) {
     const ok = await confirm({
@@ -56,6 +60,7 @@ export function PeerSettings({ peer, project }: { peer: PeerTarget; project: Rem
         await call("DELETE", `/instances/${project.id}`);
         notify.success(`${project.name} deleted from ${peer.name}.`);
         void queryClient.invalidateQueries({ queryKey: queryKeys.peerProjects(peer.id) });
+        discardUnsaved();
         navigate(`/peers/${peer.id}`);
       }
     } catch (err) {

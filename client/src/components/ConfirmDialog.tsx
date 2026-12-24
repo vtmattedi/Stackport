@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, CircleHelp } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { Button } from "./ui/button";
 
@@ -75,8 +75,8 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
                 const trigger = returnFocus.current;
                 if (trigger?.isConnected) trigger.focus({ preventScroll: true });
               }}>
-              <div className="confirm-icon" aria-hidden="true">
-                <AlertTriangle size={18} />
+              <div className={state.destructive ? "confirm-icon confirm-icon-danger" : "confirm-icon"} aria-hidden="true">
+                {state.destructive ? <AlertTriangle size={18} /> : <CircleHelp size={18} />}
               </div>
               <div className="confirm-copy">
                 <Dialog.Title>{state.title}</Dialog.Title>
