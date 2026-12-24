@@ -45,7 +45,7 @@ export function BackupsSection() {
       <SettingsCard scope="instance">
         <ActionRow title={schedule?.enabled && schedule.nextRun ? `Next backup ${formatShortDateTime(new Date(schedule.nextRun).toISOString())}` : "No schedule of its own"}
           hint={<>{last ? `Last one ${formatShortDateTime(new Date(last.createdAt).toISOString())}. ` : ""}The full backup of the server includes this project too.</>}>
-          <Button asChild variant="outline"><Link to="/server/backups">{schedule?.enabled ? "Schedule and archives" : "Set a schedule"}</Link></Button>
+          <Button asChild variant="outline"><Link to={`/server/backups?project=${instance.id}`}>{schedule?.enabled ? "Change the schedule" : "Set a schedule"}</Link></Button>
         </ActionRow>
         {modes.error ? <Hint role="alert" className="text-destructive">{modes.error.message}</Hint> : (
           <div className={styles.fields}>

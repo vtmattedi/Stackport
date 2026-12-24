@@ -19,7 +19,10 @@ import { SystemProvider } from "./context/SystemContext";
 
 // Each page is its own chunk, so the login screen and first page don't download
 // every other page (and their charting/terminal libraries) up front.
-const Activity = lazy(() => import("./pages/Logs"));
+const ActivityLayout = lazy(() => import("./pages/activity/ActivityLayout"));
+const Timeline = lazy(() => import("./pages/activity/Timeline").then((module) => ({ default: module.Timeline })));
+const GithubDeliveries = lazy(() => import("./pages/activity/GithubDeliveries").then((module) => ({ default: module.GithubDeliveries })));
+const NotificationHistory = lazy(() => import("./pages/activity/NotificationHistory").then((module) => ({ default: module.NotificationHistory })));
 const Overview = lazy(() => import("./pages/overview/Overview"));
 const Projects = lazy(() => import("./pages/Projects"));
 const ProjectPage = lazy(() => import("./pages/project/ProjectPage"));
@@ -29,21 +32,20 @@ const OAuthConsent = lazy(() => import("./pages/OAuthConsent"));
 const DomainsLayout = lazy(() => import("./pages/domains/DomainsLayout"));
 const HostnamesPage = lazy(() => import("./pages/domains/HostnamesPage"));
 const BaseDomains = lazy(() => import("./pages/domains/BaseDomains").then((module) => ({ default: module.BaseDomains })));
-const DnsPage = lazy(() => import("./pages/domains/DnsPage"));
 const StackportAddress = lazy(() => import("./pages/domains/StackportAddress").then((module) => ({ default: module.StackportAddress })));
 const ProxySection = lazy(() => import("./pages/domains/ProxySection").then((module) => ({ default: module.ProxySection })));
 
-const TrafficLayout = lazy(() => import("./pages/insights/TrafficLayout"));
-const TrafficOverview = lazy(() => import("./pages/insights/OverviewSection"));
-const TrafficHostnames = lazy(() => import("./pages/insights/TrafficSection"));
-const TrafficRequests = lazy(() => import("./pages/insights/RequestsSection"));
-const TrafficAnomalies = lazy(() => import("./pages/insights/AnomaliesSection"));
+const TrafficLayout = lazy(() => import("./pages/traffic/TrafficLayout"));
+const TrafficOverview = lazy(() => import("./pages/traffic/TrafficOverview"));
+const TrafficRequests = lazy(() => import("./pages/traffic/RequestsPage"));
+const TrafficAnomalies = lazy(() => import("./pages/traffic/AnomaliesPage"));
 
 const ServerLayout = lazy(() => import("./pages/server/ServerLayout"));
 const HealthPage = lazy(() => import("./pages/server/HealthPage"));
-const DockerSection = lazy(() => import("./pages/server/DockerSection").then((module) => ({ default: module.DockerSection })));
+const ContainersPage = lazy(() => import("./pages/server/ContainersPage"));
+const StorageSection = lazy(() => import("./pages/server/StorageSection"));
 const NetworksSection = lazy(() => import("./pages/server/NetworksSection").then((module) => ({ default: module.NetworksSection })));
-const BackupSection = lazy(() => import("./pages/server/BackupSection"));
+const BackupsPage = lazy(() => import("./pages/server/backup/BackupsPage"));
 const UpdatesPage = lazy(() => import("./pages/server/UpdatesPage"));
 
 const SettingsLayout = lazy(() => import("./pages/settings/SettingsLayout"));
@@ -118,7 +120,7 @@ function AppRoutes() {
             <Route path="/domains" element={<DomainsLayout />}>
               <Route path="hostnames" element={<HostnamesPage />} />
               <Route path="base" element={<BaseDomains />} />
-              <Route path="dns" element={<DnsPage />} />
+              <Route path="dns" element={<Navigate to="/domains/base" replace />} />
               <Route path="console" element={<StackportAddress />} />
               <Route path="proxy" element={<ProxySection />} />
               <Route path="*" element={<Navigate to="/domains/hostnames" replace />} />
@@ -126,19 +128,25 @@ function AppRoutes() {
             </Route>
             <Route path="/traffic" element={<TrafficLayout />}>
               <Route path="overview" element={<TrafficOverview />} />
-              <Route path="hostnames" element={<TrafficHostnames />} />
+              <Route path="hostnames" element={<Navigate to="/traffic/overview" replace />} />
               <Route path="requests" element={<TrafficRequests />} />
               <Route path="anomalies" element={<TrafficAnomalies />} />
               <Route path="*" element={<Navigate to="/traffic/overview" replace />} />
               <Route index element={<Navigate to="/traffic/overview" replace />} />
             </Route>
-            <Route path="/activity" element={<Activity />} />
+            <Route path="/activity" element={<ActivityLayout />}>
+              <Route index element={<Timeline />} />
+              <Route path="timeline" element={<Navigate to="/activity" replace />} />
+              <Route path="github" element={<GithubDeliveries />} />
+              <Route path="notifications" element={<NotificationHistory />} />
+              <Route path="*" element={<Navigate to="/activity" replace />} />
+            </Route>
             <Route path="/server" element={<ServerLayout />}>
               <Route path="health" element={<HealthPage />} />
-              <Route path="containers" element={<DockerSection view="containers" />} />
+              <Route path="containers" element={<ContainersPage />} />
               <Route path="network" element={<NetworksSection />} />
-              <Route path="storage" element={<DockerSection view="storage" />} />
-              <Route path="backups" element={<BackupSection />} />
+              <Route path="storage" element={<StorageSection />} />
+              <Route path="backups" element={<BackupsPage />} />
               <Route path="updates" element={<UpdatesPage />} />
               <Route path="*" element={<Navigate to="/server/health" replace />} />
               <Route index element={<Navigate to="/server/health" replace />} />

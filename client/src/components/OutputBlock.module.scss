@@ -1,0 +1,17 @@
+.output-shell {
+  position: relative;
+  margin-top: 8px;
+}
+
+.output-dismiss {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 1;
+  color: var(--dim);
+}
+
+.output-block {
+  padding-right: 28px;
+  font-size: 0.76em;
+}

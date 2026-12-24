@@ -1,6 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Dialog } from "radix-ui";
-import { Loader, X } from "lucide-react";
+import { Loader } from "lucide-react";
 import { api } from "../../api/client";
 import type { DomainSearchResult } from "../../api/domainManagement";
 import { Alert, AlertDescription } from "../../components/ui/alert";
@@ -11,27 +10,8 @@ import { Input } from "../../components/ui/input";
 import { Stack } from "../../components/ui/stack";
 import { Hint } from "../../components/ui/text";
 
-export function DomainAvailability({ initialDomain }: { initialDomain: string }) {
-  return <Dialog.Root>
-    <Dialog.Trigger asChild><Button type="button" variant="outline">Check availability</Button></Dialog.Trigger>
-    <Dialog.Portal>
-      <Dialog.Overlay className="modal-backdrop">
-        <Dialog.Content className="modal-panel">
-          <div className="flex items-center justify-between gap-3">
-            <Dialog.Title className="text-base font-semibold">Domain availability</Dialog.Title>
-            <Dialog.Close asChild>
-              <Button type="button" size="icon" variant="ghost" aria-label="Close domain availability"><X size={16} /></Button>
-            </Dialog.Close>
-          </div>
-          <Dialog.Description className="mb-3 text-sm text-[var(--dim)]">See which domains Hostinger offers to register.</Dialog.Description>
-          <AvailabilityForm initialDomain={initialDomain} />
-        </Dialog.Content>
-      </Dialog.Overlay>
-    </Dialog.Portal>
-  </Dialog.Root>;
-}
-
-function AvailabilityForm({ initialDomain }: { initialDomain: string }) {
+/** Asks Hostinger which names can still be registered. */
+export function AvailabilityForm({ initialDomain }: { initialDomain: string }) {
   const [domain, setDomain] = useState(() => initialDomain.trim().split(".")[0] ?? "");
   const [tlds, setTlds] = useState("com, net, org, com.br, br");
   const [results, setResults] = useState<DomainSearchResult[] | null>(null);

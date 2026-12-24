@@ -113,7 +113,7 @@ export function listActivity(query: ActivityQuery = {}): ActivityPage {
     return item;
   });
 
-  getAuditEntries(500).forEach((entry, index) => {
+  getAuditEntries(1_000).forEach((entry, index) => {
     const instanceId = auditInstance(entry, byId, byName, primaryOf);
     const runKind = RUN_AUDIT.get(entry.action);
     if (runKind) {

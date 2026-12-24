@@ -7,7 +7,7 @@ What an admin needs after the App is registered. The earlier 1.3.7 implementatio
 | Where | What |
 |---|---|
 | Settings > Git > Connection | Register, install, and connect the App. Review installations, repository counts, and credential rotation |
-| Settings > Git > Deliveries | Review webhook results and confirm replay of a stored delivery |
+| Activity > From GitHub | Review webhook results and confirm replay of a stored delivery |
 | New-project wizard | "The GitHub App" as a way to reach a repository: pick from the connected repositories; no token is typed |
 | Project > Settings > Source and trigger | Move a project to the App (after a real read of its repository) or back to its token |
 | Project > Settings > Source and trigger > Deploy when | A push (default), a push once its checks pass (M2), or a published release (M3) |

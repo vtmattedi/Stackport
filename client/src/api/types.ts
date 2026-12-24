@@ -1189,30 +1189,6 @@ export interface NotificationLogEntry {
   sentAt: string;
 }
 
-export interface MetricsData {
-  deploys: {
-    total: number;
-    success: number;
-    failed: number;
-    byDay: Array<{ date: string; success: number; failed: number }>;
-    recentFailures: Array<{ id: string; projectId: number; projectName: string; createdAt: string }>;
-  };
-  healthChecks: {
-    projects: Array<{
-      id: number;
-      name: string;
-      status: string;
-      lastCheckedAt: string | null;
-      lastResponseMs: number | null;
-    }>;
-  };
-  notifications: {
-    total: number;
-    success: number;
-    failed: number;
-  };
-}
-
 export interface NginxDomainStat {
   host: string;
   requests: number;

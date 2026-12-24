@@ -83,7 +83,6 @@ import type {
   ComposeFileContent,
   ProjectDeploy,
   ProjectDeploymentRevision,
-  MetricsData,
   NginxMetrics,
   NginxLogEntriesResult,
   HardwareData,
@@ -740,7 +739,6 @@ export const api = {
   }),
 
   // Metrics
-  getMetrics: (days?: number, projectIds?: number[], hours?: number) => request<MetricsData>(`/metrics${buildQuery({ days: days ?? "", hours: hours ?? "", projects: projectIds?.join(",") ?? "" })}`),
   getNginxMetrics: (params?: { period?: string; excludeServerIp?: boolean; excludeHealthChecks?: boolean; excludeHost?: string; hosts?: string; workloadOnly?: boolean }) =>
     request<NginxMetrics>(`/metrics/nginx${buildQuery(params ?? {})}`),
   getNginxLogEntries: (params?: { period?: string; excludeServerIp?: boolean; excludeHealthChecks?: boolean; excludeHost?: string; host?: string; hosts?: string; workloadOnly?: boolean; limit?: number }) =>

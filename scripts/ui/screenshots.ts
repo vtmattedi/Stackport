@@ -18,10 +18,11 @@ import { HARNESS_PASSWORD, HARNESS_USER, startHarness } from "./harness";
  */
 
 const DEFAULT_PAGES = [
-  "/projects", "/projects>Add new project", "/projects/1/domains", "/projects/1/settings", "/logs",
-  "/host/hardware", "/host/docker", "/host/networks", "/host/nginx", "/host/certbot", "/host/power",
-  "/insights/overview", "/settings/general", "/settings/notifications", "/settings/deploy-triggers", "/settings/domains", "/settings/protections",
-  "/settings/github", "/settings/credentials", "/settings/mcp", "/settings/encryption",
+  "/overview", "/projects", "/projects/1", "/projects/1/deployments", "/projects/1/domains", "/projects/1/variables", "/projects/1/logs", "/projects/1/settings",
+  "/domains/hostnames", "/domains/base", "/domains/console", "/domains/proxy", "/traffic/overview", "/traffic/requests", "/traffic/anomalies",
+  "/activity", "/activity/github", "/activity/notifications",
+  "/server/health", "/server/containers", "/server/network", "/server/storage", "/server/backups", "/server/updates",
+  "/settings/account", "/settings/notifications", "/settings/git", "/settings/defaults", "/settings/credentials", "/settings/api", "/settings/servers",
 ];
 
 function option(name: string): string | undefined {

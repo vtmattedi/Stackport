@@ -1,6 +1,6 @@
 import type { Instance } from "../api/types";
 
-export type SourceControlView = "connection" | "triggers" | "deliveries";
+export type SourceControlView = "connection" | "triggers";
 
 export function sourceControlPath(view: SourceControlView, projectId?: number | string) {
   const params = new URLSearchParams();

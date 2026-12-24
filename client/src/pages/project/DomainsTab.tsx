@@ -158,7 +158,7 @@ export default function DomainsTab() {
     <div className={styles.tab}>
       <section className={styles.card} aria-labelledby="hostnames-heading">
         <header>
-          <div><h2 id="hostnames-heading">Hostnames</h2><p>Addresses people open in a browser. DNS records are under <Link className="ext-link" to="/domains/dns">Domains</Link>.</p></div>
+          <div><h2 id="hostnames-heading">Hostnames</h2><p>Addresses people open in a browser. DNS records are under <Link className="ext-link" to="/domains/base">Domains</Link>.</p></div>
           <span className={styles.tools}>
             {hasRoutes && <Button type="button" variant="outline" size="icon" onClick={() => void health.refetch()} disabled={health.isFetching} aria-label="Check that the containers answer" title="Check that the containers answer"><RefreshCw size={15} className={health.isFetching ? "spin" : undefined} /></Button>}
             <Button type="button" onClick={() => setTask({ kind: "add" })} disabled={managed.isLoading}><Plus size={14} />Add hostname</Button>

@@ -189,7 +189,7 @@ export default function BrowserPushSection({ active, onDelivery }: { active: boo
           <li key={row.id}>{row.label} · {row.ok ? "Accepted by push service" : row.error ?? "Submission failed"}</li>
         ))}</ul>
       ) : <Hint>No browser received a test submission.</Hint>}
-      <Link className="ext-link text-xs" to="/settings/notifications?view=history&channel=web_push">View browser push deliveries</Link>
+      <Link className="ext-link text-xs" to="/activity/notifications?channel=web_push">View browser push deliveries</Link>
     </div>;
   }
 
@@ -296,7 +296,7 @@ export default function BrowserPushSection({ active, onDelivery }: { active: boo
           {status.lastSuccessfulAcceptanceAt && <Hint>Last provider acceptance {formatShortDateTime(status.lastSuccessfulAcceptanceAt)}</Hint>}
           {status.queueWarning && <Hint role="alert">{status.queueWarning}</Hint>}
         </>}
-        <Link className="ext-link text-sm" to="/settings/notifications?view=history&channel=web_push">View browser push deliveries</Link>
+        <Link className="ext-link text-sm" to="/activity/notifications?channel=web_push">View browser push deliveries</Link>
       </Stack>
     </Disclosure>}
   </Stack>;

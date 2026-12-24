@@ -332,7 +332,7 @@ function McpAccess({ client }: { client: McpClient }) {
                   hint="List records in DNS-enabled domains through the API or MCP." />
                 <CheckRow control={<Switch checked={dnsWrite} onCheckedChange={setDnsWrite} />} title="Allow DNS writes"
                   hint="Request record changes for a Stackport administrator to review and apply." />
-                <Hint>Review each request in <Link className="ext-link" to="/domains/dns">DNS approvals</Link>.</Hint>
+                <Hint>Review each request in <Link className="ext-link" to="/domains/base">DNS approvals</Link>.</Hint>
               </>}
             </fieldset>
             <Button type="submit" disabled={creating || !!created || !name.trim()}>

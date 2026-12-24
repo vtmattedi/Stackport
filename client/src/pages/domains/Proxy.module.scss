@@ -1,0 +1,11 @@
+.result { padding: 0 18px 14px; font-size: 14px; summary { color: var(--dim); cursor: pointer; } p { margin-bottom: 6px; color: var(--danger); &[data-ok="true"] { color: var(--success); } } @media (max-width: 760px) { padding-inline: 14px; } }
+.file { display: grid; gap: 10px; min-width: 0; padding: 0 18px 18px; font-size: 14px; > p { color: var(--dim); overflow-wrap: anywhere; } @media (max-width: 760px) { padding-inline: 14px; } }
+
+.where {
+  color: var(--dim);
+  font-size: 14px;
+  summary { cursor: pointer; }
+  dl { display: grid; gap: 8px; margin-top: 10px; }
+  div { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 2px 16px; @media (max-width: 760px) { grid-template-columns: minmax(0, 1fr); } }
+  dd { color: var(--text); overflow-wrap: anywhere; }
+}

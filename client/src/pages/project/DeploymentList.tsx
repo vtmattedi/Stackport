@@ -1,12 +1,10 @@
-import { useEffect, useState } from "react";
-import { ChevronDown, Loader } from "lucide-react";
-import { api } from "../../api/client";
-import type { ProjectDeploy } from "../../api/types";
+import { useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { useDeployPanel } from "../../components/deploy/DeployPanel";
+import { RunLog } from "../../components/RunLog";
 import { TimeAgo } from "../../components/TimeAgo";
 import { Button } from "../../components/ui/button";
 import { actionLabel } from "../../lib/actionLabels";
-import { failureLines } from "../../lib/deploySteps";
 import type { DeploymentEntry, DeploymentState } from "../../lib/deploymentHistory";
 import { cn } from "../../lib/utils";
 import { useProjectPage } from "./ProjectContext";
@@ -68,25 +66,9 @@ function Entry({ entry, compact, startOpen }: { entry: DeploymentEntry; compact?
       {open && expandable && (
         <div className={styles.detail}>
           {revision?.blockedReason && <p className={styles.blocked}>{revision.blockedReason}</p>}
-          {deploy?.hasLog && <DeployLog deploy={deploy} />}
+          {deploy?.hasLog && <RunLog id={deploy.id} failed={deploy.status === "failed"} />}
         </div>
       )}
     </li>
   );
-}
-
-function DeployLog({ deploy }: { deploy: ProjectDeploy }) {
-  const [log, setLog] = useState<string | null>(null);
-  useEffect(() => {
-    const abort = new AbortController();
-    api.getActionLog(deploy.id, abort.signal).then(setLog).catch(() => { if (!abort.signal.aborted) setLog(""); });
-    return () => abort.abort();
-  }, [deploy.id]);
-  if (log === null) return <Loader size={15} className="spin" aria-label="Loading the log" />;
-  if (!log) return <p className={styles.gone}>The log of this deploy is no longer stored.</p>;
-  const why = deploy.status === "failed" ? failureLines(log) : [];
-  return why.length > 0 ? <>
-    <pre className={styles.why}>{why.join("\n")}</pre>
-    <details><summary>Full log</summary><pre className={styles.log}>{log}</pre></details>
-  </> : <pre className={styles.log}>{log}</pre>;
 }
