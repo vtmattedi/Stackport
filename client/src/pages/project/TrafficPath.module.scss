@@ -1,6 +1,9 @@
-$phone: 760px;
+// The card is narrower than the page: beside the side column it has about 660px on a 1440px screen. So it measures itself.
+$beside: 860px;
+$stacked: 560px;
 
 .card {
+  container-type: inline-size;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: radial-gradient(760px 300px at 0 60%, #1a1d3d, var(--surface) 65%);
@@ -32,7 +35,7 @@ $phone: 760px;
   [data-tone="bad"] { color: var(--danger); }
 }
 
-.host { flex: 0 1 auto; }
+.host { flex: 0 1 auto; min-width: 130px; }
 .port { color: var(--dim); }
 
 .routes {
@@ -73,8 +76,13 @@ $phone: 760px;
 
 @keyframes flow { to { background-position: 12px 0; } }
 
-@media (max-width: $phone) {
-  .card > header { padding-left: 14px; }
+@container (max-width: #{$beside}) {
+  .path { flex-wrap: wrap; }
+  .routes { flex-basis: 0; }
+  .inside { flex: 1 0 100%; max-width: none; margin: 18px 0 0; padding: 14px 0 0; border: 0; border-top: 1px solid var(--border); }
+}
+
+@container (max-width: #{$stacked}) {
   .none { padding-inline: 14px; }
   .path { display: block; padding: 6px 14px 16px; }
   .routes { gap: 14px; }
@@ -88,7 +96,6 @@ $phone: 760px;
     &[data-tone="ok"] { animation-name: flow-down; }
   }
   .more { padding-left: 0; }
-  .inside { max-width: none; margin: 16px 0 0; padding: 12px 0 0; border: 0; border-top: 1px solid var(--border); }
 }
 
 @keyframes flow-down { to { background-position: 0 9px; } }
