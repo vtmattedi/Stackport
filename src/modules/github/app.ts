@@ -237,7 +237,7 @@ export async function installationToken(installationId: number, client: GithubCl
         // changes nothing here. 403 only means suspended when GitHub says so.
         if (err.status === 404) setInstallationStatus(installationId, "removed");
         else if (err.status === 403 && /suspend/i.test(err.message)) setInstallationStatus(installationId, "suspended");
-        else if (err.status === 401) throw new GithubAppError("GitHub rejected the App's credentials. Check the private key (Settings > Git > Rotate credentials) and this server's clock.", 502);
+        else if (err.status === 401) throw new GithubAppError("GitHub rejected the App's credentials. Check the private key (Settings > Git > Replace key or secret) and this server's clock.", 502);
       }
       throw err;
     }

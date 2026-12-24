@@ -8,7 +8,7 @@ import { HARNESS_PASSWORD, HARNESS_USER, startHarness } from "./harness";
  * whether a page scrolls sideways (does not fit the screen) and what it wrote to the console.
  *
  *   npm run ui:shots                                  every default page at 1440, 1024 and 390 px
- *   npm run ui:shots -- --pages /settings/mcp          only these (comma separated)
+ *   npm run ui:shots -- --pages /settings/api          only these (comma separated)
  *   npm run ui:shots -- --pages "projects>Add new project>The GitHub App"   click through: each `>` clicks the button, link, tab, radio, combobox or option whose name contains that text (`=Name` for the whole name)
  *   npm run ui:shots -- --widths 1280 --out some/dir   other widths, other folder (default: ui-shots/)
  *   npm run ui:shots -- --wait 5000                    wait longer for slow pages (default 1200 ms after load)
@@ -39,7 +39,7 @@ function splitTarget(target: string): { path: string; clicks: string[] } {
 }
 
 async function main(): Promise<void> {
-  // A leading slash is optional: Git Bash on Windows rewrites "/settings/mcp" into a path on disk, so "settings/mcp" is the safe spelling there.
+  // A leading slash is optional: Git Bash on Windows rewrites "/settings/api" into a path on disk, so "settings/api" is the safe spelling there.
   const pages = (option("pages") ?? DEFAULT_PAGES.join(",")).split(",").map((p) => p.trim()).filter(Boolean).map((p) => (p.startsWith("/") ? p : `/${p}`));
   const widths = (option("widths") ?? "1440,1024,390").split(",").map((w) => Number(w.trim())).filter((w) => w > 0);
   const out = path.resolve(option("out") ?? "ui-shots");

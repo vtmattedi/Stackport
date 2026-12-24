@@ -1,11 +1,13 @@
 import { useState } from "react";
-import { Copy, Plug } from "lucide-react";
-import { Link } from "react-router-dom";
-import { Button } from "../../components/ui/button";
-import { Stack } from "../../components/ui/stack";
-import { Hint, Prose } from "../../components/ui/text";
-import { copyText } from "../../components/ApiTokenRow";
-import mcp from "./McpSection.module.scss";
+import { Copy, Plus } from "lucide-react";
+import { AppSelect } from "../../../components/AppSelect";
+import { Button } from "../../../components/ui/button";
+import { Field } from "../../../components/ui/field";
+import { Segmented } from "../../../components/ui/segmented";
+import { copyText } from "../../../lib/copy";
+import settings from "../../project/settings/Settings.module.scss";
+import { Group } from "../parts";
+import parts from "../parts.module.scss";
 
 export type McpClient = "claude" | "codex";
 type Level = "local" | "project" | "user";
@@ -56,54 +58,33 @@ export function connectSnippet(client: McpClient, level: Level, auth: Auth, endp
   };
 }
 
-function Choice<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: { value: T; label: string }[]; onChange: (value: T) => void }) {
-  return (
-    <div className={mcp.filters} role="group" aria-label={label}>
-      <span className={mcp.choiceLabel}>{label}</span>
-      {options.map((option) => (
-        <button key={option.value} type="button" className={mcp.filter} aria-pressed={value === option.value} onClick={() => onChange(option.value)}>{option.label}</button>
-      ))}
-    </div>
-  );
-}
-
-/** How to add this server to Claude Code and Codex, at each level they support. */
-export function McpConnect({ endpoint, client, onClientChange, accessHref }: {
-  endpoint: string;
-  client: McpClient;
-  onClientChange: (client: McpClient) => void;
-  accessHref: string;
+/** How to add this server to Claude Code or Codex. */
+export function ConnectClient({ endpoint, client, onClientChange, onNewToken }: {
+  endpoint: string; client: McpClient; onClientChange: (client: McpClient) => void; onNewToken: () => void;
 }) {
   const [level, setLevel] = useState<Level>("local");
   const [auth, setAuth] = useState<Auth>("oauth");
-
   const levels = LEVELS[client];
-  const activeLevel = levels.find((option) => option.value === level) ?? levels[0]!;
-  const snippet = connectSnippet(client, activeLevel.value, auth, endpoint);
+  const active = levels.find((option) => option.value === level) ?? levels[0]!;
+  const snippet = connectSnippet(client, active.value, auth, endpoint);
   const insecure = auth === "oauth" && endpoint.startsWith("http://") && !/^http:\/\/(localhost|127\.0\.0\.1)/.test(endpoint);
 
-  function pickClient(next: McpClient) {
-    onClientChange(next);
-    if (!LEVELS[next].some((option) => option.value === level)) setLevel(LEVELS[next][0]!.value);
-  }
-
   return (
-    <div className="card mb-0!">
-      <div className="card-title"><Plug size={13} />Connect a client</div>
-      <Stack gap={4}>
-        <Prose>Choose where your client loads Stackport. Choose its permissions when you approve OAuth or create an API token.</Prose>
-        <Choice label="Client" value={client} options={CLIENTS} onChange={pickClient} />
-        <Choice label="Configuration location" value={activeLevel.value} options={levels} onChange={setLevel} />
-        <Hint>{activeLevel.where}</Hint>
-        <Choice label="Authentication" value={auth} options={[{ value: "oauth", label: "OAuth (browser)" }, { value: "token", label: "API token" }]} onChange={setAuth} />
-        <pre className="output-block whitespace-pre-wrap wrap-anywhere text-xs">{snippet.text}</pre>
-        <Hint>{snippet.steps}</Hint>
-        {insecure && <Hint>OAuth needs Stackport to be reached over HTTPS. Use an API token until the admin hostname has a certificate.</Hint>}
-        <div className="form-actions">
-          <Button type="button" variant="outline" size="sm" onClick={() => void copyText(snippet.text, "Setup snippet")}><Copy size={13} />Copy setup</Button>
-          {auth === "token" && <Button asChild variant="secondary" size="sm"><Link to={accessHref}>Manage access</Link></Button>}
+    <Group id="connect" title="Connect a coding assistant" description="It can then look at your projects and, if you allow it, deploy and change them.">
+      <div className={settings.card}>
+        <div className="flex flex-wrap gap-3">
+          <Segmented<McpClient> label="Assistant" value={client} options={CLIENTS} onChange={onClientChange} />
+          <Segmented<Auth> label="How it signs in" value={auth} options={[{ value: "oauth", label: "Sign in with the browser" }, { value: "token", label: "Use a token" }]} onChange={setAuth} />
         </div>
-      </Stack>
-    </div>
+        <Field className="max-w-md" label="Available in" htmlFor="connect-level" hint={active.where}><AppSelect id="connect-level" value={active.value} options={levels} onValueChange={(value) => setLevel(value as Level)} /></Field>
+        <pre className={parts.snippet}>{snippet.text}</pre>
+        <p className="text-sm text-[var(--dim)]">{snippet.steps}</p>
+        {insecure && <p className="text-sm text-[var(--warning)]">Browser sign-in needs Stackport to have an HTTPS address. Use a token until then.</p>}
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" onClick={() => void copyText(snippet.text, "Setup")}><Copy size={14} />Copy</Button>
+          {auth === "token" && <Button type="button" variant="outline" onClick={onNewToken}><Plus size={15} />New token</Button>}
+        </div>
+      </div>
+    </Group>
   );
 }

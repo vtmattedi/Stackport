@@ -1,42 +1,21 @@
 import { useState } from "react";
-import { KeyRound } from "lucide-react";
-import { Link, useSearchParams } from "react-router-dom";
 import { Button } from "../../components/ui/button";
-import { Stack } from "../../components/ui/stack";
-import { ChangePasswordDialog } from "./ChangePasswordDialog";
+import { ChangePasswordPanel } from "./ChangePasswordPanel";
 import EncryptionSection from "./encryption/EncryptionSection";
 import PasskeysSection from "./PasskeysSection";
-import styles from "../Settings.module.scss";
-
-const VIEWS = [
-  { value: "password", label: "Password", path: "/settings/account" },
-  { value: "passkeys", label: "Passkeys", path: "/settings/account?view=passkeys" },
-  { value: "encryption", label: "Key rotation", path: "/settings/account?view=encryption" },
-] as const;
+import { Group } from "./parts";
+import parts from "./parts.module.scss";
 
 export default function AccountSection() {
-  const [passwordOpen, setPasswordOpen] = useState(false);
-  const [params] = useSearchParams();
-  const view = VIEWS.find(({ value }) => value === params.get("view"))?.value ?? "password";
-  return <Stack gap={4}>
-    <nav aria-label="Account views" className="form-actions">
-      {VIEWS.map(({ value, label, path }) => (
-        <Button key={value} asChild size="sm" variant={view === value ? "secondary" : "outline"}>
-          <Link to={path} aria-current={view === value ? "page" : undefined}>{label}</Link>
-        </Button>
-      ))}
-    </nav>
-    {view === "encryption" && <EncryptionSection />}
-    {view === "passkeys" && <PasskeysSection />}
-    {view === "password" && <section className="card">
-    <div className={styles.passwordRow}>
-      <div>
-        <div className="card-title"><KeyRound size={12} />Admin password</div>
-        <span className="muted-text">The password used to sign in to this Stackport.</span>
-      </div>
-      <Button type="button" variant="outline" size="sm" onClick={() => setPasswordOpen(true)}>Change password</Button>
+  const [changing, setChanging] = useState(false);
+  return (
+    <div className={parts.page}>
+      <Group id="sign-in" title="Password">
+        <ul className={parts.list}><li className={parts.row}><span>Administrator password</span><span>Always works, with or without passkeys</span><span className={parts.tools}><Button type="button" variant="outline" onClick={() => setChanging(true)}>Change</Button></span></li></ul>
+      </Group>
+      <PasskeysSection />
+      <EncryptionSection />
+      {changing && <ChangePasswordPanel onClose={() => setChanging(false)} />}
     </div>
-    {passwordOpen && <ChangePasswordDialog onClose={() => setPasswordOpen(false)} />}
-    </section>}
-  </Stack>;
+  );
 }

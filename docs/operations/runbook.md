@@ -24,7 +24,7 @@ docker logs --since 1h stackport 2>&1 | grep -E '"level":(40|50)'    # warnings 
 
 ## Administrator passkeys
 
-Sign in with your administrator password and open **Settings → Account and security → Passkeys**. Select **Add passkey**, enter a name and your current password, then follow the browser prompt to use your device or a FIDO2 security key that supports discoverable credentials and user verification. You can enroll multiple passkeys. **Sign in with passkey** appears at the configured origin once a passkey has been registered.
+Sign in with your administrator password and open **Settings → Account and security → Passkeys**. Select **Add a passkey**, enter a name and your current password, then follow the browser prompt to use your device or a FIDO2 security key that supports discoverable credentials and user verification. You can enroll multiple passkeys. **Sign in with a passkey** appears at the configured origin once a passkey has been registered.
 
 Stackport defaults to the saved HTTPS dashboard address managed by its Nginx integration. The origin includes the scheme, hostname and any non-default port. The relying party ID (RP ID) defaults to the hostname alone.
 

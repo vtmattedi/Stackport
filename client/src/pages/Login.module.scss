@@ -1,172 +1,26 @@
-.login-wrap {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 48px;
-  min-height: 100vh;
-  padding: 32px;
-  background:
-    radial-gradient(circle at 18% 20%, rgba(125, 128, 255, 0.18), transparent 28%),
-    linear-gradient(135deg, rgba(255, 255, 255, 0.03), transparent 45%),
-    var(--bg);
-}
-
-.hero-panel {
-  width: min(100%, 520px);
-}
-
-.hero-brand {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  margin-bottom: 24px;
-}
-
-.hero-icon {
-  width: 78px;
-  height: 78px;
-  flex: 0 0 auto;
-
-  svg {
-    width: 100%;
-    height: 100%;
-  }
-}
-
-.kicker {
-  color: var(--link);
-  font-family: "Sansation", var(--font);
-  font-size: 15px;
-  font-weight: 700;
-  margin-bottom: 2px;
-}
-
-.hero-panel h1 {
-  color: var(--text);
-  font-family: "Sansation", var(--font);
-  font-size: 44px;
-  line-height: 1.02;
-  font-weight: 700;
-}
-
-.hero-wordmark {
-  font-size: inherit;
-}
-
-.hero-copy {
-  color: rgba(230, 237, 243, 0.78);
-  font-size: 17px;
-  line-height: 1.7;
-  max-width: 500px;
-  margin-bottom: 28px;
-}
-
-.signal-grid {
+.page {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
+  place-items: center;
+  min-height: 100dvh;
+  padding: 24px 20px max(24px, env(safe-area-inset-bottom));
+  background: radial-gradient(ellipse 60% 45% at 50% 22%, rgba(79, 83, 220, 0.24), transparent 70%), var(--bg);
 
-  span {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    // Plain labels, not bordered chips: they describe features and aren't clickable.
-    justify-content: flex-start;
-    color: rgba(230, 237, 243, 0.72);
-    font-size: 12px;
-    font-weight: 500;
-    padding: 4px 0;
-    white-space: nowrap;
-
-    svg {
-      color: var(--link);
-      flex-shrink: 0;
-    }
-  }
+  /* The keyboard covers half of a phone, so the form starts near the top. */
+  @media (max-width: 760px) { align-items: start; padding-top: max(11dvh, env(safe-area-inset-top)); }
 }
 
-.login-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 30px;
-  width: 100%;
-  max-width: 360px;
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.28);
-
-  form {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-  }
-
-  .field { margin-bottom: 0; }
-}
-
-.login-title {
-  font-family: "Sansation", var(--font);
-  font-size: 22px;
-  font-weight: 700;
+.box {
+  display: grid;
+  width: min(100%, 380px);
+  justify-items: center;
   text-align: center;
-  margin-bottom: 4px;
+
+  h1 { margin-top: 18px; font-size: 26px; font-weight: 600; }
 }
+.brand svg { width: 44px; height: 44px; }
+.host { margin-top: 2px; color: var(--dim); font-size: 15px; overflow-wrap: anywhere; }
 
-.passkey-button {
-  margin-top: 10px;
-}
-
-.login-sub {
-  font-size: 13px;
-  color: var(--dim);
-  text-align: center;
-  margin-bottom: 20px;
-
-  strong { overflow-wrap: anywhere; }
-}
-
-@media (max-width: 960px) {
-  .login-wrap {
-    align-items: stretch;
-    flex-direction: column;
-    gap: 28px;
-  }
-
-  .hero-panel,
-  .login-card {
-    max-width: 520px;
-    width: 100%;
-    margin: 0 auto;
-  }
-
-  .hero-panel h1 {
-    font-size: 34px;
-  }
-}
-
-@media (max-width: 760px) {
-  .login-wrap {
-    padding: 22px;
-  }
-
-  .hero-brand {
-    gap: 14px;
-  }
-
-  .hero-icon {
-    width: 58px;
-    height: 58px;
-  }
-
-  .hero-copy {
-    font-size: 15px;
-  }
-
-  .signal-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-
-    span {
-      justify-content: flex-start;
-    }
-  }
-}
+.form { display: grid; width: 100%; gap: 16px; margin-top: 28px; text-align: left; > button { width: 100%; } }
+.help { color: var(--dim); font-size: 14px; }
+.error, .notice { padding: 10px 14px; border: 1px solid rgba(255, 122, 112, 0.35); border-radius: var(--radius); color: var(--danger); font-size: 14px; overflow-wrap: anywhere; }
+.notice { border-color: rgba(69, 196, 135, 0.35); color: var(--success); }

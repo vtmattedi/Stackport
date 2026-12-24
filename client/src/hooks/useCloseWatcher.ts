@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 interface CloseWatcherLike { onclose: (() => void) | null; destroy: () => void }
 
@@ -8,13 +8,15 @@ interface CloseWatcherLike { onclose: (() => void) | null; destroy: () => void }
  */
 export function useCloseWatcher(open: boolean, onClose: () => void) {
   const close = useRef(onClose);
+  const [round, setRound] = useState(0);
   useEffect(() => { close.current = onClose; });
   useEffect(() => {
     const Watcher = (window as unknown as { CloseWatcher?: new () => CloseWatcherLike }).CloseWatcher;
     if (!open || !Watcher) return;
     let watcher: CloseWatcherLike | null = null;
     try { watcher = new Watcher(); } catch { return; }
-    watcher.onclose = () => close.current();
+    // A watcher works once. When what is open stays, because it asks first, the next gesture needs a new one.
+    watcher.onclose = () => { close.current(); setRound((n) => n + 1); };
     return () => watcher?.destroy();
-  }, [open]);
+  }, [open, round]);
 }

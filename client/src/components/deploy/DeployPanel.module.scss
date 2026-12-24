@@ -78,6 +78,18 @@ $phone: 760px;
   [data-state="failed"] { border-color: var(--danger); color: var(--danger); }
 }
 
+.list {
+  display: grid;
+  list-style: none;
+
+  li { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 36px; color: var(--dim); font-size: 15px; overflow-wrap: anywhere; }
+  li::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--border-strong); }
+  span { font-size: 13px; }
+  [data-state="done"] { color: var(--text); &::before { background: var(--success); } }
+  [data-state="now"] { color: var(--text); &::before { background: var(--stackport-stack-color); } }
+  [data-state="failed"] { color: var(--danger); &::before { background: var(--danger); } }
+}
+
 .clock { display: flex; justify-content: space-between; gap: 12px; color: var(--dim); font-size: 13px; }
 
 .log {
