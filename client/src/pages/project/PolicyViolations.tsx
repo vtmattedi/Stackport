@@ -46,45 +46,20 @@ export function PolicyViolations({ projectId }: { projectId: number }) {
   const unresolved = !checked;
   if (raw.length === 0 && resolved.length === 0 && !unresolved) return null;
 
+  const blocks = raw.length > 0 || (data.enforced && (resolved.length > 0 || (unresolved && !previewUnavailable)));
+  const title = raw.length > 0 || resolved.length > 0
+    ? `${data.composeFile} breaks this server's rules, ${blocks ? "so deploys are refused" : "which this project only gets a warning for"}`
+    : previewUnavailable ? `${data.composeFile} cannot be checked from here before a deploy`
+    : `${data.composeFile} could not be read by Compose${blocks ? ", so deploys are refused" : ""}`;
   return (
-    <>
-      {raw.length > 0 && (
-        <div className={styles.panel} role="alert">
-          <div className={styles.title}>
-            <ShieldAlert size={14} />
-            {data.composeFile} breaks the Compose policy: deploys will be rejected
-          </div>
-          <ViolationTable violations={raw} />
-        </div>
-      )}
-      {resolved.length > 0 && (
-        <div className={data.enforced ? styles.panel : `${styles.panel} ${styles.warn}`} role="alert">
-          <div className={styles.title}>
-            <ShieldAlert size={14} />
-            {data.enforced
-              ? `${data.composeFile} breaks the policy once Compose resolves it: deploys will be rejected`
-              : `${data.composeFile} breaks the policy once Compose resolves it: this project only gets a warning, a new one would be rejected`}
-          </div>
-          <ViolationTable violations={resolved} />
-        </div>
-      )}
-      {unresolved && (
-        <div className={`${styles.panel} ${styles.warn}`} role="status">
-          <div className={styles.title}>
-            <ShieldAlert size={14} />
-            {previewUnavailable
-              ? `Pre-deploy checks are unavailable for ${data.composeFile}`
-              : data.enforced
-                ? `${data.composeFile} could not be resolved, so it cannot be checked: deploys will be refused`
-                : `${data.composeFile} could not be resolved, so the resolved checks were skipped`}
-          </div>
-          {reason && <div className="mono">{reason}</div>}
-        </div>
-      )}
-      <Button type="button" variant="outline" size="sm" onClick={() => setReviewOpen(true)}>
-        <FileDiff size={14} /> Review Compose fix
-      </Button>
+    <section className={blocks ? styles.panel : `${styles.panel} ${styles.warn}`} role={blocks ? "alert" : "status"}>
+      <div className={styles.head}>
+        <h2 className={styles.title}><ShieldAlert size={16} aria-hidden="true" />{title}</h2>
+        <Button type="button" variant="outline" size="sm" onClick={() => setReviewOpen(true)}><FileDiff size={14} />See a fix</Button>
+      </div>
+      {(raw.length > 0 || resolved.length > 0) && <ViolationTable violations={[...raw, ...resolved]} />}
+      {unresolved && reason && <p className="mono">{reason}</p>}
       {reviewOpen && <ComposeRepairDialog projectId={projectId} onClose={() => setReviewOpen(false)} />}
-    </>
+    </section>
   );
 }

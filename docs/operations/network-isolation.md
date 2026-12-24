@@ -1,6 +1,6 @@
 # Per-project network isolation (P7)
 
-Opt-in, per project, reversible. Project > Settings > **Network isolation**.
+Opt-in, per project, reversible. Project > Settings > Networking > **Its own network**.
 
 ## Why
 

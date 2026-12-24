@@ -9,8 +9,8 @@ What an admin needs after the App is registered. The earlier 1.3.7 implementatio
 | Settings > Git > Connection | Register, install, and connect the App. Review installations, repository counts, and credential rotation |
 | Settings > Git > Deliveries | Review webhook results and confirm replay of a stored delivery |
 | New-project wizard | "The GitHub App" as a way to reach a repository: pick from the connected repositories; no token is typed |
-| Project > Settings > GitHub access | Move a project to the App (after a real read of its repository) or back to its token |
-| Project > Settings > GitHub access > Deploy when | A push (default), a push once its checks pass (M2), or a published release (M3) |
+| Project > Settings > Source and trigger | Move a project to the App (after a real read of its repository) or back to its token |
+| Project > Settings > Source and trigger > Deploy when | A push (default), a push once its checks pass (M2), or a published release (M3) |
 | Settings > Git > Connection > Import repositories | Scan an installation for repositories with a Compose file and turn selected repositories into projects |
 | `/api/hooks/github/app` | The App's one webhook: pushes, installation and repository changes, finished checks, releases |
 | MCP | `stackport_list_github_repositories` (read) and `stackport_create_project_from_repository` (two-step, destructive-marked) |
@@ -54,7 +54,7 @@ others. At most 100 repositories are looked at, and 50 imported, at a time.
 1. In Settings > Git > Connection, select **Register on GitHub**. Confirm the App details and this server's addresses on GitHub.
 2. **Install on an account** (GitHub's page), choose the repositories.
 3. **Connect an account**. GitHub asks you to authorize; Stackport uses that one call to list the installations you can access, links this App's, and drops the token. An installation Stackport only hears about (from GitHub's webhook) stays **unlinked** and unusable until this step.
-4. Select **Refresh repositories** for an installation. Use those repositories in the wizard or move an existing project through Project > Settings > GitHub access.
+4. Select **Refresh repositories** for an installation. Use those repositories in the wizard or move an existing project through Project > Settings > Source and trigger.
 
 ## Moving a project
 

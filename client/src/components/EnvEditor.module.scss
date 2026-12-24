@@ -1,0 +1,112 @@
+$phone: 760px;
+
+.editor { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.dragging .card { border-color: var(--link); border-style: dashed; }
+
+.files {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+
+  button {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    height: var(--control-h);
+    padding: 0 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+    color: var(--dim);
+    font-size: 13px;
+    cursor: pointer;
+    &[aria-pressed="true"] { border-color: var(--border-strong); background: var(--raised); color: var(--text); }
+  }
+  small { color: var(--dim); font-size: 12px; }
+}
+
+.missing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 20px;
+  padding: 12px 14px 12px 18px;
+  border: 1px solid rgba(233, 180, 76, 0.35);
+  border-radius: 10px;
+  font-size: 14px;
+
+  p { flex: 1 1 380px; min-width: 0; overflow-wrap: anywhere; @media (max-width: $phone) { flex-basis: 100%; } }
+}
+
+.card { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px 12px 18px;
+
+  h2 { font-size: 15px; font-weight: 600; }
+  @media (max-width: $phone) { padding: 12px 14px; }
+}
+
+.tools { display: flex; gap: 8px; margin-left: auto; @media (max-width: $phone) { flex-wrap: wrap; width: 100%; margin: 0; > :first-child { flex: 1; } > :last-of-type { flex: 1 1 100%; } } }
+
+.search {
+  position: relative;
+  flex: 0 1 320px;
+  svg { position: absolute; top: 50%; left: 11px; translate: 0 -50%; color: var(--dim); }
+  input { padding-left: 34px; }
+  @media (max-width: $phone) { flex: 1 1 100%; }
+}
+
+.path { max-width: 460px; padding: 0 18px 14px; @media (max-width: $phone) { padding-inline: 14px; } }
+.paste { display: grid; gap: 12px; padding: 14px 18px; border-top: 1px solid var(--border); background: var(--bg); @media (max-width: $phone) { padding-inline: 14px; } }
+
+.rows {
+  list-style: none;
+
+  li {
+    display: grid;
+    grid-template-columns: minmax(160px, 0.38fr) minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 8px 7px 18px;
+    border-top: 1px solid var(--border);
+  }
+
+  @media (max-width: $phone) {
+    li { grid-template-columns: minmax(0, 1fr) auto; gap: 6px; padding: 10px 6px 10px 14px; }
+    .value { grid-row: 2; grid-column: 1 / -1; padding-right: 8px; }
+  }
+}
+
+// The value's own buttons sit inside its box, so every row is one name and one value.
+.value {
+  position: relative;
+  input { padding-right: 76px; }
+  > span { position: absolute; top: 50%; right: 3px; display: flex; translate: 0 -50%; }
+  @media (max-width: $phone) { input { padding-right: 92px; } > span { right: 10px; } }
+}
+
+.empty { padding: 8px 18px 22px; color: var(--dim); }
+.unreadable { padding: 4px 18px 18px; color: var(--danger); font-size: 14px; }
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 8px 10px 8px 18px;
+  border-top: 1px solid var(--border);
+  color: var(--dim);
+  font-size: 13px;
+  @media (max-width: $phone) { padding-left: 14px; }
+}
+
+.random { display: grid; gap: 12px; width: 260px; }

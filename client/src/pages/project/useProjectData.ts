@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { useQuery, type QueryKey } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import type {
@@ -14,6 +14,7 @@ import type {
 } from "../../api/types";
 import { useRunningActionRecords } from "../../context/ActionTracker";
 import { useSocket } from "../../context/SocketContext";
+import { deploymentHistory, type DeploymentEntry } from "../../lib/deploymentHistory";
 import { queryClient } from "../../lib/queryClient";
 import { queryKeys } from "../../lib/queryKeys";
 
@@ -102,4 +103,12 @@ export function useProjectRepoAction(projectId: number, enabled: boolean): { run
   const repo = data?.repo ?? null;
   const last = repo && repo.status !== "running" ? repo : null;
   return { running, last };
+}
+
+/** Every deploy and version of an instance as one list, newest first. */
+export function useDeploymentHistory(instanceId: number): { entries: DeploymentEntry[]; loading: boolean } {
+  const [deploys, , loadingDeploys] = useProjectDeploys(instanceId, true);
+  const [revisions, , loadingRevisions] = useProjectRevisions(instanceId, true);
+  const entries = useMemo(() => deploymentHistory(deploys, revisions), [deploys, revisions]);
+  return { entries, loading: loadingDeploys || loadingRevisions };
 }

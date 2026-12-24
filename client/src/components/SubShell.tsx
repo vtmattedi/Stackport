@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import { NavLink, Outlet } from "react-router-dom";
+import { Link, NavLink, Outlet } from "react-router-dom";
 import type { LucideIcon } from "lucide-react";
 import type { Section } from "../lib/navigation";
 import { cn } from "../lib/utils";
@@ -51,7 +51,7 @@ export function LinkTabs({ label, tabs }: { label: string; tabs: LinkTab[] }) {
         const content = <>{name}{badge}</>;
         return active === undefined
           ? <NavLink key={to} to={to} className={styles.tab}>{content}</NavLink>
-          : <NavLink key={to} to={to} className={styles.tab} aria-current={index === current ? "page" : undefined}>{content}</NavLink>;
+          : <Link key={to} to={to} className={styles.tab} aria-current={index === current ? "page" : undefined}>{content}</Link>;
       })}
     </nav>
   );

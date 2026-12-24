@@ -1,9 +1,12 @@
 import { useEffect, useRef } from "react";
+import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import type { ActionSummary } from "../api/types";
 import { actionTracker } from "../context/ActionTracker";
 import { jsonEqual, useSystemSelector } from "../context/SystemContext";
 import { actionLabel, isCancelableProjectAction } from "../lib/actionLabels";
+import { failureLines } from "../lib/deploySteps";
+import { followedRun, onFollowedRunChange } from "../lib/followedRun";
 import { truncateLabel } from "../lib/format";
 import { notify } from "../lib/notify";
 import { BuildProgressToast } from "./BuildProgressToast";
@@ -11,11 +14,10 @@ import { BuildProgressToast } from "./BuildProgressToast";
 type ToastId = string | number;
 
 /** Kinds that run a docker compose build/up, shown with a progress bar. */
-const BUILD_PROGRESS_KINDS = new Set(["build", "compose", "deploy", "recreate", "force-rebuild", "rollback", "redeploy-service"]);
+const BUILD_PROGRESS_KINDS = new Set(["build", "compose", "deploy", "recreate", "restart", "force-rebuild", "rollback", "redeploy-service"]);
 /** Kinds whose server flow already sends step-by-step nginx:flow / docker:flow events,
  *  which GlobalRealtime shows as toasts; a second toast here would duplicate them. */
 const FLOW_TOASTED_KINDS = new Set(["nginx-apply", "nginx-app", "ssl-issue", "docker-prune"]);
-const FAILURE_LOG_LINES = 12;
 
 function subjectOf(record: ActionSummary, projectNames: Record<number, string>): string | null {
   const domain = typeof record.meta?.["domain"] === "string" ? record.meta["domain"] : null;
@@ -27,8 +29,9 @@ function subjectOf(record: ActionSummary, projectNames: Record<number, string>):
 
 async function failureMessage(record: ActionSummary, label: string): Promise<string> {
   const log = await api.getActionLog(record.id).catch(() => "");
-  const tail = log.trimEnd().split("\n").slice(-FAILURE_LOG_LINES).join("\n");
-  return tail || `${label} failed`;
+  // The lines that say why; the whole log is one tap away.
+  const why = failureLines(log, 1).join(" ").slice(0, 180);
+  return why || `${label} failed`;
 }
 
 /**
@@ -38,11 +41,12 @@ async function failureMessage(record: ActionSummary, label: string): Promise<str
  */
 export function GlobalActionToasts() {
   const projectNames = useSystemSelector(
-    (s) => Object.fromEntries((s.projects ?? []).map((p) => [p.id, p.name])) as Record<number, string>,
+    (s) => Object.fromEntries((s.instances ?? []).map((p) => [p.id, p.name])) as Record<number, string>,
     jsonEqual,
   );
   const namesRef = useRef(projectNames);
   namesRef.current = projectNames;
+  const navigate = useRef(useNavigate());
 
   useEffect(() => {
     const toasts = new Map<string, ToastId>();
@@ -51,8 +55,11 @@ export function GlobalActionToasts() {
       return `${subject ? `${subject}: ` : ""}${actionLabel(record.kind)}`;
     };
 
+    // The deploy panel shows the run itself; its toast appears if the panel is closed first.
+    const isFollowed = (record: ActionSummary) => record.projectId !== undefined && record.projectId === followedRun() && record.key.endsWith(":repo");
+
     const show = (record: ActionSummary) => {
-      if (toasts.has(record.id) || FLOW_TOASTED_KINDS.has(record.kind)) return;
+      if (toasts.has(record.id) || FLOW_TOASTED_KINDS.has(record.kind) || isFollowed(record)) return;
       const title = titleOf(record);
       let toastId: ToastId = "";
       const projectId = record.projectId;
@@ -88,15 +95,26 @@ export function GlobalActionToasts() {
       if (toastId === undefined) return;
       toasts.delete(record.id);
       const title = titleOf(record);
-      if (record.meta?.["cancelledByUser"]) notify.success(`${title} cancelled.`, { id: toastId });
-      else if (record.ok) notify.success(`${title} completed.`, { id: toastId });
-      else notify.error(new Error(`${title} failed`), `${title} failed`, { id: toastId, description: await failureMessage(record, actionLabel(record.kind)) });
+      if (record.meta?.["cancelledByUser"]) notify.success(`${title} cancelled.`, { id: toastId, action: undefined });
+      else if (record.ok) notify.success(`${title} done.`, { id: toastId, action: undefined });
+      else notify.error(new Error(`${title} failed`), `${title} failed`, {
+        id: toastId, description: await failureMessage(record, actionLabel(record.kind)),
+        action: record.projectId === undefined ? undefined : { label: "See why", onClick: () => void navigate.current(`/instances/${record.projectId}/deployments`) },
+      });
     };
 
     for (const record of actionTracker.runningActions()) show(record);
     const offStart = actionTracker.onStarted(show);
     const offFinish = actionTracker.onFinished((record) => { void finish(record); });
+    const offFollow = onFollowedRunChange(() => {
+      for (const record of actionTracker.runningActions()) {
+        const toastId = toasts.get(record.id);
+        if (!isFollowed(record)) show(record);
+        else if (toastId !== undefined) { notify.dismiss(toastId); toasts.delete(record.id); }
+      }
+    });
     return () => {
+      offFollow();
       offStart();
       offFinish();
       for (const id of toasts.values()) notify.dismiss(id);

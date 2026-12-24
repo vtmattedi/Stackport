@@ -16,7 +16,7 @@ import { disableWebhook, enableWebhook, getWebhookDetails, pingWebhook, reinstal
 import { healthChecker } from "../../modules/deployments/health";
 import { writeNginxConfig } from "../../modules/ingress/nginx/configWriter";
 import { emitGlobalEvent, emitProjectDataUpdate } from "../realtime";
-import { buildProject, cleanOrphanFolder, composeProject, deployProject, ensureProjectProxyNetwork, getProjectComposeEnvFiles, getProjectComposeVariables, getProjectComposePolicy, getProjectIngressTargets, getProjectComposeFileContent, getProjectLogs, isValidBranchName, forceRebuildProject, pullProject, recreateProject, renameProjectRepoFolder, rollbackProject, dropProjectServiceVolumes, redeployProjectService, scanComposeFiles, scanProjectRepoFolders, stopProject, stopAndPurgeProject, validateComposeFileChoice } from "../../modules/deployments/operations";
+import { buildProject, cleanOrphanFolder, composeProject, deployProject, ensureProjectProxyNetwork, getProjectComposeEnvFiles, getProjectComposeVariables, getProjectComposePolicy, getProjectIngressTargets, getProjectComposeFileContent, getProjectLogs, isValidBranchName, forceRebuildProject, pullProject, recreateProject, renameProjectRepoFolder, restartBlocker, restartProject, rollbackProject, dropProjectServiceVolumes, redeployProjectService, scanComposeFiles, scanProjectRepoFolders, stopProject, stopAndPurgeProject, validateComposeFileChoice } from "../../modules/deployments/operations";
 import { getInstance } from "../../modules/projects/instances";
 import { checkProjectIngress, probeRoute } from "../../modules/ingress/health";
 import { upstreamAlias } from "../../shared/ingressNames";
@@ -459,6 +459,27 @@ router.post("/:id/recreate", requireAuth, (req: Request<{ id: string }>, res: Re
   const started = actionRegistry.tryStart(key, "recreate", { projectId: id }, async () => {
     const result = await recreateProject(id);
     auditLog(user, "project.recreate", String(id), result.ok ? "ok" : "fail", {
+      repoPath: result.repoPath,
+    });
+    return { ok: result.ok, output: result.output };
+  });
+  if (!started) { respondActionBusy(res, key, "An action is already running for this project"); return; }
+  respondActionStarted(res, started);
+});
+
+/** Starts the running revision's containers again from the images already built: no pull, no build. */
+router.post("/:id/restart", requireAuth, async (req: Request<{ id: string }>, res: Response): Promise<void> => {
+  const id = parseInt(req.params.id, 10);
+  if (isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }
+  if (!getInstance(id)) { res.status(404).json({ error: "Project not found" }); return; }
+  const blocker = await restartBlocker(id);
+  if (blocker) { res.status(409).json({ error: blocker }); return; }
+
+  const user = req.user ?? "unknown";
+  const key = projectRepoKey(id);
+  const started = actionRegistry.tryStart(key, "restart", { projectId: id }, async () => {
+    const result = await restartProject(id);
+    auditLog(user, "project.restart", String(id), result.ok ? "ok" : "fail", {
       repoPath: result.repoPath,
     });
     return { ok: result.ok, output: result.output };
@@ -1231,7 +1252,7 @@ router.get("/:id/actions", requireAuth, (req: Request<{ id: string }>, res: Resp
 
 // Only the long-running docker/git flows are safe to interrupt with SIGTERM — nginx
 // apply, certbot, and stop/stop-purge are excluded on purpose (see actionRegistry).
-const CANCELABLE_ACTION_KINDS = new Set(["build", "deploy", "pull", "compose", "recreate", "force-rebuild", "redeploy-service"]);
+const CANCELABLE_ACTION_KINDS = new Set(["build", "deploy", "pull", "compose", "recreate", "restart", "force-rebuild", "redeploy-service"]);
 
 router.post("/:id/actions/cancel", requireAuth, (req: Request<{ id: string }>, res: Response): void => {
   const id = parseInt(req.params.id, 10);

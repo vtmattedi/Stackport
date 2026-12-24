@@ -3,8 +3,9 @@ import type { Readable } from "stream";
 import { CONTAINER_REF_RE } from "../../integrations/docker/containerRef";
 import { auditLog } from "../../shared/logger";
 
-const MAX_TOTAL_SESSIONS = 20;
-const MAX_SESSIONS_PER_USER = 4;
+const MAX_TOTAL_SESSIONS = 40;
+// The Logs tab follows every container of a project at once.
+const MAX_SESSIONS_PER_USER = 12;
 const MAX_SESSION_DURATION_MS = 4 * 60 * 60_000; // 4h hard cap, defense-in-depth
 const KILL_GRACE_MS = 5_000;
 const TAIL_LINES = 200;

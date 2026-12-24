@@ -43,7 +43,7 @@ export function projectStatusLabel(status: ProjectStatusKind): string {
     case "not-deployed": return "Not deployed";
     case "down": return "Down";
     case "problem": return "Problem";
-    case "ready": return "Ready";
+    case "ready": return "Live";
     case "paused": return "Paused";
     case "unknown": return "Unconfirmed";
   }

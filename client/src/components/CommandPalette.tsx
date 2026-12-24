@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ComponentType, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { Dialog } from "radix-ui";
-import { ExternalLink, FolderDot, Globe, KeyRound, Network, Rocket, History, Search, SlidersHorizontal, Upload, X } from "lucide-react";
+import { ExternalLink, FolderDot, Globe, KeyRound, Rocket, RotateCw, History, ScrollText, Search, SlidersHorizontal, Upload, X } from "lucide-react";
 import { useSystem } from "../context/SystemContext";
 import { useCloseWatcher } from "../hooks/useCloseWatcher";
 import { searchScore } from "../lib/commandSearch";
 import { DESTINATIONS } from "../lib/navigation";
-import { useDeployWithPreview } from "./RevisionPreview";
+import { projectPath, type ProjectTab } from "../lib/projectRoutes";
+import { useDeployPanel } from "./deploy/DeployPanel";
 import styles from "./CommandPalette.module.scss";
 
 const OPEN_EVENT = "stackport:command-palette";
@@ -32,13 +33,13 @@ const GROUP_BOOST: Record<Command["group"], number> = { Projects: 6, Pages: 4, A
 
 const GROUP_LIMIT: Record<Command["group"], number> = { Pages: 10, Projects: 24, "Project sections": 20, Actions: 8 };
 
-const PROJECT_TABS = [
-  { tab: "deploys", label: "deployments", icon: History },
-  { tab: "environment", label: "variables", icon: KeyRound },
-  { tab: "domains", label: "hostnames", icon: Globe },
-  { tab: "tcp", label: "public TCP ports", icon: Network },
-  { tab: "settings", label: "settings", icon: SlidersHorizontal },
-] as const;
+const PROJECT_TABS: { tab: ProjectTab; label: string; icon: Command["icon"]; keywords?: string }[] = [
+  { tab: "logs", label: "logs", icon: ScrollText, keywords: "output errors container" },
+  { tab: "deployments", label: "deployments", icon: History, keywords: "deploys versions rollback" },
+  { tab: "variables", label: "variables", icon: KeyRound, keywords: "env environment secrets" },
+  { tab: "domains", label: "domains and ports", icon: Globe, keywords: "hostnames http tcp certificates" },
+  { tab: "settings", label: "settings", icon: SlidersHorizontal, keywords: "branch trigger health backups network delete" },
+];
 
 /** Ctrl K: go to a project or page, or run an action. */
 export function CommandPalette() {
@@ -50,7 +51,7 @@ export function CommandPalette() {
   const returnFocus = useRef<HTMLElement | null>(null);
   const navigate = useNavigate();
   const { projects, instances } = useSystem();
-  const deployWithPreview = useDeployWithPreview();
+  const openPanel = useDeployPanel();
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -91,12 +92,12 @@ export function CommandPalette() {
       const keywords = [project.githubRepo, project.groupName, project.desiredBranch].filter(Boolean).join(" ");
       if (!project.isPrimary) list.push({
         id: `instance-${project.id}`, group: "Projects", label: project.name, hint: project.desiredBranch ?? "upload",
-        icon: FolderDot, keywords, aliases: project.githubRepo ? [project.githubRepo] : undefined, run: go(`/instances/${project.id}/overview`),
+        icon: FolderDot, keywords, aliases: project.githubRepo ? [project.githubRepo] : undefined, run: go(projectPath(project)),
       });
-      for (const { tab, label, icon } of PROJECT_TABS) {
+      for (const { tab, label, icon, keywords: words } of PROJECT_TABS) {
         list.push({
           id: `project-${project.id}-${tab}`, group: "Project sections", label, hint: project.name,
-          icon, aliases: [`${project.name} ${label}`], keywords: `${keywords} ${tab === "environment" ? "env environment secrets" : tab === "domains" ? "domains http" : ""}`, run: go(`/instances/${project.id}/${tab}`),
+          icon, aliases: [`${project.name} ${label}`], keywords: `${keywords} ${words ?? ""}`, run: go(projectPath(project, tab)),
         });
       }
       const site = project.domains?.[0];
@@ -104,15 +105,10 @@ export function CommandPalette() {
         id: `open-${project.id}`, group: "Actions", label: `Open ${site.domain}`, hint: project.name, icon: ExternalLink, keywords: `${project.name} site visit`,
         run: () => window.open(`${site.useSsl ? "https" : "http"}://${site.domain}`, "_blank", "noopener"),
       });
-      if (project.githubRepo && !project.paused && project.desiredBranch) {
-        list.push({
-          id: `deploy-${project.id}`, group: "Actions", label: `Deploy ${project.name}`, hint: project.desiredBranch,
-          icon: Rocket, keywords, run: () => {
-            navigate(`/instances/${project.id}/deploys`);
-            void deployWithPreview(project);
-          },
-        });
-      }
+      if (!project.paused) list.push(
+        { id: `deploy-${project.id}`, group: "Actions", label: `Deploy ${project.name}`, hint: project.desiredBranch ?? undefined, icon: Rocket, keywords, run: () => openPanel({ mode: "deploy", instance: project }) },
+        { id: `restart-${project.id}`, group: "Actions", label: `Restart ${project.name}`, icon: RotateCw, keywords, run: () => openPanel({ mode: "restart", instance: project }) },
+      );
     }
     for (const { path, label, icon, keywords, sections } of DESTINATIONS) {
       list.push({ id: `page-${path}`, group: "Pages", label, icon, keywords, run: go(path) });
@@ -127,7 +123,7 @@ export function CommandPalette() {
       { id: "restore", group: "Pages", label: "Restore a backup", hint: "Server, Backups", icon: Upload, run: go("/server/backups?backupTab=restore") },
     );
     return list;
-  }, [projects, instances, navigate, deployWithPreview]);
+  }, [projects, instances, navigate, openPanel]);
 
   const q = query.trim();
   const sections = useMemo(() => {

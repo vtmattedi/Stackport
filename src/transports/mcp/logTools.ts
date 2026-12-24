@@ -133,7 +133,7 @@ function failure(message: string): CallToolResult {
   return { content: [{ type: "text", text: message }], isError: true };
 }
 
-const deploymentLogKinds = new Set<string>([...DEPLOY_ACTION_KINDS, "pull", "build", "redeploy-service", "ssl-issue", "domain-route"]);
+const deploymentLogKinds = new Set<string>([...DEPLOY_ACTION_KINDS, "pull", "build", "restart", "redeploy-service", "ssl-issue", "domain-route"]);
 
 export function registerActionLogTool(server: McpServer, token: ApiToken, deps: LogDeps = realLogDeps, limiter: ReadLimiter = sharedLimiter): void {
   const actor = `token:${token.name}#${token.id}`;

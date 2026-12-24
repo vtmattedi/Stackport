@@ -1,0 +1,66 @@
+$phone: 760px;
+
+.list { list-style: none; > li { border-top: 1px solid var(--border); } > li:first-child { border-top: 0; } }
+.compact > li:first-child { border-top: 1px solid var(--border); }
+.empty { padding: 14px 18px 18px; color: var(--dim); font-size: 14px; }
+
+.row { display: flex; align-items: center; gap: 14px; min-height: 60px; padding: 8px 12px 8px 18px; @media (max-width: $phone) { gap: 12px; padding: 10px 8px 10px 14px; } }
+.compact .row { min-height: 56px; }
+
+.mark {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: #69728a;
+  &[data-state="live"] { background: var(--success); box-shadow: 0 0 0 4px rgba(69, 196, 135, 0.18); }
+  &[data-state="unhealthy"], &[data-state="cancelled"], &[data-state="interrupted"] { background: var(--warning); transform: rotate(45deg); }
+  &[data-state="failed"] { border-radius: 50%; background: var(--danger); }
+  &[data-state="running"] { background: var(--stackport-stack-color); }
+}
+
+.text { flex: 1; min-width: 0; }
+.title { display: block; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  color: var(--dim);
+  font-size: 13px;
+
+  b { font-weight: 500; }
+  [data-state="live"] { color: var(--success); }
+  [data-state="failed"] { color: var(--danger); }
+  :global(.mono) { overflow-wrap: anywhere; }
+}
+
+.note { color: var(--warning); }
+.buttons { display: flex; flex: none; align-items: center; gap: 4px; @media (max-width: $phone) { flex-direction: row-reverse; } }
+.chevron { transition: rotate 0.15s; }
+.open { rotate: 180deg; }
+
+.detail {
+  display: grid;
+  gap: 10px;
+  padding: 0 18px 16px 41px;
+
+  summary { padding: 4px 0 8px; color: var(--dim); font-size: 14px; cursor: pointer; }
+  @media (max-width: $phone) { padding: 0 14px 14px; }
+}
+
+.log, .why {
+  max-height: 420px;
+  overflow: auto;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #07090e;
+  font: 12.5px/1.6 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.why { border-color: rgba(255, 122, 112, 0.35); color: var(--danger); }
+.blocked { color: var(--danger); font-size: 14px; }
+.gone { color: var(--dim); font-size: 14px; }

@@ -26,6 +26,8 @@ interface AppSelectProps {
   className?: string;
   triggerClassName?: string;
   size?: "sm" | "default";
+  /** For a select without a visible label. */
+  ariaLabel?: string;
 }
 
 interface ActionSelectProps extends AppSelectProps {
@@ -49,6 +51,7 @@ export function AppSelect({
   disabled,
   className,
   triggerClassName,
+  ariaLabel,
   size,
 }: AppSelectProps) {
   return (
@@ -61,7 +64,7 @@ export function AppSelect({
       }}
       disabled={disabled}
     >
-      <SelectTrigger id={id} size={size} className={cn("app-select-trigger", triggerClassName, className)}>
+      <SelectTrigger aria-label={ariaLabel} id={id} size={size} className={cn("app-select-trigger", triggerClassName, className)}>
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent position="popper" align="start">

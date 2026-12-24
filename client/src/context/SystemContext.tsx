@@ -16,7 +16,7 @@ import type {
 } from "../api/types";
 import { useChannelData, useSocket } from "./SocketContext";
 
-type ProjectActionKind = "pull" | "compose" | "deploy" | "stop" | "stop-purge" | "build" | "recreate" | "force-rebuild" | "rollback";
+type ProjectActionKind = "pull" | "compose" | "deploy" | "stop" | "stop-purge" | "build" | "recreate" | "restart" | "force-rebuild" | "rollback";
 type CertbotOp = "issue" | "renew" | "delete";
 interface ProjectActionOpts {
   /** "pull"/"deploy" only — checks out this branch before pulling instead of the default one. */
@@ -33,6 +33,7 @@ const PROJECT_ACTION_REQUEST: Record<ProjectActionKind, (projectId: number, opts
   "stop-purge": (projectId) => api.stopAndPurgeProject(projectId),
   build: (projectId) => api.buildProject(projectId),
   recreate: (projectId) => api.recreateProject(projectId),
+  restart: (projectId) => api.restartProject(projectId),
   "force-rebuild": (projectId) => api.forceRebuildProject(projectId),
   rollback: (projectId, opts) => api.rollbackProject(projectId, opts?.deploymentId),
 };

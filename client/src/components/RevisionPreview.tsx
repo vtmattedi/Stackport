@@ -1,10 +1,7 @@
-import { useCallback } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Loader } from "lucide-react";
-import { api, ApiError } from "../api/client";
-import type { PreviewCommit, Instance, RevisionPreview as Preview } from "../api/types";
-import { useSystemActions } from "../context/SystemContext";
-import { useConfirm } from "./ConfirmDialog";
+import { ApiError } from "../api/client";
+import type { PreviewCommit, RevisionPreview as Preview } from "../api/types";
 import { TimeAgo } from "./TimeAgo";
 import styles from "./RevisionPreview.module.scss";
 
@@ -106,35 +103,4 @@ export function RevisionPreview({ queryKey, load, direction }: {
       {data.compose ? <ComposeDiff compose={data.compose} /> : data.composeNote && <div className={styles.note}>{data.composeNote}</div>}
     </div>
   );
-}
-
-/** Deploy with the preview confirmation: used by the project page and the command
- *  palette. Resolves once the deploy has started, or was cancelled. */
-export function useDeployWithPreview(): (project: Pick<Instance, "id" | "name" | "sourceType" | "desiredBranch">, branch?: string) => Promise<void> {
-  const confirm = useConfirm();
-  const { startProjectAction } = useSystemActions();
-  return useCallback(async (project, branch) => {
-    if (project.sourceType === "upload") {
-      const ok = await confirm({
-        title: `Deploy ${project.name}?`,
-        description: "Builds from the files already on this host and starts or updates the project's containers.",
-        confirmLabel: "Deploy",
-      });
-      if (ok) await startProjectAction(project.id, "compose");
-      return;
-    }
-    const ok = await confirm({
-      title: `Deploy ${project.name}?`,
-      description: `Fetches the latest code on ${branch || project.desiredBranch || "its branch"}, rebuilds images, and starts or updates the project's containers.`,
-      confirmLabel: "Deploy",
-      body: (
-        <RevisionPreview
-          direction="deploy"
-          queryKey={["project", project.id, "deploy-preview", branch ?? null]}
-          load={() => api.getDeployPreview(project.id, branch)}
-        />
-      ),
-    });
-    if (ok) await startProjectAction(project.id, "deploy", branch ? { branch } : undefined);
-  }, [confirm, startProjectAction]);
 }

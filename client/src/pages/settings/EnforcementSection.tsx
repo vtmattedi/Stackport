@@ -95,7 +95,7 @@ export default function EnforcementSection() {
               </dl>
               <div className="form-actions">
                 <Button asChild size="sm" variant="outline">
-                  <Link to={"/projects/" + project.id + "/settings#project-protections"} aria-label={"Open protections for " + project.name}>Project protections</Link>
+                  <Link to={"/projects/" + project.id + "/settings#protections"} aria-label={"Open protections for " + project.name}>Project protections</Link>
                 </Button>
                 {!project.composePolicyEnforced && <Button type="button" size="sm" disabled={busyId !== null}
                   aria-label={"Review policy for " + project.name} onClick={() => void enforce(project)}>

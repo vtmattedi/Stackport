@@ -28,6 +28,9 @@ export function useContainerLogStream(opts: UseContainerLogStreamOptions): UseCo
   const [status, setStatus] = useState<ContainerLogStreamStatus>("idle");
   const sessionIdRef = useRef<string | null>(null);
 
+  // Raised whenever the current stream is given up, so one that is still being opened is closed on arrival.
+  const generationRef = useRef(0);
+
   const containerIdRef = useRef(opts.containerId);
   containerIdRef.current = opts.containerId;
   const onDataRef = useRef(opts.onData);
@@ -39,10 +42,13 @@ export function useContainerLogStream(opts: UseContainerLogStreamOptions): UseCo
 
   const start = useCallback(() => {
     setStatus("starting");
+    const generation = ++generationRef.current;
     const payload: LogsStartPayload = { containerId: containerIdRef.current };
     emitWithAck<LogsStartAck>("logs:start", payload)
       .then((result) => {
-        if (result.ok) {
+        if (generation !== generationRef.current) {
+          if (result.ok) emit("logs:stop", { sessionId: result.sessionId } satisfies LogsStopPayload);
+        } else if (result.ok) {
           sessionIdRef.current = result.sessionId;
           setStatus("open");
         } else {
@@ -51,10 +57,11 @@ export function useContainerLogStream(opts: UseContainerLogStreamOptions): UseCo
         }
       })
       .catch((err: Error) => {
+        if (generation !== generationRef.current) return;
         setStatus("error");
         onErrorRef.current(err.message || "Failed to open log stream");
       });
-  }, [emitWithAck]);
+  }, [emit, emitWithAck]);
 
   const stop = useCallback(() => {
     const sessionId = sessionIdRef.current;
@@ -79,6 +86,7 @@ export function useContainerLogStream(opts: UseContainerLogStreamOptions): UseCo
     return () => {
       off<LogsDataEvent>("logs:data", handleData);
       off<LogsExitEvent>("logs:exit", handleExit);
+      generationRef.current++;
       const sessionId = sessionIdRef.current;
       if (sessionId) {
         emit("logs:stop", { sessionId } satisfies LogsStopPayload);

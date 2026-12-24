@@ -52,10 +52,10 @@ function targetOf(entry: AuditEntry, projects: Instance[]): { href: string; labe
     }
   }
   if (project) {
-    const tab = action.startsWith("project.env-") ? "/environment"
+    const tab = action.startsWith("project.env-") ? "/variables"
       : action.startsWith("project.domain-") ? "/domains"
-      : action.startsWith("project.tcp-exposure-") ? "/tcp"
-      : action === "project.deploy" || action === "project.rollback" ? "/deploys" : "";
+      : action.startsWith("project.tcp-exposure-") ? "/domains"
+      : action === "project.deploy" || action === "project.restart" || action === "project.rollback" ? "/deployments" : "";
     return link("/instances/" + project.id + tab, target === String(project.id) ? project.name : target);
   }
   if (action.startsWith("host.reboot-")) return link("/server/updates#power", "Host power");

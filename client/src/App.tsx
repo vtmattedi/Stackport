@@ -1,4 +1,3 @@
-import { CommandPalette } from "./components/CommandPalette";
 import { lazy, Suspense } from "react";
 import { createBrowserRouter, RouterProvider, Routes, Route, Navigate, Outlet, useLocation } from "react-router-dom";
 import { Loader } from "lucide-react";
@@ -8,7 +7,9 @@ import { usePhone } from "./hooks/useMediaQuery";
 import { legacyTarget } from "./lib/legacyRoutes";
 import Login from "./pages/Login";
 import { Toaster } from "./components/ui/sonner";
+import { CommandPalette } from "./components/CommandPalette";
 import { ConfirmProvider } from "./components/ConfirmDialog";
+import { DeployPanelProvider } from "./components/deploy/DeployPanel";
 import { UnsavedChangesProvider } from "./components/UnsavedChanges";
 import { GlobalRealtime } from "./components/GlobalRealtime";
 import { GlobalActionToasts } from "./components/GlobalActionToasts";
@@ -21,8 +22,8 @@ import { SystemProvider } from "./context/SystemContext";
 const Activity = lazy(() => import("./pages/Logs"));
 const Overview = lazy(() => import("./pages/Home"));
 const Projects = lazy(() => import("./pages/Projects"));
-const ProjectPage = lazy(() => import("./pages/ProjectPage"));
-const ProjectDetails = lazy(() => import("./pages/ProjectDetails"));
+const ProjectPage = lazy(() => import("./pages/project/ProjectPage"));
+const InstanceAddress = lazy(() => import("./pages/project/InstanceAddress"));
 const OAuthConsent = lazy(() => import("./pages/OAuthConsent"));
 
 const DomainsLayout = lazy(() => import("./pages/domains/DomainsLayout"));
@@ -82,14 +83,16 @@ function PrivateLayout() {
     <SystemProvider>
       <GlobalRealtime />
       <GlobalActionToasts />
-      <CommandPalette />
-      <Shell>
-        <UpdateNotice />
-        <BrowserPushRecoveryNotice />
-        <Suspense fallback={<main className="main"><div className="empty" style={{ padding: 48 }}><Loader size={22} className="spin" /></div></main>}>
-          <Outlet />
-        </Suspense>
-      </Shell>
+      <DeployPanelProvider>
+        <CommandPalette />
+        <Shell>
+          <UpdateNotice />
+          <BrowserPushRecoveryNotice />
+          <Suspense fallback={<main className="main"><div className="empty" style={{ padding: 48 }}><Loader size={22} className="spin" /></div></main>}>
+            <Outlet />
+          </Suspense>
+        </Shell>
+      </DeployPanelProvider>
     </SystemProvider>
   );
 }
@@ -106,7 +109,7 @@ function AppRoutes() {
             <Route path="/overview" element={<Overview />} />
             <Route path="/projects" element={<Projects />} />
             <Route path="/projects/:id/:tab?" element={<ProjectPage />} />
-            <Route path="/instances/:id/:tab?" element={<ProjectDetails />} />
+            <Route path="/instances/:id/:tab?" element={<InstanceAddress />} />
             <Route path="/peers/:peerId" element={<PeerLayout />}>
               <Route index element={<PeerProjects />} />
               <Route path="new" element={<NewPeerProject />} />
@@ -153,7 +156,8 @@ function AppRoutes() {
             <Route path="*" element={<MovedPage />} />
           </Route>
         </Routes>
-        <Toaster position={phone ? "top-center" : "bottom-right"} />
+        {/* Beside the sidebar on a desktop: the corner on the right belongs to panels and their buttons. */}
+        <Toaster position={phone ? "top-center" : "bottom-left"} offset={{ bottom: 20, left: 260 }} />
       </UnsavedChangesProvider>
     </ConfirmProvider>
   );

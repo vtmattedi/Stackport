@@ -1,0 +1,72 @@
+$phone: 760px;
+
+.tab { display: grid; max-width: 1240px; gap: 16px; @media (max-width: $phone) { gap: 12px; } }
+
+.card {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+
+  > header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 16px;
+    padding: 12px 14px 12px 18px;
+
+    > div:first-child { flex: 1 1 300px; min-width: 0; }
+    h2 { font-size: 15px; font-weight: 600; }
+    p { color: var(--dim); font-size: 14px; }
+    @media (max-width: $phone) { padding-inline: 14px; }
+  }
+}
+
+.tools { display: flex; gap: 8px; @media (max-width: $phone) { width: 100%; > :last-child { flex: 1; } } }
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 0.9fr) auto;
+  align-items: center;
+  gap: 4px 20px;
+  min-height: 60px;
+  padding: 8px 10px 8px 18px;
+  border-top: 1px solid var(--border);
+
+  @media (max-width: $phone) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 12px 6px 12px 14px;
+    > :not(.name):not(.menu) { grid-column: 1 / -1; }
+  }
+}
+
+.name { min-width: 0; font-size: 14px; overflow-wrap: anywhere; a { color: var(--link); &:hover { text-decoration: underline; } } small { display: block; color: var(--dim); font-size: 13px; } }
+.menu { grid-column: -2; @media (max-width: $phone) { grid-row: 1; } }
+
+.fact {
+  min-width: 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+
+  small { display: block; color: var(--dim); font-size: 13px; }
+  [data-tone="ok"] { color: var(--success); }
+  [data-tone="warn"] { color: var(--warning); }
+  [data-tone="bad"] { color: var(--danger); }
+  [data-tone="idle"] { color: var(--dim); }
+}
+
+.output { grid-column: 1 / -1; padding: 4px 8px 8px 0; color: var(--danger); font-size: 14px; summary { cursor: pointer; } }
+.empty { padding: 2px 18px 20px; color: var(--dim); font-size: 14px; @media (max-width: $phone) { padding-inline: 14px; } }
+.notice { margin: 0 18px 14px; color: var(--danger); font-size: 14px; @media (max-width: $phone) { margin-inline: 14px; } }
+
+.consumer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 120px;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  > :nth-child(3) { grid-column: 1 / -1; }
+  > button { grid-column: 1 / -1; justify-self: start; }
+}
