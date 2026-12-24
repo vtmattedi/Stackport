@@ -1,0 +1,71 @@
+$phone: 760px;
+
+.logs { display: grid; gap: 12px; }
+
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+.filter {
+  position: relative;
+  flex: 0 1 340px;
+  min-width: 200px;
+
+  svg { position: absolute; top: 50%; left: 11px; translate: 0 -50%; color: var(--dim); }
+  input { padding-left: 34px; }
+
+  @media (max-width: $phone) { flex: 1 1 100%; }
+}
+
+.select { width: 180px; }
+.pressed { background: var(--raised) !important; border-color: var(--border-strong); }
+
+.end { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+
+.live {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-right: 6px;
+  color: var(--dim);
+  font-size: 13px;
+
+  &::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #69728a; }
+  &[data-live] { color: var(--text); &::before { background: var(--success); animation: beat 2s infinite; } }
+}
+
+.frame { position: relative; }
+
+.box {
+  height: max(360px, calc(100dvh - 330px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #07090e;
+  font: 12.5px/1.6 var(--mono);
+
+  @media (max-width: $phone) { height: max(320px, calc(100dvh - 400px)); font-size: 12px; }
+}
+
+.line {
+  display: flex;
+  gap: 12px;
+  padding: 0 16px;
+  border-left: 2px solid transparent;
+
+  &:hover { background: var(--surface); }
+  &[data-level="error"] { border-left-color: var(--danger); background: rgba(255, 122, 112, 0.07); }
+  &[data-level="warn"] { border-left-color: var(--warning); }
+  time { flex: none; color: #69728a; user-select: none; }
+
+  @media (max-width: $phone) { display: block; padding: 1px 12px; time { margin-right: 8px; } }
+}
+
+.service { flex: none; min-width: 72px; @media (max-width: $phone) { margin-right: 8px; } }
+.text { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; mark { border-radius: 2px; background: var(--warning); color: #14161c; } }
+.empty { padding: 24px; color: var(--dim); font-family: var(--font); font-size: 14px; }
+.to-end { position: absolute; right: 24px; bottom: 16px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
+.capped { font-size: 13px; }
+
+@keyframes beat { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .live::before { animation: none !important; } }

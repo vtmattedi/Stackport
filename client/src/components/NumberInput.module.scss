@@ -3,7 +3,7 @@
   align-items: stretch;
   width: 100%;
   min-width: 0;
-  height: 36px;
+  height: var(--control-h);
   border: 1px solid var(--input);
   border-radius: var(--radius);
   background: var(--bg);
@@ -22,7 +22,7 @@
     color: inherit;
     padding: 0 10px;
     font-family: var(--mono);
-    font-size: 13px;
+    font-size: inherit;
     font-variant-numeric: tabular-nums;
     outline: none;
 

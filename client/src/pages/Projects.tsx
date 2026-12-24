@@ -26,7 +26,7 @@ import { useLocalTelemetry } from "../hooks/useLocalTelemetry";
 import { projectNeedsAttention } from "../lib/homeStatus";
 import { notify } from "../lib/notify";
 import { cn } from "../lib/utils";
-import { useDeployWithPreview } from "../components/RevisionPreview";
+import { useDeployPanel } from "../components/deploy/DeployPanel";
 import { projectStatus } from "../lib/projectStatus";
 import { toInventoryItem, type ProjectInventoryItem } from "../lib/projectInventory";
 import { FirstRun } from "./projects/FirstRun";
@@ -37,7 +37,7 @@ const EMPTY_PROJECTS: ProjectView[] = [];
 
 export default function Projects() {
   const { projects: projectsData, refreshProjects: refresh } = useSystem();
-  const deployWithPreview = useDeployWithPreview();
+  const openDeployPanel = useDeployPanel();
   const telemetry = useLocalTelemetry();
   const projectViews = projectsData ?? EMPTY_PROJECTS;
   const projects = useMemo(() => projectViews.map(toInventoryItem), [projectViews]);
@@ -68,7 +68,6 @@ export default function Projects() {
   const [credentials, setCredentials] = useState<Credential[]>([]);
   const githubCredentials = credentials.filter((credential) => credential.type === "github");
   const [togglingFavoriteId, setTogglingFavoriteId] = useState<number | null>(null);
-  const [redeployingIds, setRedeployingIds] = useState<ReadonlySet<number>>(new Set());
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   const [editing, setEditing] = useState(false);
@@ -91,17 +90,6 @@ export default function Projects() {
     setEditing(false);
     setSelecting(false);
     setSelected(new Set());
-  }
-
-  /** Use the same preview and confirmation as the project details page. */
-  async function redeployFromList(p: Instance) {
-    setRedeployingIds((ids) => new Set(ids).add(p.id));
-    try {
-      await deployWithPreview(p);
-    } finally {
-      setRedeployingIds((ids) => { const next = new Set(ids); next.delete(p.id); return next; });
-      refresh();
-    }
   }
 
   async function toggleFavorite(p: ProjectInventoryItem) {
@@ -153,9 +141,9 @@ export default function Projects() {
 
   function renderProjectRow(project: ProjectInventoryItem) {
     return <ProjectInventoryRow key={project.id} project={project} observed={telemetry.projects}
-      groupBy={groupBy} githubCredentials={githubCredentials} favoriteBusy={togglingFavoriteId === project.id} deployBusy={project.primary !== null && redeployingIds.has(project.primary.id)}
+      groupBy={groupBy} githubCredentials={githubCredentials} favoriteBusy={togglingFavoriteId === project.id} deployBusy={false}
       selection={selecting ? { checked: selected.has(project.id), onChange: (checked) => selectProject(project.id, checked) } : undefined}
-      onFavorite={(item) => void toggleFavorite(item)} onDeploy={(item) => void redeployFromList(item)} onResume={openWizard} />;
+      onFavorite={(item) => void toggleFavorite(item)} onDeploy={(instance) => openDeployPanel({ mode: "deploy", instance })} onResume={openWizard} />;
   }
 
   return (

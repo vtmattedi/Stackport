@@ -11,16 +11,8 @@ import { Field } from "../../components/ui/field";
 import { Input } from "../../components/ui/input";
 import { Stack } from "../../components/ui/stack";
 import { Hint, Prose } from "../../components/ui/text";
+import { BACKUP_COPY_MODES, COMPOSE_SERVICE_NAME } from "../../lib/backupModes";
 import { notify } from "../../lib/notify";
-
-const modes: { value: ProjectBackupCopyMode; label: string; hint: string }[] = [
-  { value: "snapshot", label: "Snapshot (default)", hint: "Copies while the project runs, then pauses its containers for a moment to catch up on the last changes, so every volume is saved as it was at one instant. Nothing is stopped or restarted." },
-  { value: "dump", label: "Dump, then snapshot", hint: "Runs a command in one service first (such as pg_dump) and keeps its output in the project's .stackport-dumps directory, then takes a snapshot. The cleanest copy of a database." },
-  { value: "live", label: "Online, accept changes", hint: "Copies while the project runs and never pauses it. Files written during the copy may come from different moments." },
-  { value: "verified", label: "Online, verified", hint: "Copies while the project runs and fails if its data changes during the copy." },
-  { value: "stop", label: "Stop during the copy", hint: "Stops the project's containers while it is copied and starts them again afterwards. The project is offline for that time." },
-];
-const SERVICE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/;
 
 function ProjectRow({ project, postgresDumpCommand, reload }: { project: ProjectBackupSettingsView; postgresDumpCommand: string; reload: () => Promise<unknown> }) {
   const [copyMode, setCopyMode] = useState(project.copyMode);
@@ -31,8 +23,8 @@ function ProjectRow({ project, postgresDumpCommand, reload }: { project: Project
   const dump = copyMode === "dump";
   const changed = copyMode !== project.copyMode || dumpService !== (project.dumpService ?? "") || dumpCommand !== (project.dumpCommand ?? "");
   useUnsavedChanges(changed);
-  const serviceError = dump && dumpService.trim() && !SERVICE_NAME.test(dumpService.trim()) ? "Enter the Compose service name, such as db." : undefined;
-  const ready = !dump || (SERVICE_NAME.test(dumpService.trim()) && dumpCommand.trim().length > 0);
+  const serviceError = dump && dumpService.trim() && !COMPOSE_SERVICE_NAME.test(dumpService.trim()) ? "Enter the Compose service name, such as db." : undefined;
+  const ready = !dump || (COMPOSE_SERVICE_NAME.test(dumpService.trim()) && dumpCommand.trim().length > 0);
   async function submit(event: FormEvent) {
     event.preventDefault();
     setPending(true);
@@ -49,8 +41,8 @@ function ProjectRow({ project, postgresDumpCommand, reload }: { project: Project
         <Stack gap={3}>
           <div className="grid items-start gap-3 sm:grid-cols-[minmax(0,12rem)_minmax(0,1fr)]">
             <strong className="text-sm break-all sm:pt-7">{project.projectName}</strong>
-            <Field label="Copy mode while running" htmlFor={`${id}-mode`} hint={modes.find((mode) => mode.value === copyMode)?.hint}>
-              <AppSelect id={`${id}-mode`} value={copyMode} options={modes.map(({ value, label }) => ({ value, label }))}
+            <Field label="Copy mode while running" htmlFor={`${id}-mode`} hint={BACKUP_COPY_MODES.find((mode) => mode.value === copyMode)?.hint}>
+              <AppSelect id={`${id}-mode`} value={copyMode} options={BACKUP_COPY_MODES.map(({ value, label }) => ({ value, label }))}
                 onValueChange={(value) => setCopyMode(value as ProjectBackupCopyMode)} />
             </Field>
           </div>

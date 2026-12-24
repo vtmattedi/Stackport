@@ -390,7 +390,7 @@ tr:last-child td { border-bottom: none; }
 }
 
 /* ── Utilities ──────────────────────────────────────────────────────────── */
-.mono   { font-family: var(--mono); font-size: 12px; color: var(--dim); }
+.mono   { font-family: var(--mono); font-size: 0.93em; }
 .muted-text { font-size: 12px; color: var(--dim); }
 .nowrap { white-space: nowrap; }
 .spin   { animation: spin 0.7s linear infinite; }

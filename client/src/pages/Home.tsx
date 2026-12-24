@@ -17,7 +17,7 @@ import { cn } from "../lib/utils";
 import styles from "./Home.module.scss";
 
 const labels: Record<HomeState, string> = {
-  ready: "Ready", down: "Down", problem: "Problem", paused: "Paused",
+  ready: "Live", down: "Down", problem: "Problem", paused: "Paused",
   "not-deployed": "Not deployed", unknown: "Unconfirmed",
 };
 const tones: Record<HomeState, string> = {
@@ -29,7 +29,7 @@ const countLabel = (count: number, one: string, many = `${one}s`) => `${count} $
 
 function alertHref(alert: HomeIssue): string {
   if (alert.projectId !== null) {
-    if (alert.code === "project_deploy_failed") return `/instances/${alert.projectId}/deploys`;
+    if (alert.code === "project_deploy_failed") return `/instances/${alert.projectId}/deployments`;
     // Insights may have a persisted scope unrelated to the affected project.
     return `/instances/${alert.projectId}`;
   }

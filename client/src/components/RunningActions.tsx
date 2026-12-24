@@ -45,7 +45,7 @@ export function useRecentActions(): RunningItem[] {
 
 function useActionItems(records: ActionSummary[]): RunningItem[] {
   const projectNames = useSystemSelector(
-    (s) => Object.fromEntries((s.projects ?? []).map((p) => [p.id, p.name])) as Record<number, string>,
+    (s) => Object.fromEntries((s.instances ?? []).map((p) => [p.id, p.name])) as Record<number, string>,
     jsonEqual,
   );
   return records.map((record) => {

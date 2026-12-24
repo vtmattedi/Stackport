@@ -76,7 +76,7 @@ export default function OverviewSection() {
       {metrics && metrics.deploys.recentFailures.length > 0 && <Panel title="Recent failed deploys" icon={Activity}>
         <ul className={styles.attentionList}>
           {metrics.deploys.recentFailures.map((failure) => <li key={failure.id}>
-            <Link className={styles.attentionItem} to={"/projects/" + failure.projectId + "/deploys"}>
+            <Link className={styles.attentionItem} to={"/instances/" + failure.projectId + "/deployments"}>
               <strong>{failure.projectName}</strong><TimeAgo ts={failure.createdAt} />
             </Link>
           </li>)}

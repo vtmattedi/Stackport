@@ -504,6 +504,8 @@ export const api = {
     requestActionStart(`/instances/${projectId}/compose`),
   recreateProject: (projectId: number) =>
     requestActionStart(`/instances/${projectId}/recreate`),
+  restartProject: (projectId: number) =>
+    requestActionStart(`/instances/${projectId}/restart`),
   forceRebuildProject: (projectId: number) =>
     requestActionStart(`/instances/${projectId}/force-rebuild`),
   redeployProjectContainer: (projectId: number, service: string) =>

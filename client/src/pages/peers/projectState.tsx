@@ -2,7 +2,7 @@ import type { RemoteProjectState } from "../../api/types";
 import { Badge } from "../../components/ui/badge";
 
 const STATE: Record<RemoteProjectState, { label: string; variant: "default" | "secondary" | "destructive" | "outline" }> = {
-  ready: { label: "Ready", variant: "default" },
+  ready: { label: "Live", variant: "default" },
   problem: { label: "Problem", variant: "destructive" },
   down: { label: "Down", variant: "destructive" },
   "not-deployed": { label: "Not deployed", variant: "outline" },

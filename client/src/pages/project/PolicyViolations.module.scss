@@ -1,22 +1,24 @@
 .panel {
   display: grid;
-  gap: 8px;
-  margin-top: 10px;
-  padding: 10px 12px;
+  gap: 10px;
+  margin-bottom: 16px;
+  padding: 14px 18px;
   border: 1px solid rgba(255, 122, 112, 0.4);
-  border-radius: var(--radius);
+  border-radius: 12px;
   background: rgba(255, 122, 112, 0.06);
-  font-size: 13px;
+  font-size: 14px;
   min-width: 0;
 }
 
 .title {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-weight: 600;
+  gap: 8px;
+  font-weight: 500;
   color: var(--danger);
+  > svg { flex: none; }
 }
+.head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; }
 
 .table {
   width: 100%;

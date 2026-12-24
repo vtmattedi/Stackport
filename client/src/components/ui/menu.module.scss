@@ -1,0 +1,31 @@
+.menu {
+  // Above panels, which can hold one.
+  z-index: 900;
+  min-width: 13rem;
+  max-width: calc(100vw - 24px);
+  padding: 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--raised);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45);
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 14px;
+  cursor: pointer;
+
+  svg { flex: none; width: 15px; height: 15px; color: var(--dim); }
+  &[data-highlighted] { background: var(--border); outline: none; }
+  &[data-disabled] { opacity: 0.5; cursor: default; }
+
+  @media (max-width: 760px) { min-height: 44px; }
+}
+
+.danger { color: var(--danger); svg { color: inherit; } }
+.separator { height: 1px; margin: 5px 6px; background: var(--border-strong); }

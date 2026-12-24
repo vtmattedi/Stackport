@@ -15,7 +15,7 @@ Run the host commands as root (`sudo`). Container names are fixed: `stackport` (
 | Everything the app logs | `/var/lib/stackport/logs/app.log` on the host (`/app/logs/app.log` in the container) | Info level and above (`LOG_LEVEL`). A line that is only here is routine. |
 | Who did what | `/var/lib/stackport/logs/audit.log` | Also shown in the app under Activity. |
 | nginx | `docker logs stackport-nginx` and `/var/lib/stackport/nginx/` | `failed.conf` is the last generated config nginx refused. |
-| One deploy | The project's Deploys tab | Build and `compose` output for that action. |
+| One deploy | The project's Deployments tab | Build and `compose` output for that action. |
 
 ```bash
 docker logs --tail 200 stackport

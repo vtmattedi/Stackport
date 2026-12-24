@@ -1,0 +1,37 @@
+.dock {
+  position: sticky;
+  z-index: 20;
+  bottom: 20px;
+  display: flex;
+  justify-content: center;
+  margin-top: 16px;
+  pointer-events: none;
+
+  // Clears the phone's bottom bar.
+  @media (max-width: 760px) { bottom: calc(76px + env(safe-area-inset-bottom)); }
+  :global([role="dialog"]) & { bottom: 0; }
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  min-width: min(420px, 100%);
+  max-width: 100%;
+  padding: 8px 8px 8px 18px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--raised);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.5);
+  pointer-events: auto;
+  animation: rise 0.22s cubic-bezier(0.2, 0.9, 0.3, 1);
+
+  @media (max-width: 760px) { width: 100%; gap: 10px; padding-left: 14px; }
+}
+
+.error { color: var(--danger); overflow-wrap: anywhere; }
+.actions { display: flex; flex: none; gap: 6px; }
+
+@keyframes rise { from { transform: translateY(12px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .bar { animation: none; } }

@@ -1,0 +1,96 @@
+$phone: 760px;
+
+.card {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: radial-gradient(760px 300px at 0 60%, #1a1d3d, var(--surface) 65%);
+
+  > header { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 48px; padding: 6px 10px 6px 18px; }
+  h2 { font-size: 15px; font-weight: 600; }
+}
+
+.checked { display: flex; align-items: center; gap: 4px; color: var(--dim); font-size: 13px; }
+
+.none { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 18px 20px; color: var(--dim); }
+
+.path { display: flex; align-items: center; padding: 14px 18px 22px; }
+
+.node {
+  flex: none;
+  min-width: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  line-height: 1.45;
+
+  a { color: var(--text); overflow-wrap: anywhere; &:hover { text-decoration: underline; } }
+  small { display: block; color: var(--dim); font-size: 13px; a { color: var(--link); } }
+  &[data-tone="bad"] { border-color: rgba(255, 122, 112, 0.5); small { color: var(--danger); } }
+  [data-tone="ok"] { color: var(--dim); }
+  [data-tone="warn"] { color: var(--warning); }
+  [data-tone="bad"] { color: var(--danger); }
+}
+
+.host { flex: 0 1 auto; }
+.port { color: var(--dim); }
+
+.routes {
+  display: grid;
+  flex: 1;
+  gap: 10px;
+  min-width: 0;
+  list-style: none;
+
+  li { display: flex; align-items: center; min-width: 0; }
+}
+
+.wire {
+  flex: 1 0 28px;
+  max-width: 140px;
+  height: 2px;
+  background: linear-gradient(90deg, var(--wire) 50%, transparent 0) 0 0 / 12px 2px;
+
+  &[data-tone="ok"] { --wire: var(--success); animation: flow 1s linear infinite; }
+  &[data-tone="bad"] { --wire: var(--danger); }
+  &[data-tone="idle"] { --wire: #69728a; }
+}
+
+.more { padding-left: 28px; a { color: var(--link); font-size: 14px; } }
+
+.inside {
+  flex: none;
+  max-width: 220px;
+  margin-left: 24px;
+  padding-left: 24px;
+  border-left: 1px solid var(--border);
+
+  small { display: block; margin-bottom: 6px; color: var(--dim); font-size: 13px; }
+  ul { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; }
+  li { padding: 4px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); font-size: 13px; }
+  li:not([data-running]) { border-color: rgba(255, 122, 112, 0.4); color: var(--danger); }
+}
+
+@keyframes flow { to { background-position: 12px 0; } }
+
+@media (max-width: $phone) {
+  .card > header { padding-left: 14px; }
+  .none { padding-inline: 14px; }
+  .path { display: block; padding: 6px 14px 16px; }
+  .routes { gap: 14px; }
+  .routes li { flex-direction: column; align-items: stretch; }
+  .wire {
+    flex: 0 0 18px;
+    width: 2px;
+    height: 18px;
+    margin-left: 26px;
+    background: linear-gradient(var(--wire) 50%, transparent 0) 0 0 / 2px 9px;
+    &[data-tone="ok"] { animation-name: flow-down; }
+  }
+  .more { padding-left: 0; }
+  .inside { max-width: none; margin: 16px 0 0; padding: 12px 0 0; border: 0; border-top: 1px solid var(--border); }
+}
+
+@keyframes flow-down { to { background-position: 0 9px; } }
+
+@media (prefers-reduced-motion: reduce) { .wire { animation: none !important; } }

@@ -1,98 +1,37 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Globe, Loader, Plus, RefreshCw } from "lucide-react";
+import { Ellipsis, Globe, Loader, Lock, LockOpen, Pencil, Plus, RefreshCw, Route, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api } from "../../api/client";
-import type { ActionRecord, ManagedDomain, Instance, ProjectDomain } from "../../api/types";
-import { AppSelect } from "../../components/AppSelect";
+import type { ProjectDomain } from "../../api/types";
 import { useConfirm } from "../../components/ConfirmDialog";
-import { ProjectIngressSelect } from "../../components/ProjectIngressSelect";
-import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
-import { CheckRow, Field } from "../../components/ui/field";
-import { Input } from "../../components/ui/input";
-import { RadioGroup, RadioGroupItem } from "../../components/ui/radio-group";
-import { Stack } from "../../components/ui/stack";
-import { Switch } from "../../components/ui/switch";
-import { Hint, Prose } from "../../components/ui/text";
+import { Menu, MenuItem, MenuSeparator } from "../../components/ui/menu";
 import { waitForActionResult } from "../../context/ActionTracker";
 import { jsonEqual, useSystemActions, useSystemSelector } from "../../context/SystemContext";
-import { DomainRow } from "./IngressRows";
+import { certificateNote, routeFailure } from "../../lib/ingress";
+import { notify } from "../../lib/notify";
+import { HostnamePanel, type HostnameTask, type SavedHostname } from "./HostnamePanel";
+import { useProjectPage } from "./ProjectContext";
 import { ProjectCertificates } from "./ProjectCertificates";
+import { PublicTcpSection } from "./PublicTcpSection";
+import styles from "./Ingress.module.scss";
 
-const FAILURE_LABEL: Record<string, string> = {
-  "name-does-not-resolve": "Service name does not resolve",
-  "connection-refused": "Service refused the connection",
-  "timed-out": "Service did not answer",
-  "probe-failed": "Service could not be checked",
-};
+type Tone = "ok" | "warn" | "bad" | "idle";
 
-type Updater<T> = T | ((current: T) => T);
-type HostnameDraft = { value: string; baseId: number | null; canonical: "apex" | "www"; allowHttp: boolean };
-const blankDraft: HostnameDraft = { value: "", baseId: null, canonical: "apex", allowHttp: false };
-
-function HostnameFields({ id, draft, setDraft, bases, disabled }: {
-  id: string; draft: HostnameDraft; setDraft: (next: HostnameDraft) => void; bases: ManagedDomain[]; disabled: boolean;
-}) {
-  const base = bases.find(({ id }) => id === draft.baseId);
-  const label = draft.value.trim().toLowerCase();
-  const apex = base && label === "@";
-
-  return <>
-    {bases.length > 0 && (
-      <Field label="Base domain" htmlFor={id + "-base"}>
-        <AppSelect id={id + "-base"} value={base ? String(base.id) : ""} disabled={disabled}
-          onValueChange={(value) => setDraft({ ...draft, baseId: value ? Number(value) : null })}
-          options={[{ value: "", label: "Enter a full hostname" }, ...bases.map(({ id, name }) => ({ value: String(id), label: name }))]} />
-      </Field>
-    )}
-    <Field label={base ? "Hostname label" : "Hostname"} htmlFor={id + "-name"}
-      hint={base ? "Use @ for the base domain itself." : "Make its DNS record point to this VPS."}>
-      <Input id={id + "-name"} value={draft.value} disabled={disabled} required placeholder={base ? "app" : "app.example.com"}
-        onChange={(event) => setDraft({ ...draft, value: event.target.value })} />
-    </Field>
-    {base && label && <Hint className="col-span-full">
-      Hostname <span className="mono wrap-anywhere">{apex ? (draft.canonical === "www" ? "www." : "") + base.name : label + "." + base.name}</span>
-    </Hint>}
-    {apex && <RadioGroup className="col-span-full" value={draft.canonical} disabled={disabled}
-      onValueChange={(value) => setDraft({ ...draft, canonical: value === "www" ? "www" : "apex" })} aria-label="Canonical hostname">
-      <CheckRow control={<RadioGroupItem value="apex" />} title={base.name} hint="Redirect www to the base domain." />
-      <CheckRow control={<RadioGroupItem value="www" />} title={`www.${base.name}`} hint="Redirect the base domain to www." />
-    </RadioGroup>}
-    <CheckRow className="col-span-full" title="Allow plain HTTP" hint="With HTTPS required, Stackport requests a certificate before serving HTTPS."
-      control={<Switch checked={draft.allowHttp} disabled={disabled} onCheckedChange={(allowHttp) => setDraft({ ...draft, allowHttp })} />} />
-  </>;
-}
-
-export function DomainsTab({ project, setProject, domains, setDomains }: {
-  project: Instance;
-  setProject: (next: Updater<Instance | null>) => void;
-  domains: ProjectDomain[];
-  setDomains: (next: Updater<ProjectDomain[]>) => void;
-}) {
+/** Where a project is reached from outside: its hostnames, its open ports, and certificates it uses itself. */
+export default function DomainsTab() {
+  const { instance, setInstance, domains, setDomains } = useProjectPage();
   const confirm = useConfirm();
   const queries = useQueryClient();
   const { certbotAction, issueProjectDomainSsl, refreshSystem } = useSystemActions();
-  const [draft, setDraft] = useState<HostnameDraft>(blankDraft);
-  const [target, setTarget] = useState("");
+  const [task, setTask] = useState<HostnameTask | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
   const [certErrors, setCertErrors] = useState<Record<number, string>>({});
-  const [rename, setRename] = useState<{ host: ProjectDomain; draft: HostnameDraft } | null>(null);
-  const [route, setRoute] = useState<{ host: ProjectDomain; target: string } | null>(null);
   const managed = useQuery({ queryKey: ["managed-domains"], queryFn: api.getManagedDomains });
-  const bases = managed.data?.domains ?? [];
-  const healthKey = ["project", project.id, "ingress-health"];
+  const healthKey = ["project", instance.id, "ingress-health"];
   const hasRoutes = domains.some((host) => host.service && host.containerPort);
-  const health = useQuery({ queryKey: healthKey, queryFn: () => api.getProjectIngressHealth(project.id), enabled: hasRoutes, retry: false });
-
-  useEffect(() => {
-    const defaults = managed.data?.domains;
-    if (defaults?.length) setDraft((current) => ({
-      ...current, baseId: current.baseId ?? defaults.find((base) => base.isDefault)?.id ?? defaults[0].id,
-    }));
-  }, [managed.data]);
+  const health = useQuery({ queryKey: healthKey, queryFn: () => api.getProjectIngressHealth(instance.id), enabled: hasRoutes, retry: false });
 
   const names = domains.map((host) => host.domain);
   const certbot = useSystemSelector((snap) => ({
@@ -101,226 +40,138 @@ export function DomainsTab({ project, setProject, domains, setDomains }: {
     actions: (snap.systemActions.certbot ?? []).filter((entry) => names.includes(String(entry.meta?.["domain"] ?? ""))),
   }), jsonEqual);
 
-  async function run(work: () => Promise<void>) {
+  const setCertError = (host: ProjectDomain, text: string) => setCertErrors((current) => ({ ...current, [host.id]: text }));
+  const checkRoutes = () => void queries.invalidateQueries({ queryKey: healthKey });
+
+  async function run(work: () => Promise<void>, failure = "The hostname could not be changed") {
     if (busy) return;
     setBusy(true);
-    setError("");
-    setMessage("");
     try { await work(); }
-    catch (error) { setError(error instanceof Error ? error.message : "Could not update the hostname."); }
+    catch (error) { notify.error(error, failure); }
     finally { setBusy(false); }
   }
 
   function updateHost(updated: ProjectDomain) {
-    setDomains((current) => current.map((domain) => domain.id === updated.id ? updated : domain));
-    void queries.invalidateQueries({ queryKey: healthKey });
+    setDomains((current) => current.map((domain) => (domain.id === updated.id ? updated : domain)));
+    checkRoutes();
   }
 
-  async function trackCertificate(host: ProjectDomain, actionId: string) {
-    setCertErrors((current) => ({ ...current, [host.id]: "" }));
+  /** A certificate asked for along with a hostname arrives later, or fails later. */
+  async function trackCertificate(host: SavedHostname) {
+    if (!host.sslActionId) return;
+    setCertError(host, "");
     try {
-      const final = await waitForActionResult(actionId);
-      if (!final.ok) setCertErrors((current) => ({ ...current, [host.id]: final.log || "Certificate issuance failed." }));
+      const final = await waitForActionResult(host.sslActionId);
+      if (!final.ok) setCertError(host, final.log || "No output was kept.");
     } catch (error) {
-      setCertErrors((current) => ({ ...current, [host.id]: error instanceof Error ? error.message : "Could not check certificate issuance." }));
+      setCertError(host, error instanceof Error ? error.message : "The request could not be followed.");
     } finally {
       refreshSystem();
     }
   }
 
-  function addHostname() {
-    if (!draft.value.trim() || !target) return;
-    void run(async () => {
-      const [service, port] = target.split(":");
-      const value = draft.value.trim();
-      const created = draft.baseId !== null
-        ? await api.addManagedProjectDomain(project.id, { managedDomainId: draft.baseId, label: value, canonical: value === "@" ? draft.canonical : undefined, service, containerPort: Number(port), allowHttp: draft.allowHttp })
-        : await api.addProjectDomain(project.id, value, service, Number(port), draft.allowHttp);
-      setDomains((current) => [...current, created]);
-      setProject((current) => current && current.healthCheckDomainId === null ? { ...current, healthCheckDomainId: created.id } : current);
-      setDraft((current) => ({ ...current, value: "", canonical: "apex", allowHttp: false }));
-      setTarget("");
-      setMessage(`${created.domain} added.`);
-      void queries.invalidateQueries({ queryKey: healthKey });
-      if (created.sslActionId) void trackCertificate(created, created.sslActionId);
-    });
+  function added(created: SavedHostname) {
+    setDomains((current) => [...current, created]);
+    setInstance((current) => (current && current.healthCheckDomainId === null ? { ...current, healthCheckDomainId: created.id } : current));
+    checkRoutes();
+    notify.success(`${created.domain} added.`);
+    void trackCertificate(created);
   }
 
-  function removeHostname(host: ProjectDomain) {
+  function remove(host: ProjectDomain) {
     void run(async () => {
-      if (!(await confirm({
-        title: `Remove ${host.domain}?`,
-        description: "Stops traffic through this hostname. Its issued certificate stays on disk.",
-        confirmLabel: "Remove", destructive: true,
-      }))) return;
-      await api.removeProjectDomain(project.id, host.id);
-      const remaining = domains.filter(({ id }) => id !== host.id);
+      if (!(await confirm({ title: `Remove ${host.domain}?`, description: "It stops reaching this project. Its certificate is kept.", confirmLabel: "Remove", destructive: true }))) return;
+      await api.removeProjectDomain(instance.id, host.id);
+      const next = domains.find(({ id }) => id !== host.id)?.id ?? null;
       setDomains((current) => current.filter(({ id }) => id !== host.id));
-      setProject((current) => current?.healthCheckDomainId === host.id ? { ...current, healthCheckDomainId: remaining[0]?.id ?? null } : current);
-      void queries.invalidateQueries({ queryKey: healthKey });
-      setMessage(`${host.domain} removed.`);
+      setInstance((current) => (current?.healthCheckDomainId === host.id ? { ...current, healthCheckDomainId: next } : current));
+      checkRoutes();
+      notify.success(`${host.domain} removed.`);
     });
   }
 
-  function renameHostname() {
-    if (!rename || !rename.draft.value.trim()) return;
-    const { host, draft } = rename;
+  function setHttps(host: ProjectDomain, useSsl: boolean) {
     void run(async () => {
-      if (!(await confirm({
-        title: `Rename ${host.domain}?`,
-        description: draft.allowHttp ? "The old route stays active until the new HTTP route is ready." : "The old route stays active while Stackport prepares HTTPS for the new hostname.",
-        confirmLabel: "Rename", destructive: true,
-      }))) return;
-      const value = draft.value.trim();
-      const started = await api.renameProjectHostname(project.id, host.id, {
-        ...(draft.baseId === null ? { domain: value } : { managedDomainId: draft.baseId, label: value, canonical: value === "@" ? draft.canonical : undefined }),
-        allowHttp: draft.allowHttp,
-      });
-      if (!started.started || !started.action) throw new Error(started.error ?? "Could not start the rename.");
-      const result = await waitForActionResult(started.action.id);
-      refreshSystem();
-      if (!result.ok) {
-        setCertErrors((current) => ({ ...current, [host.id]: result.log || "Could not prepare the new route." }));
-        throw new Error("The hostname could not be renamed. Check the route and certificate output.");
-      }
-      setDomains(await api.listProjectDomains(project.id));
-      void queries.invalidateQueries({ queryKey: healthKey });
-      setRename(null);
-      setMessage("Hostname renamed.");
+      if (!useSsl && !(await confirm({ title: `Allow plain HTTP on ${host.domain}?`, description: "Visitors can then connect without encryption.", confirmLabel: "Allow HTTP", destructive: true }))) return;
+      updateHost(await api.setProjectDomainSsl(instance.id, host.id, useSsl));
     });
   }
 
-  function saveRoute() {
-    if (!route?.target) return;
-    const { host, target } = route;
+  function certificate(host: ProjectDomain, kind: "issue" | "renew" | "delete") {
     void run(async () => {
-      const [service, port] = target.split(":");
-      if (host.service && host.containerPort && !(await confirm({
-        title: `Change route for ${host.domain}?`,
-        description: `Sends its traffic to ${service}:${port}.`,
-        confirmLabel: "Save route",
-      }))) return;
-      const updated = await api.setProjectDomainRoute(project.id, host.id, service, Number(port));
-      updateHost(updated);
-      setRoute(null);
-      setMessage(`Route saved for ${updated.domain}.`);
-      if (updated.sslActionId) void trackCertificate(updated, updated.sslActionId);
-    });
-  }
-
-  function changeHttps(host: ProjectDomain, useSsl: boolean) {
-    void run(async () => {
-      if (!useSsl && !(await confirm({ title: `Allow HTTP for ${host.domain}?`,
-        description: "Clients can connect without encryption.", confirmLabel: "Allow HTTP", destructive: true }))) return;
-      updateHost(await api.setProjectDomainSsl(project.id, host.id, useSsl));
-    });
-  }
-
-  function updateCertificate(host: ProjectDomain, kind: "issue" | "renew" | "delete") {
-    void run(async () => {
-      if (kind === "delete" && !(await confirm({ title: `Remove the certificate for ${host.domain}?`,
-        description: "HTTPS will fail until a certificate is issued again.", confirmLabel: "Remove certificate", destructive: true }))) return;
-      setCertErrors((current) => ({ ...current, [host.id]: "" }));
-      const result = kind === "issue" ? await issueProjectDomainSsl(project.id, host.id) : await certbotAction(host.domain, kind);
-      if (!result?.ok) setCertErrors((current) => ({ ...current, [host.id]: result?.log || "The certificate operation failed." }));
+      if (kind === "delete" && !(await confirm({ title: `Delete the certificate of ${host.domain}?`, description: "HTTPS stops working there until a new one is issued.", confirmLabel: "Delete certificate", destructive: true }))) return;
+      setCertError(host, "");
+      const result = kind === "issue" ? await issueProjectDomainSsl(instance.id, host.id) : await certbotAction(host.domain, kind);
+      if (!result?.ok) setCertError(host, result?.log || "No output was kept.");
       else if (kind === "issue") updateHost({ ...host, useSsl: true });
-    });
+    }, "The certificate could not be changed");
   }
 
-  function reachability(host: ProjectDomain) {
-    if (!host.service || !host.containerPort) return "No route configured";
-    if (health.error) return "Check unavailable";
-    if (health.data?.status === "nginx-unavailable") return "Nginx unavailable";
-    const result = health.data?.routes?.find((route) => route.domain === host.domain);
-    if (result) return result.reachable ? "Service reachable" : FAILURE_LABEL[result.failure ?? "probe-failed"] ?? "Service unreachable";
-    return health.isFetching ? "Checking…" : "No sample";
+  function reach(host: ProjectDomain): { text: string; tone: Tone } {
+    if (!host.service || !host.containerPort) return { text: "Goes nowhere yet", tone: "bad" };
+    if (health.error) return { text: "Could not be checked", tone: "idle" };
+    if (health.data?.status === "nginx-unavailable") return { text: "The proxy cannot reach it", tone: "bad" };
+    const route = health.data?.routes?.find((item) => item.domain === host.domain);
+    if (route) return route.reachable ? { text: "Answers the proxy", tone: "ok" } : { text: routeFailure(route.failure ?? null), tone: "bad" };
+    return { text: health.isFetching ? "Checking" : "Not checked yet", tone: "idle" };
   }
 
-  function latestCertificateAction(domain: string): ActionRecord | null {
-    return certbot.actions.filter((action) => action.meta?.["domain"] === domain)
-      .reduce<ActionRecord | null>((latest, action) => !latest || action.startedAt > latest.startedAt ? action : latest, null);
+  const working = (domain: string) => certbot.actions.some((action) => action.meta?.["domain"] === domain && action.status === "running");
+
+  function hostRow(host: ProjectDomain) {
+    const entry = certbot.entries.find((item) => item.domain === host.domain);
+    const target = host.service && host.containerPort ? `${host.service}:${host.containerPort}` : null;
+    const acting = working(host.domain);
+    const needsCert = !entry || entry.status === "missing" || entry.status === "expired";
+    const state = reach(host);
+    const note = certificateNote(host.useSsl, entry);
+    return (
+      <li key={host.id} className={styles.row}>
+        <span className={styles.name}>
+          {target ? <a className="mono" href={`${host.useSsl ? "https" : "http"}://${host.domain}`} target="_blank" rel="noreferrer">{host.domain}</a> : <span className="mono">{host.domain}</span>}
+          {host.redirectApex && <small>{host.domain.replace(/^www\./, "")} redirects here</small>}
+        </span>
+        <span className={styles.fact}>{target ? <span className="mono">{target}</span> : <Button type="button" variant="outline" size="sm" onClick={() => setTask({ kind: "route", host })}>Choose a container</Button>}
+          <small data-tone={state.tone}>{state.text}</small></span>
+        <span className={styles.fact}>{acting ? <span><Loader size={13} className="spin inline" /> Requesting a certificate</span> : <span data-tone={note.tone}>{note.text}</span>}
+          {host.useSsl ? null : entry?.hasCertificate && <small>Plain HTTP is allowed</small>}</span>
+        <span className={styles.menu}>
+          <Menu label={`Actions for ${host.domain}`} trigger={<Button type="button" variant="ghost" size="icon" aria-label={`Actions for ${host.domain}`} disabled={busy}><Ellipsis size={16} /></Button>}>
+            <MenuItem onSelect={() => setTask({ kind: "route", host })}><Route />Change where it goes</MenuItem>
+            <MenuItem onSelect={() => setTask({ kind: "rename", host })}><Pencil />Rename</MenuItem>
+            <MenuItem onSelect={() => setHttps(host, !host.useSsl)} disabled={acting}>{host.useSsl ? <><LockOpen />Allow plain HTTP</> : <><Lock />Require HTTPS</>}</MenuItem>
+            {certbot.available && <MenuItem onSelect={() => certificate(host, needsCert ? "issue" : "renew")} disabled={acting || (needsCert && !target)}><RefreshCw />{needsCert ? "Get a certificate" : "Renew the certificate"}</MenuItem>}
+            <MenuSeparator />
+            {entry?.hasCertificate && <MenuItem danger onSelect={() => certificate(host, "delete")} disabled={acting}><LockOpen />Delete the certificate</MenuItem>}
+            <MenuItem danger onSelect={() => remove(host)} disabled={acting}><Trash2 />Remove the hostname</MenuItem>
+          </Menu>
+        </span>
+        {certErrors[host.id] && <div className={styles.output} role="alert">
+          <p>The certificate for {host.domain} was not issued{entry?.hasCertificate ? "; the one it has stays in use" : ", so https:// does not work there yet"}. Usually its DNS record does not point at this server. <button type="button" className="ext-link" onClick={() => certificate(host, needsCert ? "issue" : "renew")}>Try again</button></p>
+          <details><summary>Details</summary><pre className="output-block">{certErrors[host.id]}</pre></details>
+        </div>}
+      </li>
+    );
   }
 
-  return <>
-    <section className="card" aria-labelledby="http-hostnames-heading">
-      <h2 id="http-hostnames-heading" className="card-title"><Globe size={14} />HTTP hostnames</h2>
-      <Stack gap={4}>
-        <Prose>Add a hostname for HTTP or HTTPS traffic to a Compose service. Point its DNS records to this VPS and allow time for changes to propagate.</Prose>
-        <nav className="form-actions" aria-label="Hostname controls">
-          {hasRoutes && <Button type="button" variant="outline" size="sm" disabled={health.isFetching} onClick={() => void health.refetch()}>
-            {health.isFetching ? <Loader size={13} className="spin" /> : <RefreshCw size={13} />} Check routes
-          </Button>}
-          <Link className="ext-link text-sm" to="/domains/dns">DNS settings</Link>
-        </nav>
-        {hasRoutes && <Hint>Route checks run from Nginx to the service. Verify public DNS with your DNS provider.</Hint>}
-        {hasRoutes && !health.error && health.data?.status === "nginx-unavailable" && (
-          <Alert variant="destructive"><AlertDescription>{health.data.summary}</AlertDescription></Alert>
-        )}
-        {domains.length === 0 ? <Hint>No HTTP hostnames yet.</Hint> : (
-          <Stack gap={2}>
-            {domains.map((host) => <div key={host.id} className="grid gap-2 min-w-0">
-              <DomainRow domain={host} cert={certbot.entries.find((entry) => entry.domain === host.domain) ?? null} certRecord={latestCertificateAction(host.domain)}
-                certbotAvailable={certbot.available} reachability={reachability(host)} busy={busy}
-                onToggleSsl={(value) => changeHttps(host, value)} onIssue={() => updateCertificate(host, "issue")}
-                onCertAction={(kind) => updateCertificate(host, kind)} onRemove={() => removeHostname(host)}
-                onEdit={() => {
-                  setRename(null);
-                  setRoute({ host, target: host.service && host.containerPort ? `${host.service}:${host.containerPort}` : "" });
-                  setError("");
-                }}
-                onRename={() => {
-                  setRoute(null);
-                  setRename({ host, draft: { value: "", baseId: host.managedDomainId, allowHttp: !host.useSsl, canonical: host.redirectApex ? "www" : "apex" } });
-                  setError("");
-                }} />
-              {certErrors[host.id] && <Alert variant="destructive"><AlertDescription>
-                <details><summary>Route or certificate needs attention for {host.domain}</summary>
-                  <pre className="output-block">{certErrors[host.id]}</pre>
-                </details>
-              </AlertDescription></Alert>}
-              {rename?.host.id === host.id && <form className="rounded border border-border p-3 grid gap-3" onSubmit={(event) => { event.preventDefault(); renameHostname(); }}>
-                <h3 className="text-sm font-semibold wrap-anywhere">Rename {host.domain}</h3>
-                <div className="form-fields">
-                  <HostnameFields id="rename-hostname" draft={rename.draft} setDraft={(draft) => setRename({ host, draft })} bases={bases} disabled={busy} />
-                </div>
-                {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
-                <div className="form-actions">
-                  <Button type="submit" disabled={busy || !rename.draft.value.trim()}>Rename</Button>
-                  <Button type="button" variant="outline" disabled={busy} onClick={() => { setRename(null); setError(""); }}>Cancel rename</Button>
-                </div>
-              </form>}
-              {route?.host.id === host.id && <form className="rounded border border-border p-3 grid gap-3" onSubmit={(event) => { event.preventDefault(); saveRoute(); }}>
-                <h3 className="text-sm font-semibold wrap-anywhere">Route for {host.domain}</h3>
-                <Field label="Compose service and container port" htmlFor="route-hostname-target">
-                  <ProjectIngressSelect id="route-hostname-target" projectId={project.id} composeFile={project.composeFile} refreshKey={project.updatedAt}
-                    value={route.target} onValueChange={(target) => setRoute({ host, target })} disabled={busy} />
-                </Field>
-                {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
-                <div className="form-actions">
-                  <Button type="submit" disabled={busy || !route.target || route.target === `${host.service}:${host.containerPort}`}>Save route</Button>
-                  <Button type="button" variant="outline" disabled={busy} onClick={() => { setRoute(null); setError(""); }}>Cancel route edit</Button>
-                </div>
-              </form>}
-            </div>)}
-          </Stack>
-        )}
-        <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); addHostname(); }}>
-          <h3 className="text-sm font-semibold">Add a hostname</h3>
-          <div className="form-fields">
-            <HostnameFields id="add-hostname" draft={draft} setDraft={setDraft} bases={bases} disabled={busy} />
-            <Field label="Compose service and container port" htmlFor="add-hostname-target" className="col-span-full">
-              <ProjectIngressSelect id="add-hostname-target" projectId={project.id} composeFile={project.composeFile} refreshKey={project.updatedAt}
-                value={target} onValueChange={setTarget} disabled={busy} />
-            </Field>
-          </div>
-          <div className="form-actions"><Button type="submit" disabled={busy || !draft.value.trim() || !target}>
-            {busy ? <Loader size={13} className="spin" /> : <Plus size={13} />} Add hostname
-          </Button></div>
-          {error && !route && !rename && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
-          {message && <Hint role="status">{message}</Hint>}
-        </form>
-      </Stack>
-    </section>
-    <ProjectCertificates projectId={project.id} />
-  </>;
+  return (
+    <div className={styles.tab}>
+      <section className={styles.card} aria-labelledby="hostnames-heading">
+        <header>
+          <div><h2 id="hostnames-heading">Hostnames</h2><p>Addresses people open in a browser. DNS records are under <Link className="ext-link" to="/domains/dns">Domains</Link>.</p></div>
+          <span className={styles.tools}>
+            {hasRoutes && <Button type="button" variant="outline" size="icon" onClick={() => void health.refetch()} disabled={health.isFetching} aria-label="Check that the containers answer" title="Check that the containers answer"><RefreshCw size={15} className={health.isFetching ? "spin" : undefined} /></Button>}
+            <Button type="button" onClick={() => setTask({ kind: "add" })} disabled={managed.isLoading}><Plus size={14} />Add hostname</Button>
+          </span>
+        </header>
+        {health.data?.status === "nginx-unavailable" && <p className={styles.notice} role="alert">{health.data.summary}</p>}
+        {domains.length === 0 ? <p className={styles.empty}><Globe size={14} className="mr-1.5 inline" aria-hidden="true" />No hostname yet, so nobody can open this project from the internet.</p> : <ul>{domains.map(hostRow)}</ul>}
+      </section>
+      <PublicTcpSection />
+      <ProjectCertificates projectId={instance.id} />
+      {task && <HostnamePanel key={task.kind} task={task} instance={instance} bases={managed.data?.domains ?? []} onClose={() => setTask(null)} onAdded={added}
+        onRenamed={(all) => { setDomains(all); checkRoutes(); notify.success("Hostname renamed."); }}
+        onRouted={(updated) => { updateHost(updated); notify.success(`${updated.domain} now goes to ${updated.service}:${updated.containerPort}.`); void trackCertificate(updated); }} />}
+    </div>
+  );
 }

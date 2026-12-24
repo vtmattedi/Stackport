@@ -2,22 +2,23 @@
 export const ACTION_LABEL: Record<string, string> = {
   deploy: "Deploy",
   pull: "Fetch source",
-  compose: "Rebuild current source",
-  build: "Rebuild",
-  recreate: "Rebuild and recreate containers",
-  "force-rebuild": "Rebuild without cache",
+  compose: "Deploy",
+  build: "Build",
+  recreate: "Deploy, all containers",
+  restart: "Restart",
+  "force-rebuild": "Deploy without cache",
   rollback: "Roll back",
   upload: "Upload",
   stop: "Stop",
   "stop-purge": "Stop and delete data",
-  "redeploy-service": "Service redeploy",
-  "drop-volumes": "Drop volumes",
+  "redeploy-service": "Rebuild one container",
+  "drop-volumes": "Delete a container's data",
   network: "Network change",
-  "ssl-issue": "SSL issuance",
-  "nginx-apply": "Nginx apply",
-  "nginx-app": "Stackport domain update",
-  "docker-prune": "Docker cache prune",
-  "certbot-issue": "Certificate issue",
+  "ssl-issue": "Certificate request",
+  "nginx-apply": "Proxy update",
+  "nginx-app": "Stackport address update",
+  "docker-prune": "Docker clean-up",
+  "certbot-issue": "Certificate request",
   "certbot-renew": "Certificate renewal",
   "certbot-delete": "Certificate removal",
 };
@@ -26,7 +27,7 @@ export function actionLabel(kind: string): string {
   return ACTION_LABEL[kind] ?? (kind || "Action");
 }
 
-const CANCELABLE_PROJECT_ACTIONS = new Set(["build", "deploy", "pull", "compose", "recreate", "force-rebuild", "redeploy-service"]);
+const CANCELABLE_PROJECT_ACTIONS = new Set(["build", "deploy", "pull", "compose", "recreate", "restart", "force-rebuild", "redeploy-service"]);
 
 export function isCancelableProjectAction(kind: string): boolean {
   return CANCELABLE_PROJECT_ACTIONS.has(kind);
