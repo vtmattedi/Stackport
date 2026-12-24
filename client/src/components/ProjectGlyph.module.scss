@@ -1,0 +1,10 @@
+.glyph { flex: none; display: block; overflow: visible; }
+
+.face { fill: var(--plate); stroke: var(--plate); }
+.edge { fill: color-mix(in srgb, var(--plate) 62%, var(--bg)); }
+.hollow { fill: var(--surface); }
+
+.ready { --plate: var(--success); }
+.problem { --plate: var(--warning); }
+.down { --plate: var(--danger); }
+.idle { --plate: #69728a; }

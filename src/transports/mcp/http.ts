@@ -39,7 +39,7 @@ function notFound(message: string): CallToolResult {
 
 export function buildMcpServer(token: ApiToken): McpServer {
   const server = new McpServer({ name: "stackport", version: packageVersion() }, {
-    instructions: "Tools whose description starts with DESTRUCTIVE: can change or interrupt running services or overwrite data. Only use them when the user asks for the change. For project changes, show the preview and use its confirmationId only after the user agrees. DNS requests are applied by a signed-in administrator under Settings → Domains.",
+    instructions: "Tools whose description starts with DESTRUCTIVE: can change or interrupt running services or overwrite data. Only use them when the user asks for the change. For project changes, show the preview and use its confirmationId only after the user agrees. DNS requests are applied by a signed-in administrator under Domains.",
   });
   const actor = `token:${token.name}#${token.id}`;
   const audit = (tool: string, meta: Record<string, unknown> = {}): void =>
@@ -152,7 +152,7 @@ export function buildMcpServer(token: ApiToken): McpServer {
     "stackport_list_github_repositories",
     {
       title: "List GitHub repositories",
-      description: "The repositories the GitHub App can use (from the accounts connected in Settings > GitHub), with their account, visibility and default branch, and the project each one already deploys as, if any. Use it to choose a repository for stackport_create_project_from_repository.",
+      description: "The repositories the GitHub App can use (from the accounts connected in Settings > Git), with their account, visibility and default branch, and the project each one already deploys as, if any. Use it to choose a repository for stackport_create_project_from_repository.",
       annotations: READ_ONLY,
     },
     () => {

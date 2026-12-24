@@ -101,7 +101,7 @@ export function RequestDetail({ entry, onClose }: { entry: NginxLogEntry; onClos
                 </Button>
               )}
               <Button variant="outline" type="button" disabled={masked}
-                onClick={() => { setRequestedClientIp(entry.ip); onClose(); navigate("/insights/requests"); }}>
+                onClick={() => { setRequestedClientIp(entry.ip); onClose(); navigate("/traffic/requests"); }}>
                 <Search size={13} />Filter by full IP
               </Button>
               <Button variant="outline" type="button" onClick={() => void copyIp()}>

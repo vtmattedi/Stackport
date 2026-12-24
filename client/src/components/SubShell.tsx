@@ -1,68 +1,59 @@
-import { Fragment, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 import type { LucideIcon } from "lucide-react";
+import type { Section } from "../lib/navigation";
 import { cn } from "../lib/utils";
-import { SectionPicker } from "./SectionPicker";
 import styles from "./SubShell.module.scss";
-
-export interface SubShellSection {
-  path: string;
-  label: string;
-  icon: LucideIcon;
-  /** Tints the section icon green/red; leave unset while unknown. */
-  status?: "ok" | "fail";
-  badge?: ReactNode;
-  /** A heading shown above this section when it starts a new group in the list. */
-  group?: string;
-}
 
 interface SubShellProps {
   title: string;
-  icon: LucideIcon;
   /** Sections link to `${basePath}/${section.path}`. */
   basePath: string;
-  sections: readonly SubShellSection[];
-  /** Page-level controls shown beside the title. */
+  sections: readonly Section[];
+  /** Counts or warnings beside a section's name, by path. */
+  badges?: Partial<Record<string, ReactNode>>;
+  /** Page-level controls, at the end of the tab row. */
   actions?: ReactNode;
-  /** The active section. Defaults to the nested route's <Outlet />. */
+  /** Shown under the tabs and above the active section. */
+  toolbar?: ReactNode;
   children?: ReactNode;
-  /** Extra classes for the page's <main>. */
-  className?: string;
 }
 
-/**
- * Shared layout for pages split into sections (Settings, System, Infrastructure…):
- * a title row, a mobile section picker, and a desktop section list beside the active section.
- */
-export default function SubShell({ title, icon: TitleIcon, basePath, sections, actions, children, className }: SubShellProps) {
+/** A destination split into tabs: Domains, Traffic and Server. The top bar already names the page. */
+export default function SubShell({ title, basePath, sections, badges, actions, toolbar, children }: SubShellProps) {
   return (
-    <main className={cn("main main-wide", className)}>
-      <header className={styles.header}>
-        <h1 className="page-title"><TitleIcon size={20} />{title}</h1>
-        <SectionPicker label={`${title} sections`} sections={sections.map(({ path, ...section }) => ({ ...section, href: `${basePath}/${path}` }))} />
-        {actions && <div className={cn(styles.headerActions, styles.pageActions)}>{actions}</div>}
-      </header>
-      <div className={styles.shell}>
-        <nav className={styles.sectionNav} aria-label={`${title} sections`}>
-          {sections.map(({ path, label, icon: Icon, status, badge, group }, index) => (
-            <Fragment key={path}>
-              {group && group !== sections[index - 1]?.group && <div className={styles.sectionGroup}>{group}</div>}
-              <NavLink
-                to={`${basePath}/${path}`}
-                className={({ isActive }) => cn(styles.sectionLink, isActive && styles.sectionLinkActive)}
-              >
-                <Icon size={14} className={cn(status === "ok" && styles.statusOk, status === "fail" && styles.statusFail)} />
-                <span className={styles.sectionLabel}>{label}</span>
-                {badge}
-              </NavLink>
-            </Fragment>
-          ))}
-        </nav>
-        <div className={styles.body}>
-          {children ?? <Outlet />}
-        </div>
+    <main className="main main-wide">
+      <h1 className="sr-only">{title}</h1>
+      <div className={styles.tabRow}>
+        <LinkTabs label={`${title} sections`} tabs={sections.map(({ path, label }) => ({ to: `${basePath}/${path}`, label, badge: badges?.[path] }))} />
+        {actions && <div className={styles.actions}>{actions}</div>}
       </div>
+      {toolbar}
+      <div className={styles.body}>{children ?? <Outlet />}</div>
     </main>
+  );
+}
+
+export interface LinkTab { to: string; label: string; badge?: ReactNode; active?: boolean; count?: number }
+
+/** Tabs that are addresses, so they can be bookmarked and Back works. The current one is kept in view on a phone. */
+export function LinkTabs({ label, tabs }: { label: string; tabs: LinkTab[] }) {
+  const list = useRef<HTMLElement>(null);
+  const current = tabs.findIndex((tab) => tab.active);
+  useEffect(() => {
+    const nav = list.current;
+    const active = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (nav && active) nav.scrollTo({ left: active.offsetLeft - (nav.clientWidth - active.clientWidth) / 2 });
+  });
+  return (
+    <nav ref={list} className={styles.tabs} aria-label={label}>
+      {tabs.map(({ to, label: name, badge, active }, index) => {
+        const content = <>{name}{badge}</>;
+        return active === undefined
+          ? <NavLink key={to} to={to} className={styles.tab}>{content}</NavLink>
+          : <NavLink key={to} to={to} className={styles.tab} aria-current={index === current ? "page" : undefined}>{content}</NavLink>;
+      })}
+    </nav>
   );
 }
 
@@ -86,7 +77,7 @@ export function SubShellSectionHeader({ title, icon: Icon, meta, description, ac
         </div>
         {description && <p className={styles.sectionDescription}>{description}</p>}
       </div>
-      {actions && <div className={styles.headerActions}>{actions}</div>}
+      {actions && <div className={cn(styles.actions, styles.sectionActions)}>{actions}</div>}
     </div>
   );
 }

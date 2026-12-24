@@ -46,7 +46,7 @@ export interface Preflight {
 export async function preflight(deps: PreflightDeps): Promise<Preflight> {
   const app = deps.appConfig();
   const problems: string[] = [];
-  if (!app.enabled || !app.domain) problems.push("Set the Stackport domain first (Settings > Domains). GitHub has to reach this server by name.");
+  if (!app.enabled || !app.domain) problems.push("Set the Stackport domain first (Domains > This console). GitHub has to reach this server by name.");
   else {
     if (!app.useSsl) problems.push("The Stackport domain has to use HTTPS: GitHub only sends webhooks to HTTPS URLs it can verify.");
     else if (!(await deps.hasCertificate(app.domain))) problems.push(`There is no certificate for ${app.domain} yet. Issue one first; a self-signed certificate is not accepted by GitHub.`);
@@ -128,7 +128,7 @@ interface ManifestConversion {
 export async function completeManifest(code: unknown, state: unknown, deps: PreflightDeps, client: GithubClient = defaultGithubClient()): Promise<AppRecord> {
   // Spent first: any attempt at the callback, valid or not, uses the state up.
   const started = consumeStateWithMeta(state, "manifest");
-  if (started === null) throw new GithubAppError("This registration link has expired or was already used. Start again from Settings > GitHub.", 410);
+  if (started === null) throw new GithubAppError("This registration link has expired or was already used. Start again from Settings > Git.", 410);
   if (typeof code !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(code)) throw new GithubAppError("The code from GitHub is missing or malformed.");
   if (getApp()) throw new GithubAppError("An App is already registered for this instance.", 409);
   const check = await preflight(deps);
@@ -237,7 +237,7 @@ export async function installationToken(installationId: number, client: GithubCl
         // changes nothing here. 403 only means suspended when GitHub says so.
         if (err.status === 404) setInstallationStatus(installationId, "removed");
         else if (err.status === 403 && /suspend/i.test(err.message)) setInstallationStatus(installationId, "suspended");
-        else if (err.status === 401) throw new GithubAppError("GitHub rejected the App's credentials. Check the private key (Settings > GitHub > Rotate credentials) and this server's clock.", 502);
+        else if (err.status === 401) throw new GithubAppError("GitHub rejected the App's credentials. Check the private key (Settings > Git > Rotate credentials) and this server's clock.", 502);
       }
       throw err;
     }
@@ -272,7 +272,7 @@ export function startLink(username: string, client: GithubClient = defaultGithub
  *  access, links the ones that belong to this App, and is dropped. */
 export async function completeLink(code: unknown, state: unknown, client: GithubClient = defaultGithubClient()): Promise<InstallationRecord[]> {
   const { app, clientSecret } = requireApp();
-  if (consumeState(state, "link") === null) throw new GithubAppError("This link has expired or was already used. Start again from Settings > GitHub.", 410);
+  if (consumeState(state, "link") === null) throw new GithubAppError("This link has expired or was already used. Start again from Settings > Git.", 410);
   if (typeof code !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(code)) throw new GithubAppError("The code from GitHub is missing or malformed.");
 
   let userToken: string;

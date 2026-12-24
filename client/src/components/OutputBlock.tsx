@@ -1,7 +1,7 @@
 import { X } from "lucide-react";
-import { Button } from "../../components/ui/button";
-import { cn } from "../../lib/utils";
-import styles from "../System.module.scss";
+import { Button } from "./ui/button";
+import { cn } from "../lib/utils";
+import styles from "../pages/server/Docker.module.scss";
 
 /** Command output (stdout and stderr) in a dismissible block; red when the command failed. */
 export function OutputBlock({ output, ok, onDismiss }: { output: string; ok: boolean; onDismiss: () => void }) {

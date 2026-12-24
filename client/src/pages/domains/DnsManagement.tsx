@@ -38,7 +38,7 @@ export function DnsManagement({ providerEnabled, showDomains }: {
       <Stack gap={3}>
         {!providerEnabled ? <>
           <Hint>Enable the Hostinger integration to verify domains, manage records and review DNS changes requested by API or MCP tokens.</Hint>
-          <div><Button asChild variant="outline"><Link to="/settings/hostinger">Set up Hostinger</Link></Button></div>
+          <div><Button asChild variant="outline"><Link to="/settings/credentials#hostinger">Set up Hostinger</Link></Button></div>
         </> : <>
           <Hint>Enable DNS management per domain. Stackport requires an administrator to review each record change.</Hint>
           {zones.error && <Alert variant="destructive"><AlertDescription>{zones.error.message}</AlertDescription></Alert>}

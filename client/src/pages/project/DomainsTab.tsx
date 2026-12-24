@@ -250,7 +250,7 @@ export function DomainsTab({ project, setProject, domains, setDomains }: {
           {hasRoutes && <Button type="button" variant="outline" size="sm" disabled={health.isFetching} onClick={() => void health.refetch()}>
             {health.isFetching ? <Loader size={13} className="spin" /> : <RefreshCw size={13} />} Check routes
           </Button>}
-          <Link className="ext-link text-sm" to="/settings/domains?domainTab=dns">DNS settings</Link>
+          <Link className="ext-link text-sm" to="/domains/dns">DNS settings</Link>
         </nav>
         {hasRoutes && <Hint>Route checks run from Nginx to the service. Verify public DNS with your DNS provider.</Hint>}
         {hasRoutes && !health.error && health.data?.status === "nginx-unavailable" && (

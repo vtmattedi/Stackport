@@ -15,7 +15,7 @@ import { listDeliveries, replayDelivery } from "../../modules/github/webhook";
 import { IMPORT_WARNING, importRepositories, scanInstallation } from "../../modules/github/importer";
 
 /**
- * Settings > GitHub. The three browser callbacks (`/manifest/callback`, `/oauth/callback`, `/setup`) are the only
+ * Settings > Git. The three browser callbacks (`/manifest/callback`, `/oauth/callback`, `/setup`) are the only
  * unauthenticated routes: GitHub redirects the admin's browser to them, and the session cookie is SameSite=Strict, so
  * it is not sent. They are protected by a single-use, expiring `state` made during an authenticated request instead.
  */

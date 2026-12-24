@@ -69,7 +69,7 @@ Changes land on `main`. GitHub Actions prepares release versions and publishes
 a tagged GitHub Release after CI and upgrade scenarios pass against the current
 `stable` revision. `stable` stays available for legacy installs.
 
-Use **Host → Maintenance** to review and install a published version. The CLI
+Use **Server → Updates and power** to review and install a published version. The CLI
 also accepts `stackport update --version v1.8.0`. The updater backs up its
 database, checks the replacement's health and rolls back on failure. See
 [release operations](docs/operations/releases.md) to withdraw an unsafe release.

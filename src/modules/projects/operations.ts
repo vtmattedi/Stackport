@@ -171,7 +171,7 @@ export function createProject(input: CreateProjectInput): { project: ProjectReco
     });
     db.prepare("UPDATE projects SET primary_instance_id = ? WHERE id = ?").run(instanceId, projectId);
     // The initial domain and its project must either both persist or both roll back.
-    // A new project is only routed to a base domain or to a subdomain of one (Settings > Domains).
+    // A new project is only routed to a base domain or to a subdomain of one (Domains).
     if (input.domain !== undefined && input.domain !== null && input.domain !== "") {
       try {
         const target = resolveBaseHostname(input.domain);

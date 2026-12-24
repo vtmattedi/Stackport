@@ -128,7 +128,7 @@ export function MoveProjectDialog({ source, projectId, projectName, githubRepo, 
               <p className="text-xs text-[var(--dim)]">
                 {projectName} is stopped on {sourceName}, copied with all of its data and secret values to the target, verified byte for byte, and started there. The original is removed only after you confirm; until then you can abort and it comes back as it was. The project is down for the whole copy.
               </p>
-              {choices.length === 0 ? <Alert><AlertDescription>There is no other instance to move to. Pair one in Settings &gt; Peers, with the “Move projects” grant.</AlertDescription></Alert> : (
+              {choices.length === 0 ? <Alert><AlertDescription>There is no other instance to move to. Pair one in Settings &gt; Paired servers, with the “Move projects” grant.</AlertDescription></Alert> : (
                 <>
                   <Field label="Move to" htmlFor="move-target">
                     <AppSelect value={targetValue} onValueChange={setTargetValue} options={choices.map((c) => ({ value: c.value, label: c.label, disabled: c.disabled }))} placeholder="Choose an instance" />

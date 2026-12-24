@@ -13,7 +13,7 @@ import { Switch } from "../../components/ui/switch";
 import { Hint, Prose } from "../../components/ui/text";
 import { useSystem } from "../../context/SystemContext";
 import { formatShortDateTime } from "../../lib/format";
-import { OutputBlock } from "./OutputBlock";
+import { OutputBlock } from "../../components/OutputBlock";
 
 /** Where Nginx serves the console and GitHub sends its webhooks and registration callbacks. */
 export function StackportAddress() {
@@ -86,7 +86,7 @@ export function StackportAddress() {
     <div className="card mb-0!">
       <div className="card-title"><Radio size={13} />Stackport's own address</div>
       {!nginx?.available || !app ? (
-        <Hint>Nginx is not running, so this cannot be changed. See <Link to="/host/nginx">Host &gt; Nginx</Link>.</Hint>
+        <Hint>Nginx is not running, so this cannot be changed. See <Link to="/domains/hostnames">Domains</Link>.</Hint>
       ) : (
         <Stack gap={4}>
           <Prose>Serve Stackport itself on a hostname, so you can open it by name and so GitHub can deliver webhooks to it.</Prose>
@@ -110,7 +110,7 @@ export function StackportAddress() {
                 <span className="text-xs text-[var(--dim)]">{certEntry?.expiresAt ? `Ends ${formatShortDateTime(certEntry.expiresAt)}` : "Not issued yet"}</span>
                 <div className="flex gap-1.5">
                   <Button type="button" size="xs" variant={certEntry?.hasCertificate ? "outline" : "default"} disabled={certOp !== null || !!certEntry?.hasCertificate || !certbot?.emailConfigured}
-                    title={certbot?.emailConfigured ? undefined : "Set an account email in Host > Certificates first"} onClick={() => void runCert("issue")}>
+                    title={certbot?.emailConfigured ? undefined : "Set an account email in Domains > Hostnames first"} onClick={() => void runCert("issue")}>
                     {certOp === "issue" ? <Loader size={12} className="spin" /> : <KeyRound size={12} />} Issue certificate
                   </Button>
                   <Button type="button" size="xs" variant="outline" disabled={certOp !== null || !certEntry?.hasCertificate} onClick={() => void runCert("renew")}>

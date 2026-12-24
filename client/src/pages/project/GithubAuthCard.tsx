@@ -37,7 +37,7 @@ export function GithubAuthCard({ project, setProject }: { project: ProjectView; 
       {usesApp ? (
         <Stack gap={4}>
           <Hint>
-            Deploys and branch checks for every instance use a short-lived token from the GitHub App (<Link to="/settings/github">Source control</Link>). If the App
+            Deploys and branch checks for every instance use a short-lived token from the GitHub App (<Link to="/settings/git">Source control</Link>). If the App
             loses access to <code className="mono">{project.githubRepo}</code>, they fail with a message: they do not fall back to a token.
           </Hint>
           <div><Button type="button" size="sm" variant="outline" disabled={saving} onClick={() => void move("token")}>Use this project's token again</Button></div>

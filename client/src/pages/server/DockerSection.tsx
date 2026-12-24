@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { Box, ChevronDown, ChevronRight, FileText, Hammer, Layers, Loader, Play, Radio, Square, SquareTerminal } from "lucide-react";
 import { api, ApiError } from "../../api/client";
 import type { ComposeStack, ContainerInfo, Instance } from "../../api/types";
@@ -11,16 +11,15 @@ import { SubShellSectionHeader } from "../../components/SubShell";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
 import { Stack } from "../../components/ui/stack";
-import { Tabs, TabsList, TabsTrigger } from "../../components/ui/tabs";
 import { Hint } from "../../components/ui/text";
 import { useSystem } from "../../context/SystemContext";
 import { notify } from "../../lib/notify";
 import { cn } from "../../lib/utils";
-import MaintenanceSection from "../settings/MaintenanceSection";
-import StorageSection from "../settings/StorageSection";
-import styles from "../System.module.scss";
+import MaintenanceSection from "./MaintenanceSection";
+import StorageSection from "./StorageSection";
+import styles from "./Docker.module.scss";
 import { NetworkHeadroomNotice } from "./NetworkHeadroomNotice";
-import { OutputBlock } from "./OutputBlock";
+import { OutputBlock } from "../../components/OutputBlock";
 
 // The terminal dialogs pull in xterm (~90 KB gzipped); load it only when one opens.
 const ContainerShellDialog = lazy(() => import("../../components/ContainerShellDialog").then((m) => ({ default: m.ContainerShellDialog })));
@@ -184,13 +183,11 @@ function StackRow({ stack, project, matches, onAction, activeOp, result, onDismi
   );
 }
 
-/** Host > Docker: what runs (Stackport's projects first, then everything else on the machine), and, on its own tab, disk use and cleanup. */
-export function DockerSection() {
+/** Server > Containers: what runs, Stackport's projects first and then everything else on the machine. Server > Storage: disk use and cleanup. */
+export function DockerSection({ view }: { view: "containers" | "storage" }) {
   const { system: data, instances, refreshSystem: refresh } = useSystem();
   const confirm = useConfirm();
-  const [params, setParams] = useSearchParams();
   const docker = data?.docker;
-  const tab = params.get("view") === "storage" ? "disk" : "containers";
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<"all" | StackState>("all");
   const [expanded, setExpanded] = useState<Record<string, boolean>>(() => readExpanded());
@@ -263,15 +260,14 @@ export function DockerSection() {
   return (
     <>
       <SubShellSectionHeader
-        title="Docker"
-        icon={Box}
+        title={view === "containers" ? "Containers" : "Storage"}
         meta={(
           <>
             {docker?.version && <span className="mono muted-text">v{docker.version}</span>}
             {docker && <StatusChip ok={!!docker.available} labels={["available", "unavailable"]} />}
           </>
         )}
-        description="What is running on this machine, Docker's disk use, and the deploy folder."
+        description={view === "containers" ? "What is running on this machine." : "What Docker and the deploy folder take on disk, and what can be removed."}
       />
       {!docker ? (
         <Loader size={14} className="spin" />
@@ -279,19 +275,7 @@ export function DockerSection() {
         <ServiceError service="Docker" reason={docker.reason} />
       ) : (
         <Stack gap={4}>
-          <Tabs value={tab} onValueChange={(value) => setParams((current) => {
-            const next = new URLSearchParams(current);
-            if (value === "disk") next.set("view", "storage");
-            else next.delete("view");
-            return next;
-          })}>
-            <TabsList>
-              <TabsTrigger value="containers"><Layers size={12} />Containers</TabsTrigger>
-              <TabsTrigger value="disk">Disk &amp; maintenance</TabsTrigger>
-            </TabsList>
-          </Tabs>
-
-          {tab === "containers" ? (
+          {view === "containers" ? (
             <>
               <NetworkHeadroomNotice />
               <Hint>{stacks.length} {stacks.length === 1 ? "stack" : "stacks"}, {standalone.length} standalone · {running} of {allContainers.length} containers running</Hint>

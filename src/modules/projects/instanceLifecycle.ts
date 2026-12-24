@@ -62,7 +62,7 @@ export function createInstance(projectId: number, input: CreateInstanceInput): I
     if (input.commentOnPullRequest === true && project.githubAuthMode !== "app") throw new InstanceError(400, "Posting the URL to a pull request requires the GitHub App.");
     const generate = input.generateHostname === true;
     const base = generate ? getDefaultManagedDomain() : null;
-    if (generate && !base) throw new InstanceError(409, "Add a default base domain in Settings > Domains to generate a hostname.");
+    if (generate && !base) throw new InstanceError(409, "Add a default base domain in Domains to generate a hostname.");
     const source = db.prepare(`SELECT ${PORTABLE.join(", ")} FROM project_instances WHERE id = ?`).get(primary.id) as Record<string, string | number | null>;
     const instanceId = insertInstance(projectId, project.name, {
       name, environment, desiredBranch: branch, deployTrigger: trigger, envMode,

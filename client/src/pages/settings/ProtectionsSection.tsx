@@ -12,10 +12,10 @@ export default function ProtectionsSection() {
     <Stack gap={4}>
       <nav aria-label="Protection views" className="form-actions">
         <Button asChild size="sm" variant={compliance ? "outline" : "secondary"}>
-          <Link to="/settings/protections" aria-current={compliance ? undefined : "page"}>Instance defaults</Link>
+          <Link to="/settings/defaults" aria-current={compliance ? undefined : "page"}>Instance defaults</Link>
         </Button>
         <Button asChild size="sm" variant={compliance ? "secondary" : "outline"}>
-          <Link to="/settings/protections?view=projects" aria-current={compliance ? "page" : undefined}>Project compliance</Link>
+          <Link to="/settings/defaults?view=projects" aria-current={compliance ? "page" : undefined}>Project compliance</Link>
         </Button>
       </nav>
       {compliance ? <EnforcementSection /> : <HardeningSection />}

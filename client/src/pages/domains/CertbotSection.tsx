@@ -19,7 +19,7 @@ import { Hint } from "../../components/ui/text";
 import { useSystem } from "../../context/SystemContext";
 import { formatShortDateTime } from "../../lib/format";
 import { notify } from "../../lib/notify";
-import { OutputBlock } from "./OutputBlock";
+import { OutputBlock } from "../../components/OutputBlock";
 
 type Op = "issue" | "renew" | "delete";
 type State = "expired" | "expiring" | "missing" | "unknown" | "valid";
@@ -56,7 +56,7 @@ function expiryText(entry: CertbotEntry): string {
   return `Ends in ${days} ${days === 1 ? "day" : "days"}`;
 }
 
-/** Host > Certificates: which hostnames have a certificate and when it ends. Certificates are issued when a hostname is routed and renewed by
+/** Domains > Hostnames: which hostnames have a certificate and when it ends. Certificates are issued when a hostname is routed and renewed by
  *  a background check, so the buttons here are for when one needs a hand. */
 export function CertbotSection() {
   const { system: data, instances, refreshSystem: refresh, certbotAction } = useSystem();
@@ -78,13 +78,13 @@ export function CertbotSection() {
   );
   const counts = entries.reduce<Record<State, number>>((acc, entry) => { acc[stateOf(entry)] += 1; return acc; }, { expired: 0, expiring: 0, missing: 0, unknown: 0, valid: 0 });
 
-  // Project hostnames use their Domains tab and the console hostname uses Settings > Instance access.
+  // Project hostnames use their Domains tab and the console hostname uses Domains > This console.
   // Only hostnames nobody manages get those buttons here; the bulk buttons below work on all of them.
   const appDomain = data?.nginx?.layer?.app.enabled ? data.nginx.layer.app.domain : "";
   const ownerOf = (domain: string): { to: string; label: string } | null => {
     const project = (instances ?? []).find((candidate) => candidate.domains?.some((d) => d.domain === domain));
     if (project) return { to: `/instances/${project.id}/domains`, label: project.name };
-    return appDomain && domain === appDomain ? { to: "/settings/access", label: "Stackport" } : null;
+    return appDomain && domain === appDomain ? { to: "/domains/console", label: "Stackport" } : null;
   };
   const hostname = params.get("q") ?? "";
   const [query, setQuery] = useState(hostname);
@@ -190,7 +190,7 @@ export function CertbotSection() {
           )}
 
           {entries.length === 0 ? (
-            <div className="card mb-0!"><Hint>Add a hostname under HTTP hostnames in a project, or set the console hostname under <Link to="/settings/access">Instance access</Link>.</Hint></div>
+            <div className="card mb-0!"><Hint>Add a hostname under HTTP hostnames in a project, or set the console hostname under <Link to="/domains/console">This console</Link>.</Hint></div>
           ) : (
             <div className="card mb-0!">
               <Stack gap={3}>

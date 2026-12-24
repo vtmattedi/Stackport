@@ -163,7 +163,7 @@ export function DeployTriggerControl({ project, onChange }: { project: Instance;
   const pollerStatus = project.deployTrigger !== "poller" ? null
     : project.githubCheckError ? <span className={styles.warn}>Last check failed <TimeAgo ts={project.githubCheckedAt} />: {project.githubCheckError}</span>
     : project.githubCheckedAt ? <span className="muted-text">Last checked <TimeAgo ts={project.githubCheckedAt} /></span>
-    : <span className="muted-text">Not checked yet. Is the poller enabled in <Link className="ext-link" to="/settings/deploy-triggers">Settings</Link>?</span>;
+    : <span className="muted-text">Not checked yet. Is the poller enabled in <Link className="ext-link" to="/settings/git?view=triggers">Settings</Link>?</span>;
 
   return (
     <div className={styles.control}>

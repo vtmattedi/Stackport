@@ -71,7 +71,7 @@ export default function OAuthConsent() {
               <span>{info.local ? "This client runs on this computer." : <>Your approval will be sent to <span className="mono">{info.redirectHost}</span>.</>}</span>
               <span className="mono" style={{ wordBreak: "break-all", fontSize: 12 }}>{info.redirectUri}</span>
             </div>
-            <Hint>Approve only a connection you just started. You can disconnect this client in <Link className="ext-link" to="/settings/mcp?view=access">MCP access settings</Link>.</Hint>
+            <Hint>Approve only a connection you just started. You can disconnect this client in <Link className="ext-link" to="/settings/api?view=access">MCP access settings</Link>.</Hint>
             <Field label="Base access" htmlFor="oauth-client-access" hint="Read only includes project and host metadata. Read and write also allows project changes.">
               <AppSelect id="oauth-client-access" value={access} onValueChange={setAccess} options={ACCESS_OPTIONS} />
             </Field>

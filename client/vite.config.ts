@@ -24,8 +24,8 @@ export default defineConfig({
         name: "STACKPORT VPS Manager",
         short_name: "STACKPORT",
         description: "Run multiple small projects on one VPS with project routing, credentials, logs, system checks, and Nginx publishing.",
-        theme_color: "#6366f1",
-        background_color: "#0d1117",
+        theme_color: "#0b0d14",
+        background_color: "#0b0d14",
         display: "standalone",
         start_url: "/",
         icons: [

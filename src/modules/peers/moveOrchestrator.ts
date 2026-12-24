@@ -94,7 +94,7 @@ function localTarget(db: Database.Database): TargetApi {
   return {
     async address() {
       const domain = (db.prepare("SELECT value FROM app_meta WHERE key = 'nginx_app_domain'").get() as { value: string } | undefined)?.value;
-      if (!domain) throw new PeerError(409, "This instance has no public address configured (Settings > Domain), so another instance cannot push a project to it.", "no-address");
+      if (!domain) throw new PeerError(409, "This instance has no public address configured (Domains), so another instance cannot push a project to it.", "no-address");
       return { endpoint: `https://${domain}`, fingerprint: await selfSignedFingerprint() };
     },
     domains: async () => domainOptions(db),

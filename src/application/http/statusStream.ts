@@ -5,7 +5,7 @@ import { isStatusStreamEnabled, setStatusStreamEnabled, statusStreamInstanceId }
 import { getStatusStream, STREAM_PATH, DEFAULT_LIMITS } from "../../transports/status/stream";
 import { auditLog } from "../../shared/logger";
 
-/** Settings > Live status: turn the stream on or off, and see who is connected. Admin session only. */
+/** Settings > API, MCP and live status: turn the stream on or off, and see who is connected. Admin session only. */
 const router = Router();
 router.use(requireAuth);
 

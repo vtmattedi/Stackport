@@ -7,7 +7,7 @@ import { SingleFlightCache } from "../../shared/singleFlightCache";
 import { computeHeadroom, readAddressPools, slotsTaken, type AddressPool, type NetworkHeadroom } from "./networkHeadroom";
 
 /**
- * The Docker networks on this host, who owns each, and how much of the address pool each takes (Host > Networks).
+ * The Docker networks on this host, who owns each, and how much of the address pool each takes (Server > Network).
  * Removals recheck ownership and attachments against Docker's current inventory.
  */
 

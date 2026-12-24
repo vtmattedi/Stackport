@@ -634,7 +634,7 @@ export interface DockerDiskUsageEntry {
   reclaimable: string;
 }
 
-/** A tool the MCP endpoint offers (Settings > MCP > Tools). */
+/** A tool the MCP endpoint offers (Settings > API, MCP and live status > Tools). */
 export interface McpToolInfo {
   name: string;
   title: string;
@@ -673,7 +673,7 @@ export interface HostnameOverview {
 }
 
 /** The outcome of renaming a hostname. */
-/** Settings > GitHub: the App this instance registered, and what it can reach. */
+/** Settings > Git: the App this instance registered, and what it can reach. */
 export interface GithubAppInfo {
   appId: number;
   slug: string;
@@ -788,7 +788,7 @@ export interface NetworkHeadroom {
   advice: string | null;
 }
 
-/** What the host will do (Host > Power): a reboot at a time, or nothing because the last request was a cancel. */
+/** What the host will do (Server > Updates and power): a reboot at a time, or nothing because the last request was a cancel. */
 export interface HostSchedule {
   state: "scheduled" | "cancelled" | "unknown";
   at: number | null;
@@ -824,7 +824,7 @@ export interface PowerPreflight {
 
 export type NetworkOwnerKind = "docker" | "stackport" | "project" | "group" | "isolated" | "legacy" | "other";
 
-/** One Docker network, with who owns it and what it takes from the address pool (Host > Networks). */
+/** One Docker network, with who owns it and what it takes from the address pool (Server > Network). */
 export interface DockerNetworkInfo {
   id: string;
   name: string;
@@ -1392,7 +1392,7 @@ export interface ProjectResourcesTimeseries {
   series: ProjectResourceTimeseriesSeries[];
 }
 
-/** Settings > Live status (GET and PUT /status-stream). */
+/** Settings > API, MCP and live status (GET and PUT /status-stream). */
 export interface StatusStreamInfo {
   enabled: boolean;
   path: string;
@@ -1532,7 +1532,7 @@ export interface NetworkGroupView {
   warning?: string;
 }
 
-/** Settings > Peers (GET /peers). Keys and pairing codes are never listed. */
+/** Settings > Paired servers (GET /peers). Keys and pairing codes are never listed. */
 export type PeerGrant = "projects:read" | "projects:write" | "projects:env" | "projects:secrets" | "projects:shell" | "projects:destroy" | "projects:transfer" | "host:read";
 export type PeerState = "online" | "offline" | "revoked" | "identity-mismatch" | "version-mismatch" | "unknown";
 export interface PeerTarget {

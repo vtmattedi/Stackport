@@ -229,13 +229,13 @@ router.get("/network-headroom", requireAuth, async (_req: Request, res: Response
   catch (err) { res.status(503).json({ error: err instanceof Error ? err.message : "Docker could not be read" }); }
 });
 
-/** Every Docker network with its owner and the address space it takes, and the pool headroom (Host > Networks). */
+/** Every Docker network with its owner and the address space it takes, and the pool headroom (Server > Network). */
 router.get("/networks", requireAuth, async (_req: Request, res: Response): Promise<void> => {
   try { res.json(await getNetworkOverview()); }
   catch (err) { res.status(503).json({ error: err instanceof Error ? err.message : "Docker could not be read" }); }
 });
 
-/** Removes networks with nothing attached (Host > Networks). Each is checked again right before it goes. */
+/** Removes networks with nothing attached (Server > Network). Each is checked again right before it goes. */
 router.post("/networks/remove", requireAuth, async (req: Request, res: Response): Promise<void> => {
   const names: unknown = req.body?.names;
   const ids: unknown = req.body?.expectedNetworkIds;
@@ -259,7 +259,7 @@ router.post("/networks/remove", requireAuth, async (req: Request, res: Response)
   }
 });
 
-/** Host > Power: whether the host side is set up, what happened to the last request, and what a reboot would cut off. */
+/** Server > Updates and power: whether the host side is set up, what happened to the last request, and what a reboot would cut off. */
 router.get("/power", requireAuth, async (_req: Request, res: Response): Promise<void> => {
   res.json({ state: readPowerState(), preflight: await readPowerPreflight() });
 });

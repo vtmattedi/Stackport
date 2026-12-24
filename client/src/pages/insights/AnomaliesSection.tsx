@@ -51,7 +51,7 @@ export default function AnomaliesSection() {
           <SlidersHorizontal size={13} />Rules {enabled}/{RULES.length}
         </Button>
       </div>
-      {host && <div className="form-actions"><Button asChild variant="outline" size="sm"><Link to="/insights/anomalies"><X size={12} />Clear host filter</Link></Button></div>}
+      {host && <div className="form-actions"><Button asChild variant="outline" size="sm"><Link to="/traffic/anomalies"><X size={12} />Clear host filter</Link></Button></div>}
       <CoverageNote coverage={sample.data?.coverage} hours={hours} periodLabel={periodLabel} />
       <TrafficFreshness fetchedAt={sample.fetchedAt} latest={sample.entries[0]?.time} />
 

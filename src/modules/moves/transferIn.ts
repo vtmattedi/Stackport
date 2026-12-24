@@ -185,7 +185,7 @@ async function checkAuth(repo: string, auth: MoveAuth | null): Promise<void> {
     if (!listCredentials("github").some((c) => c.id === auth.credentialId)) throw new TransferError(400, "That GitHub token does not exist on this instance.", "bad-request");
   } else if (auth.mode === "app") {
     const found = candidatesForRepo(repo).filter((r) => (auth.installationId === undefined || r.installationId === auth.installationId) && (auth.repositoryId === undefined || r.repositoryId === auth.repositoryId));
-    if (found.length === 0) throw new TransferError(409, `This instance's GitHub App cannot read ${repo}. Install it on the repository's owner and connect the account in Settings > GitHub, or choose a token.`, "auth-unavailable");
+    if (found.length === 0) throw new TransferError(409, `This instance's GitHub App cannot read ${repo}. Install it on the repository's owner and connect the account in Settings > Git, or choose a token.`, "auth-unavailable");
     if (found.length > 1) throw new TransferError(409, `More than one installation can read ${repo}: choose one.`, "auth-ambiguous");
     try { await verifyRepositoryAccess(resolveAppRepository(found[0].installationId, found[0].repositoryId)); } catch (error) {
       throw new TransferError(409, `This instance's GitHub App could not read ${repo}: ${error instanceof GithubAppError ? error.message : error instanceof Error ? error.message : String(error)}`, "auth-unavailable");

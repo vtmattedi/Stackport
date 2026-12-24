@@ -1,6 +1,5 @@
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Link2, Network } from "lucide-react";
 import type { PeerGrant, StatusSummary } from "../../api/types";
 import { TimeAgo } from "../../components/TimeAgo";
 import { MovesPanel } from "./MovesPanel";
@@ -37,35 +36,31 @@ function Numbers({ summary, grants }: { summary: StatusSummary | null; grants?: 
   );
 }
 
-/** Every instance side by side: this one and each peer, with what the peer last reported (kept in memory, so an offline peer shows its last numbers and how old they are). */
-export default function FleetPage() {
+/** Every server side by side: this one and each paired one, with what the peer last reported (kept in memory, so an offline peer shows its last numbers and how old they are). */
+export default function ServerComparison() {
   const { data, isError, refetch } = usePeers();
-  // This instance's own numbers are collected on request, apart from the peers list the sidebar polls.
+  // This server's own numbers are collected on request, apart from the peers list the sidebar polls.
   const local = useQuery({ queryKey: queryKeys.localSummary, queryFn: () => api.getLocalSummary(), refetchInterval: 15_000, retry: false });
   return (
-    <main className="main main-wide">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="page-title m-0!"><Network size={20} />Instances</h1>
-        <Button asChild size="sm" variant="outline"><Link to="/settings/peers"><Link2 size={14} />Manage pairing</Link></Button>
-      </div>
-      {isError && !data ? <div className="form-actions"><span role="alert">Couldn't load the instance list.</span><Button type="button" size="sm" variant="outline" onClick={() => void refetch()}>Retry</Button></div>
-        : !data ? <div className="empty" role="status">Loading instances…</div> : (
+    <div className="grid min-w-0 gap-4">
+      {isError && !data ? <div className="form-actions"><span role="alert">Couldn't load the server list.</span><Button type="button" size="sm" variant="outline" onClick={() => void refetch()}>Retry</Button></div>
+        : !data ? <div className="empty" role="status">Loading servers…</div> : (
         <>
           <p className="mb-3 text-xs text-[var(--dim)]">{data.controlling.length === 0
-            ? "Only this instance is visible. Pair with another instance to see metrics and projects it shares."
-            : "Each row shows what that instance reports. Peer metrics and projects depend on the access it granted."}</p>
-          {isError && <p className="mb-3 text-xs text-[var(--dim)]" role="status">Couldn't refresh the instance list. Showing the last response.</p>}
+            ? "Only this server is visible. Pair another one to see the metrics and projects it shares."
+            : "Each row is what that server reports. What you see of a paired server depends on the access it granted."}</p>
+          {isError && <p className="mb-3 text-xs text-[var(--dim)]" role="status">Couldn't refresh the server list. Showing the last response.</p>}
           <div className="card overflow-x-auto">
             <table role="table" className="record-table w-full text-left text-[13px]">
               <thead>
                 <tr className="border-b border-border text-xs text-[var(--dim)]">
-                  <th className="px-3 py-2 font-medium">Instance</th><th className="px-3 py-2 font-medium">State</th><th className="px-3 py-2 font-medium">CPU</th><th className="px-3 py-2 font-medium">Memory</th>
+                  <th className="px-3 py-2 font-medium">Server</th><th className="px-3 py-2 font-medium">State</th><th className="px-3 py-2 font-medium">CPU</th><th className="px-3 py-2 font-medium">Memory</th>
                   <th className="px-3 py-2 font-medium">Disk</th><th className="px-3 py-2 font-medium">Network</th><th className="px-3 py-2 font-medium">Projects</th><th className="px-3 py-2 font-medium">Alerts</th>
                 </tr>
               </thead>
               <tbody>
                 <tr className="border-b border-border">
-                  <td className="px-3 py-2.5 font-medium wrap-anywhere"><Link to="/home" className="underline-offset-2 hover:underline">{data.self.name}</Link></td>
+                  <td className="px-3 py-2.5 font-medium wrap-anywhere"><Link to="/overview" className="underline-offset-2 hover:underline">{data.self.name}</Link></td>
                   <td data-label="State" className="px-3 py-2.5"><Badge>Local</Badge></td>
                   <Numbers summary={local.isError ? null : local.data?.summary ?? null} />
                 </tr>
@@ -88,6 +83,6 @@ export default function FleetPage() {
         </>
       )}
       <MovesPanel />
-    </main>
+    </div>
   );
 }

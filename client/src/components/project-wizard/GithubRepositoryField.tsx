@@ -82,11 +82,11 @@ export function GithubRepositoryField({ github, projects, value, onChange, disab
 
   if (github.loading) return <Hint className="flex items-center gap-2"><Loader size={12} className="spin" />Reading the repositories the GitHub App can use…</Hint>;
   if (github.error) return <Hint>{github.error}</Hint>;
-  if (!github.appReady) return <Hint>No GitHub account is connected yet. Set it up in <Link to="/settings/github">Source control</Link>.</Hint>;
+  if (!github.appReady) return <Hint>No GitHub account is connected yet. Set it up in <Link to="/settings/git">Source control</Link>.</Hint>;
 
   return (
     <div className="grid gap-3">
-      <Field label="Repository" htmlFor="wizard-repository" hint={`${options.length} ${options.length === 1 ? "repository" : "repositories"} across ${accounts.size} ${accounts.size === 1 ? "account" : "accounts"}. Missing one? Give the App access to it on GitHub, then refresh the account in Settings > GitHub.`}>
+      <Field label="Repository" htmlFor="wizard-repository" hint={`${options.length} ${options.length === 1 ? "repository" : "repositories"} across ${accounts.size} ${accounts.size === 1 ? "account" : "accounts"}. Missing one? Give the App access to it on GitHub, then refresh the account in Settings > Git.`}>
         <Combobox
           id="wizard-repository"
           value={value ? key(value) : ""}

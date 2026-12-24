@@ -47,7 +47,7 @@ function GrantBadges({ grants }: { grants: PeerGrant[] }) {
   return <>{grants.map((grant) => <Badge key={grant} variant="outline">{GRANT_INFO[grant]?.label ?? grant}</Badge>)}</>;
 }
 
-/** Settings > Peers: name this instance, let another Stackport control it (a pairing code), and control others (paste one). */
+/** Settings > Paired servers: name this instance, let another Stackport control it (a pairing code), and control others (paste one). */
 export default function PeersSection() {
   const confirm = useConfirm();
   const [params, setParams] = useSearchParams();
@@ -236,7 +236,7 @@ export default function PeersSection() {
       <Stack gap={4}>
         {direction === "control" ? (
           <>
-            <Prose>On the instance you want to control, open Settings → Peers and choose “Let another instance control this one”. Paste the code it issues here.</Prose>
+            <Prose>On the instance you want to control, open Settings → Paired servers and choose “Let another instance control this one”. Paste the code it issues here.</Prose>
             <form className="grid gap-3" onSubmit={(event) => void register(event)}>
               <Field label="Pairing code" htmlFor="peer-code" hint="Created on the instance you want to control, valid for one use.">
                 <Input id="peer-code" value={code} onChange={(event) => setCode(event.target.value)} placeholder="spp1.…" className="font-mono text-xs" autoComplete="off" spellCheck={false} />
@@ -293,7 +293,7 @@ export default function PeersSection() {
             )}
           </>
         )}
-        <div className="form-actions"><Button asChild variant="outline" size="sm"><Link to="/settings/peers" onClick={() => { setIssued(null); setCode(""); }}>Back to peers</Link></Button></div>
+        <div className="form-actions"><Button asChild variant="outline" size="sm"><Link to="/settings/servers" onClick={() => { setIssued(null); setCode(""); }}>Back to peers</Link></Button></div>
       </Stack>
     </section>
   );
@@ -305,8 +305,8 @@ export default function PeersSection() {
         <Stack gap={3}>
           <Prose>Each pairing gives one instance access to another. Choose which side this instance should be.</Prose>
           <div className="form-actions">
-            <Button asChild variant="outline"><Link to="/settings/peers?pair=control">Control another instance</Link></Button>
-            <Button asChild variant="outline"><Link to="/settings/peers?pair=grant">Let another instance control this one</Link></Button>
+            <Button asChild variant="outline"><Link to="/settings/servers?pair=control">Control another instance</Link></Button>
+            <Button asChild variant="outline"><Link to="/settings/servers?pair=grant">Let another instance control this one</Link></Button>
           </div>
         </Stack>
       </section>

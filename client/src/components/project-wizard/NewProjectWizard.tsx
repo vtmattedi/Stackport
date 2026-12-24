@@ -102,7 +102,7 @@ interface WizardState {
   envFiles: ProjectEnvFile[];
   envRefs: ComposeEnvFileRef[];
   envEditorPath: string | null | undefined;
-  /** The hostname is a label on a base domain (Settings > Domains), or `@` for the bare domain. */
+  /** The hostname is a label on a base domain (Domains), or `@` for the bare domain. */
   domainLabel: string;
   domainBaseId: number | null;
   ingress: string;
@@ -1034,7 +1034,7 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
                     {baseDomainsFailed ? (
                       <p className="muted-text">The base domains could not be loaded. <Button variant="outline" type="button" onClick={() => setBaseDomainsTry((n) => n + 1)}>Retry</Button></p>
                     ) : baseDomains !== null && baseDomains.length === 0 ? (
-                      <p className="muted-text">Add a base domain in Settings &gt; Domains to route this project: it can only be routed to a base domain or a subdomain of one.</p>
+                      <p className="muted-text">Add a base domain in Domains to route this project: it can only be routed to a base domain or a subdomain of one.</p>
                     ) : (
                       <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                         <input type="text" placeholder="label, or @ for the bare domain" value={state.domainLabel} onChange={(e) => set({ domainLabel: e.target.value })} disabled={busy || baseDomains === null} aria-label="Hostname label" />
@@ -1065,7 +1065,7 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
                   <Switch checked={!!domain && !state.useSsl} onCheckedChange={(allowHttp) => set({ useSsl: !allowHttp })} disabled={!domain || busy} />
                   <span>
                     <span><Lock size={12} />Allow non-secure HTTP</span>
-                    <span>{!domain ? "Set a domain to choose how it is served" : !state.useSsl ? "Serve this hostname over plain HTTP" : !state.sslReady ? "Set an account email in Host > Certificates before deploying" : "Stackport issues a certificate and redirects HTTP to HTTPS"}</span>
+                    <span>{!domain ? "Set a domain to choose how it is served" : !state.useSsl ? "Serve this hostname over plain HTTP" : !state.sslReady ? "Set an account email in Domains > Hostnames before deploying" : "Stackport issues a certificate and redirects HTTP to HTTPS"}</span>
                   </span>
                 </label>
               </Section>

@@ -6,7 +6,7 @@ export function sourceControlPath(view: SourceControlView, projectId?: number | 
   const params = new URLSearchParams();
   if (view !== "connection") params.set("view", view);
   if (projectId !== undefined) params.set("project", String(projectId));
-  return "/settings/github" + (params.size ? "?" + params.toString() : "");
+  return "/settings/git" + (params.size ? "?" + params.toString() : "");
 }
 
 export function projectTriggerLabel(project: Instance): string {

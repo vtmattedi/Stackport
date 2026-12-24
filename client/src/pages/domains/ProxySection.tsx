@@ -1,11 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
-import { AlertCircle, ExternalLink, Eye, FileText, Layers, Loader, RefreshCw, RotateCw, Save, Settings } from "lucide-react";
+import { AlertCircle, Eye, FileText, Layers, Loader, RefreshCw, RotateCw, Save, Settings } from "lucide-react";
 import { api, ApiError } from "../../api/client";
 import type { NginxDocument, NginxDocumentKind } from "../../api/types";
 import { AppSelect } from "../../components/AppSelect";
 import { Disclosure } from "../../components/Disclosure";
-import { ListFilter } from "../../components/ListFilter";
 import NginxCode from "../../components/NginxCode";
 import { ServiceError } from "../../components/ServiceError";
 import { StatusChip } from "../../components/StatusChip";
@@ -18,8 +16,8 @@ import { Hint, Prose } from "../../components/ui/text";
 import { useSystem } from "../../context/SystemContext";
 import { formatShortDateTime } from "../../lib/format";
 import { notify } from "../../lib/notify";
-import { OutputBlock } from "./OutputBlock";
-import styles from "../System.module.scss";
+import { OutputBlock } from "../../components/OutputBlock";
+import styles from "../server/Docker.module.scss";
 
 const NGINX_DOC_KEY = "stackport_system_nginx_doc";
 const DOCUMENTS = [
@@ -41,13 +39,9 @@ function readDocumentKind(): NginxDocumentKind {
   }
 }
 
-/** Published routes and configuration operations. */
-export function NginxSection() {
-  const { system: data, instances, refreshSystem: refresh, applyNginx } = useSystem();
-  const [params] = useSearchParams();
-  const configView = params.get("view") === "config";
-  const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<"all" | "attention" | "none">("all");
+/** Domains > Proxy: how the Nginx configuration is generated, checked and reloaded. */
+export function ProxySection() {
+  const { system: data, refreshSystem: refresh, applyNginx } = useSystem();
   const nginx = data?.nginx;
   const layer = nginx?.layer;
   const documents = DOCUMENTS.filter(({ value }) => value !== "failed" || layer?.failedConfigExists);
@@ -69,9 +63,9 @@ export function NginxSection() {
   }, [docKind]);
 
   useEffect(() => {
-    if (configView && filesOpen) void loadDocument(docKind);
+    if (filesOpen) void loadDocument(docKind);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reload when the file kind changes or the editor is opened
-  }, [docKind, configView, filesOpen]);
+  }, [docKind, filesOpen]);
 
   useEffect(() => {
     if (docKind === "failed" && layer && !layer.failedConfigExists) setDocKind("generated");
@@ -159,20 +153,6 @@ export function NginxSection() {
   }
 
   const applied = !!layer?.lastOperation;
-  const routes = layer?.routes ?? [];
-
-  // A route's certificate comes from Certbot's list: valid, one that needs attention (expired or about to), or none.
-  const certificates = new Map((data?.certbot.entries ?? []).map((entry) => [entry.domain, entry]));
-  const certificateOf = (domain: string): "valid" | "attention" | "none" => {
-    const entry = certificates.get(domain);
-    if (!entry || !entry.hasCertificate) return "none";
-    return entry.status === "valid" ? "valid" : "attention";
-  };
-  const needle = query.trim().toLowerCase();
-  const shownRoutes = routes.filter((route) =>
-    (filter === "all" || certificateOf(route.domain) === filter)
-    && (!needle || `${route.domain} ${route.project} ${route.service}`.toLowerCase().includes(needle)));
-
   return (
     <>
       <SubShellSectionHeader
@@ -185,7 +165,7 @@ export function NginxSection() {
             {nginx?.available && nginx.active !== undefined && <StatusChip ok={nginx.active} labels={["active", "inactive"]} />}
           </>
         )}
-        description="Runs in the stackport-nginx container and routes every project's hostnames."
+        description="Nginx runs in the stackport-nginx container and sends every hostname to its project."
       />
       {!nginx ? (
         <Loader size={14} className="spin" />
@@ -193,78 +173,6 @@ export function NginxSection() {
         <ServiceError service="Nginx" reason={nginx.reason} />
       ) : (
         <Stack gap={4}>
-          <nav className="form-actions" aria-label="Nginx views">
-            <Button asChild variant={configView ? "outline" : "secondary"} size="sm"><Link to="/host/nginx" aria-current={configView ? undefined : "page"}>Routes</Link></Button>
-            <Button asChild variant={configView ? "secondary" : "outline"} size="sm"><Link to="/host/nginx?view=config" aria-current={configView ? "page" : undefined}>Config &amp; reload</Link></Button>
-          </nav>
-          {!configView && layer && (
-            <div className="card mb-0!">
-              <div className="card-title">Published routes<span className="ml-2 font-normal normal-case">{routes.length}</span></div>
-              <Stack gap={3}>
-                {routes.length === 0 ? (
-                  <Hint>No hostname is routed to a project yet. Add one under HTTP hostnames in a project.</Hint>
-                ) : (
-                  <>
-                    <ListFilter
-                      label="routes"
-                      query={query}
-                      onQueryChange={setQuery}
-                      placeholder="Search hostname, project or service"
-                      value={filter}
-                      onValueChange={setFilter}
-                      options={[
-                        { value: "all", label: "All", count: routes.length },
-                        { value: "attention", label: "Certificate needs attention", count: routes.filter((route) => certificateOf(route.domain) === "attention").length },
-                        { value: "none", label: "No certificate", count: routes.filter((route) => certificateOf(route.domain) === "none").length },
-                      ]}
-                    />
-                    {shownRoutes.length === 0 ? (
-                      <Hint>No route matches.</Hint>
-                    ) : (
-                      <div className="table-wrap">
-                        <table role="table" className="record-table">
-                          <thead><tr><th>Hostname</th><th>Project</th><th>Goes to</th><th>Certificate</th></tr></thead>
-                          <tbody>
-                            {shownRoutes.map((route) => {
-                              const project = (instances ?? []).find((candidate) => candidate.name === route.project);
-                              const cert = certificateOf(route.domain);
-                              return (
-                                <tr key={`${route.project}:${route.domain}:${route.port}`}>
-                                  <td className="mono">
-                                    <a href={`${cert === "none" ? "http" : "https"}://${route.domain}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 wrap-anywhere" title="Open this hostname in a new tab">
-                                      {route.domain}<ExternalLink size={11} />
-                                    </a>
-                                  </td>
-                                  <td data-label="Project">{project ? <Link to={`/instances/${project.id}/domains`} title="Open the project's HTTP hostnames">{route.project}</Link> : route.project}</td>
-                                  <td data-label="Goes to" className="mono">{route.service}:{route.port}</td>
-                                  <td data-label="Certificate">
-                                    <Link to={`/host/certbot?q=${encodeURIComponent(route.domain)}`} title="See it on Host > Certificates">
-                                      <Badge variant="outline" className={cert === "valid" ? "border-[var(--success)] text-[var(--success)]" : cert === "attention" ? "border-[var(--warning)] text-[var(--warning)]" : "text-[var(--dim)]"}>
-                                        {cert === "valid" ? "valid" : cert === "attention" ? "needs attention" : "none"}
-                                      </Badge>
-                                    </Link>
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-                  </>
-                )}
-                <Hint>
-                  {layer.app.enabled && layer.app.domain
-                    ? <>Stackport itself is served at <span className="mono">{layer.app.domain}</span>{layer.app.useSsl ? " over HTTPS" : " over plain HTTP"}. Change it under <Link to="/settings/access">Instance access</Link>.</>
-                    : <>Set a hostname for the Stackport console under <Link to="/settings/access">Instance access</Link>.</>}
-                </Hint>
-              </Stack>
-            </div>
-          )}
-
-          {!configView && !layer && <Hint>Published routes are unavailable.</Hint>}
-
-          {configView && <>
           <section className="card mb-0!" aria-labelledby="nginx-config-heading">
             <h3 className="card-title" id="nginx-config-heading">Config &amp; reload</h3>
             <Stack gap={3}>
@@ -372,7 +280,6 @@ export function NginxSection() {
               {docResult && <OutputBlock output={docResult.output} ok={docResult.ok} onDismiss={() => setDocResult(null)} />}
             </Stack>
           </Disclosure>
-          </>}
         </Stack>
       )}
     </>

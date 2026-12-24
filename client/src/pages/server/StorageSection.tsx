@@ -12,7 +12,7 @@ import { Hint, Prose } from "../../components/ui/text";
 import { useSystem } from "../../context/SystemContext";
 import { formatBytes } from "../../lib/format";
 import { notify } from "../../lib/notify";
-import { OutputBlock } from "../system/OutputBlock";
+import { OutputBlock } from "../../components/OutputBlock";
 
 const GIB = 1024 ** 3;
 const thresholdsKey = ["system", "docker-storage-thresholds"];

@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ComponentType, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { Dialog } from "radix-ui";
-import {
-  LayoutDashboard, BarChart2, FolderDot, Globe, History, KeyRound, Network, Rocket, ScrollText, Search, Server, SlidersHorizontal, Upload, X,
-} from "lucide-react";
+import { ExternalLink, FolderDot, Globe, KeyRound, Network, Rocket, History, Search, SlidersHorizontal, Upload, X } from "lucide-react";
 import { useSystem } from "../context/SystemContext";
-import { SETTINGS_SECTIONS } from "../lib/settingsSections";
-import { HOST_SECTIONS } from "../lib/hostSections";
+import { useCloseWatcher } from "../hooks/useCloseWatcher";
+import { searchScore } from "../lib/commandSearch";
+import { DESTINATIONS } from "../lib/navigation";
 import { useDeployWithPreview } from "./RevisionPreview";
 import styles from "./CommandPalette.module.scss";
 
@@ -29,40 +28,19 @@ interface Command {
   run: () => void;
 }
 
-const normalize = (text: string) => text.normalize("NFKC").toLowerCase().trim().replace(/\s+/g, " ");
-
-function score(command: Command, query: string): number | null {
-  if (!query) return 0;
-  const label = normalize(command.label);
-  const names = [label, ...(command.aliases ?? []).map(normalize)];
-  const haystack = normalize([label, command.hint, command.keywords, ...(command.aliases ?? [])].filter(Boolean).join(" "));
-  if (names.includes(query)) return command.group === "Pages" ? 100 : 90;
-  if (names.some((name) => name.startsWith(query))) return command.group === "Projects" ? 80 : 75;
-  if (haystack.includes(` ${query}`) || haystack.includes(`/${query}`)) return 55;
-  if (haystack.includes(query)) return 40;
-  const terms = query.split(" ");
-  if (terms.length > 1) return terms.every((term) => haystack.includes(term)) ? 35 : null;
-  if (query.length < 3) return null;
-  let at = 0;
-  for (const ch of query) {
-    at = haystack.indexOf(ch, at);
-    if (at === -1) return null;
-    at++;
-  }
-  return 1;
-}
+const GROUP_BOOST: Record<Command["group"], number> = { Projects: 6, Pages: 4, Actions: 2, "Project sections": 0 };
 
 const GROUP_LIMIT: Record<Command["group"], number> = { Pages: 10, Projects: 24, "Project sections": 20, Actions: 8 };
 
 const PROJECT_TABS = [
   { tab: "deploys", label: "deployments", icon: History },
-  { tab: "environment", label: "environment", icon: KeyRound },
-  { tab: "domains", label: "HTTP hostnames", icon: Globe },
-  { tab: "tcp", label: "public TCP", icon: Network },
+  { tab: "environment", label: "variables", icon: KeyRound },
+  { tab: "domains", label: "hostnames", icon: Globe },
+  { tab: "tcp", label: "public TCP ports", icon: Network },
   { tab: "settings", label: "settings", icon: SlidersHorizontal },
 ] as const;
 
-/** Cmd/Ctrl-K: jump to a page, project or project tab, or deploy a project. */
+/** Ctrl K: go to a project or page, or run an action. */
 export function CommandPalette() {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -97,6 +75,8 @@ export function CommandPalette() {
     };
   }, [open]);
 
+  useCloseWatcher(open, () => setOpen(false));
+
   const commands = useMemo<Command[]>(() => {
     const go = (to: string) => () => navigate(to);
     const list: Command[] = [];
@@ -116,9 +96,14 @@ export function CommandPalette() {
       for (const { tab, label, icon } of PROJECT_TABS) {
         list.push({
           id: `project-${project.id}-${tab}`, group: "Project sections", label, hint: project.name,
-          icon, aliases: [`${project.name} ${label}`, ...(tab === "domains" ? ["domains", `${project.name} domains`] : [])], keywords, run: go(`/instances/${project.id}/${tab}`),
+          icon, aliases: [`${project.name} ${label}`], keywords: `${keywords} ${tab === "environment" ? "env environment secrets" : tab === "domains" ? "domains http" : ""}`, run: go(`/instances/${project.id}/${tab}`),
         });
       }
+      const site = project.domains?.[0];
+      if (site) list.push({
+        id: `open-${project.id}`, group: "Actions", label: `Open ${site.domain}`, hint: project.name, icon: ExternalLink, keywords: `${project.name} site visit`,
+        run: () => window.open(`${site.useSsl ? "https" : "http"}://${site.domain}`, "_blank", "noopener"),
+      });
       if (project.githubRepo && !project.paused && project.desiredBranch) {
         list.push({
           id: `deploy-${project.id}`, group: "Actions", label: `Deploy ${project.name}`, hint: project.desiredBranch,
@@ -129,31 +114,29 @@ export function CommandPalette() {
         });
       }
     }
+    for (const { path, label, icon, keywords, sections } of DESTINATIONS) {
+      list.push({ id: `page-${path}`, group: "Pages", label, icon, keywords, run: go(path) });
+      for (const section of sections ?? []) {
+        list.push({
+          id: `page-${path}-${section.path}`, group: "Pages", label: section.label, hint: label, icon: section.icon,
+          aliases: [`${label} ${section.label}`], keywords: `${section.keywords ?? ""} ${label}`, run: go(`${path}/${section.path}`),
+        });
+      }
+    }
     list.push(
-      { id: "home", group: "Pages", label: "Home", icon: LayoutDashboard, keywords: "dashboard overview status problems groups", run: go("/home") },
-      { id: "projects", group: "Pages", label: "Projects", icon: FolderDot, run: go("/projects") },
-      { id: "instances", group: "Pages", label: "Instances", icon: Server, aliases: ["fleet", "all instances"], run: go("/fleet") },
-      ...HOST_SECTIONS.map(({ tab, label, icon }): Command => ({
-        id: `host-${tab}`, group: "Pages", label: `Host: ${label}`, aliases: [label], icon, keywords: "system", run: go(`/host/${tab}`),
-      })),
-      { id: "logs", group: "Pages", label: "Audit log", hint: "Configuration and workload changes", aliases: ["audit", "logs", "audit logs"], icon: ScrollText, run: go("/logs") },
-      { id: "insights", group: "Pages", label: "Insights", icon: BarChart2, keywords: "metrics traffic", run: go("/insights") },
-      { id: "dns-approvals", group: "Pages", label: "DNS approvals", hint: "Settings · Domains", aliases: ["dns", "approve dns", "dns changes"], icon: Globe, run: go("/settings/domains?domainTab=dns") },
-      { id: "restore", group: "Pages", label: "Restore", hint: "Settings · Backup & recovery", aliases: ["restore backup", "restore instance"], icon: Upload, run: go("/settings/backup?backupTab=restore") },
-      ...SETTINGS_SECTIONS.map(({ path, label, icon }): Command => ({
-        id: `settings-${path}`, group: "Pages", label, aliases: [`settings ${label}`, `settings: ${label}`], hint: "Settings", icon, run: go(`/settings/${path}`),
-      })),
+      { id: "restore", group: "Pages", label: "Restore a backup", hint: "Server, Backups", icon: Upload, run: go("/server/backups?backupTab=restore") },
     );
     return list;
   }, [projects, instances, navigate, deployWithPreview]);
 
-  const q = normalize(query);
+  const q = query.trim();
   const sections = useMemo(() => {
     const matched = commands
-      .map((command, index) => ({ command, index, score: score(command, q) }))
+      .map((command, index) => ({ command, index, score: searchScore({ ...command, boost: GROUP_BOOST[command.group] }, q) }))
       .filter((r): r is { command: Command; index: number; score: number } => r.score !== null);
-    const shown = q ? matched : matched.filter(({ command }) => command.group === "Pages" || command.group === "Projects");
+    const shown = q ? matched : matched.filter(({ command }) => command.group === "Projects" || DESTINATIONS.some(({ path }) => command.id === `page-${path}`));
     const sorted = shown.sort((a, b) => b.score - a.score || a.index - b.index).map(({ command }) => command);
+    // The group holding the best match comes first.
     const groups = [...new Set(sorted.map((command) => command.group))];
     return groups.map((group) => ({
       group,
@@ -186,17 +169,17 @@ export function CommandPalette() {
         <Dialog.Content className={styles.panel} aria-describedby={undefined}
           onOpenAutoFocus={(event) => { event.preventDefault(); inputRef.current?.focus(); }}
           onCloseAutoFocus={(event) => { event.preventDefault(); if (returnFocus.current?.isConnected) returnFocus.current.focus(); }}>
-          <Dialog.Title className="sr-only">Command palette</Dialog.Title>
+          <Dialog.Title className="sr-only">Search</Dialog.Title>
           <div className={styles.inputRow}>
             <Search size={15} />
             <input
               ref={inputRef}
               className={styles.input}
-              placeholder="Jump to a page or project, or deploy…"
+              placeholder="Go to a project or page, or run an action"
               value={query}
               onChange={(event) => { setQuery(event.target.value); setActive(0); }}
               onKeyDown={onKeyDown}
-              aria-label="Search commands"
+              aria-label="Search"
               aria-controls="command-palette-list"
               aria-activedescendant={results[index] ? `cmd-${results[index].id}` : undefined}
               role="combobox"
@@ -207,7 +190,7 @@ export function CommandPalette() {
             <Dialog.Close className={styles.close} aria-label="Close search"><X size={16} /></Dialog.Close>
           </div>
           <div className={styles.list} id="command-palette-list" role="listbox" ref={listRef}>
-            {results.length === 0 && <div className={styles.empty} role="status">No matches.</div>}
+            {results.length === 0 && <div className={styles.empty} role="status">Nothing matches. Try a project, a hostname or a page.</div>}
             {sections.map(({ group, commands: items }) => (
               <div key={group} role="group" aria-label={group}>
                 <div className={styles.group} aria-hidden="true">{group}</div>

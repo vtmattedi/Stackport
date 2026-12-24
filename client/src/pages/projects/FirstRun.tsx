@@ -28,12 +28,12 @@ export function FirstRun({ onAdd }: { onAdd: () => void }) {
     {
       done: ready?.domain ?? false,
       title: "Add a base domain",
-      text: <>Set up a base domain when the project needs a public hostname. <Link className="ext-link" to="/settings/domains">Open Domains</Link></>,
+      text: <>Set up a base domain when the project needs a public hostname. <Link className="ext-link" to="/domains/hostnames">Open Domains</Link></>,
     },
     {
       done: ready?.github ?? false,
       title: "Connect GitHub",
-      text: <>Pick a repository with the GitHub App, use a repository link, or upload files. <Link className="ext-link" to="/settings/github">Open source control settings</Link></>,
+      text: <>Pick a repository with the GitHub App, use a repository link, or upload files. <Link className="ext-link" to="/settings/git">Open source control settings</Link></>,
     },
   ];
 

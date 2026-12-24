@@ -7,7 +7,7 @@ import { addManagedDomain } from "../src/modules/ingress/managedDomains";
 before(() => { initializeDatabase(); });
 
 test("with no base domain a new project cannot be routed anywhere, and says to add one", () => {
-  assert.throws(() => createProject({ name: "no-base", sourceType: "upload", domain: "anything.example.com" }), /Add a base domain in Settings > Domains/);
+  assert.throws(() => createProject({ name: "no-base", sourceType: "upload", domain: "anything.example.com" }), /Add a base domain in Domains/);
   assert.equal(getDatabase().prepare("SELECT id FROM projects WHERE name='no-base'").get(), undefined, "nothing is left behind");
   assert.equal(createProject({ name: "no-domain-asked", sourceType: "upload" }).name, "no-domain-asked", "a project with no hostname is still fine");
 });
