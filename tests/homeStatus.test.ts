@@ -14,15 +14,11 @@ const alert = (projectId: number | null, code: string, severity: "warning" | "cr
   id: `${code}:${projectId}`, scope: projectId === null ? "host" as const : "project" as const,
   projectId, code, severity, subject: "Subject", message: "Condition", since: "2026-12-01T00:00:00Z",
 });
-test("Home groups exact names and puts problematic groups and projects first", () => {
-  const prefix = "x".repeat(80);
+test("projects are counted by their state", () => {
   const m = buildHomeModel(report([
-    project(1, null, "paused"), project(2, prefix + "a", "ready"), project(3, prefix + "b", "ready"),
-    project(4, "Ungrouped", "not-deployed"), project(5, prefix + "a", "down"),
+    project(1, null, "paused"), project(2, "A", "ready"), project(3, "B", "ready"),
+    project(4, "Ungrouped", "not-deployed"), project(5, "A", "down"),
   ], [alert(5, "project_down", "critical")]), false);
-  assert.equal(m.groups.length, 4);
-  assert.equal(m.groups[0]?.name, prefix + "a");
-  assert.deepEqual(m.groups[0]?.projects.map(p => p.id), [5, 2]);
   assert.deepEqual(m.counts, { ready: 2, down: 1, problem: 0, paused: 1, "not-deployed": 1, unknown: 0 });
 });
 test("alerts sort critical first; paused and not-deployed are not counted as runtime problems", () => {
@@ -30,8 +26,6 @@ test("alerts sort critical first; paused and not-deployed are not counted as run
     alert(1, "project_deploy_failed", "warning"), alert(null, "host_disk_low", "critical"),
   ]), false);
   assert.equal(m.alerts[0]?.severity, "critical");
-  assert.equal(m.groups[0]?.name, "A");
-  assert.equal(m.groups[0]?.alerts, 1);
   assert.equal(m.counts.down + m.counts.problem, 0);
 });
 test("stale or Docker-unavailable snapshots cannot claim projects are ready", () => {
@@ -64,7 +58,6 @@ test("pending health is visible without fabricating a failure time; real alerts 
   assert.equal(m.alerts[0]?.code, "project_down");
   assert.match(m.alerts[1]!.message, /Awaiting/);
   assert.equal(m.alerts[1]!.since, null);
-  assert.equal(m.groups[0]?.name, "B");
   assert.equal(buildHomeModel(report([p]), true).alerts.length, 0);
 });
 test("explicit failed collection, elapsed refresh age, and browser clock skew are distinguished", () => {

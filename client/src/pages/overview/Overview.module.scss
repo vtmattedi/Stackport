@@ -1,0 +1,134 @@
+$phone: 760px;
+$narrow: 1300px;
+
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+  margin-bottom: 18px;
+
+  h1 { font-size: 24px; font-weight: 600; line-height: 1.2; letter-spacing: -0.015em; }
+  p { color: var(--dim); }
+
+  @media (max-width: $phone) { margin-bottom: 12px; h1 { font-size: 20px; } }
+}
+
+.notice {
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--warning);
+  border-radius: 8px;
+  background: var(--surface);
+  a { color: var(--link); }
+}
+
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 400px;
+  gap: 16px;
+
+  @media (max-width: $narrow) { grid-template-columns: minmax(0, 1fr); > .needs { order: -1; } }
+  @media (max-width: $phone) { gap: 12px; }
+}
+
+.card {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+
+  > header { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 48px; padding: 6px 18px; }
+  h2 { font-size: 15px; font-weight: 600; }
+  > header a { color: var(--link); font-size: 13px; &:hover { text-decoration: underline; } }
+  > header span { color: var(--dim); font-size: 13px; }
+
+  @media (max-width: $phone) { > header { min-height: 44px; padding: 4px 14px; } > header a { padding-block: 11px; } }
+}
+
+.calm { display: flex; align-items: center; gap: 10px; padding: 4px 18px 18px; color: var(--dim); svg { flex: none; color: var(--success); } @media (max-width: $phone) { padding: 2px 14px 14px; } }
+
+.needs {
+  display: flex;
+  flex-direction: column;
+
+  ul { list-style: none; }
+  li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; padding: 12px 18px 14px; border-top: 1px solid var(--border); }
+  li p, li div { grid-column: 1 / -1; }
+  .since { color: var(--dim); font-size: 13px; line-height: 21px; }
+  li strong { font-weight: 600; overflow-wrap: anywhere; }
+  li strong::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 9px; border-radius: 1px; background: var(--warning); transform: rotate(45deg); vertical-align: 1px; }
+  li strong[data-critical]::before { border-radius: 50%; background: var(--danger); }
+  li p { margin-top: 2px; color: var(--dim); font-size: 13px; overflow-wrap: anywhere; }
+  li div { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+
+  @media (min-width: #{$narrow + 1px}) {
+    // The list never makes the map taller than it needs to be; a long one scrolls beside it.
+    max-height: max(100%, 420px);
+    ul { overflow-y: auto; }
+  }
+  @media (max-width: $phone) {
+    li { padding: 12px 14px 14px; }
+    li div > * { flex: 1; }
+    // With nothing to do, the good news is one line.
+    &[data-quiet] { flex-direction: row; align-items: center; > header { padding-right: 0; } .calm { padding: 0 14px; } }
+  }
+}
+
+.vitals {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin: 16px 0;
+
+  @media (max-width: 1100px) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  @media (max-width: $phone) { gap: 10px; margin: 12px 0; }
+}
+
+.vital {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0 20px;
+  padding: 13px 18px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+
+  &:hover { border-color: var(--border-strong); }
+  strong { font-size: 22px; font-weight: 600; line-height: 1.25; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  > span { color: var(--dim); font-size: 13px; white-space: nowrap; }
+  &[data-high] strong { color: var(--danger); }
+
+  @media (max-width: $phone) { display: block; padding: 11px 14px; strong { display: block; font-size: 19px; } > span { display: block; white-space: normal; } }
+}
+
+.vital-line { grid-row: 1 / 3; grid-column: 2; width: 100%; height: 44px; @media (max-width: $phone) { display: block; height: 26px; margin-top: 6px; } }
+
+.two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+
+  @media (max-width: 1100px) { grid-template-columns: minmax(0, 1fr); }
+  @media (max-width: $phone) { gap: 12px; }
+}
+
+.feed {
+  list-style: none;
+  li { padding: 9px 18px; border-top: 1px solid var(--border); }
+  @media (max-width: $phone) { li { padding: 11px 14px; } }
+}
+
+.coming {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+
+  > span { color: var(--dim); overflow-wrap: anywhere; }
+  a { color: var(--text); font-weight: 600; &:hover { text-decoration: underline; } }
+  time { color: var(--dim); font-size: 13px; white-space: nowrap; }
+}

@@ -8,6 +8,8 @@ import type {
   ProjectClassification,
   ProjectView,
   UpdateInstanceInput,
+  ActivityKind,
+  ActivityPage,
   AuditLogQuery,
   RevisionPreview,
   ComposePolicyResult,
@@ -391,6 +393,8 @@ export const api = {
 
   getLogs: (query: AuditLogQuery = {}) =>
     request<AuditLogResult>(`/logs${buildQuery(query)}`),
+  getActivity: (query: { kind?: ActivityKind; q?: string; before?: string; limit?: number; reads?: boolean } = {}) =>
+    request<ActivityPage>(`/logs/activity${buildQuery({ kind: query.kind ?? "", q: query.q ?? "", before: query.before ?? "", limit: query.limit ?? "", reads: query.reads ? "true" : "" })}`),
 
   // Projects
   listProjects: () => request<ProjectView[]>("/projects"),

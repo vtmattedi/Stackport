@@ -579,6 +579,28 @@ export interface AuditEntry {
   meta?: Record<string, unknown>;
 }
 
+export type ActivityKind = "deploy" | "change" | "sign-in";
+export interface ActivityItem {
+  id: string;
+  at: string;
+  kind: ActivityKind;
+  subject: string;
+  /** Reads after the subject: "variables changed". */
+  text: string;
+  /** null while it runs. */
+  ok: boolean | null;
+  actor: string | null;
+  trigger: string | null;
+  instanceId: number | null;
+  action: string;
+  target: string | null;
+  runId: string | null;
+  durationS: number | null;
+  commit: { sha: string | null; message: string | null; branch: string | null } | null;
+  meta: Record<string, unknown> | null;
+}
+export interface ActivityPage { items: ActivityItem[]; next: string | null }
+
 export interface AuditLogQuery {
   q?: string;
   actor?: string;

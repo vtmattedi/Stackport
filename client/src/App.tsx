@@ -20,7 +20,7 @@ import { SystemProvider } from "./context/SystemContext";
 // Each page is its own chunk, so the login screen and first page don't download
 // every other page (and their charting/terminal libraries) up front.
 const Activity = lazy(() => import("./pages/Logs"));
-const Overview = lazy(() => import("./pages/Home"));
+const Overview = lazy(() => import("./pages/overview/Overview"));
 const Projects = lazy(() => import("./pages/Projects"));
 const ProjectPage = lazy(() => import("./pages/project/ProjectPage"));
 const InstanceAddress = lazy(() => import("./pages/project/InstanceAddress"));

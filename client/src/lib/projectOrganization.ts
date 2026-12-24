@@ -1,5 +1,4 @@
 import type { ProjectClassification } from "../api/types";
-import type { ProjectStatusKind } from "./projectStatus";
 
 export const ORGANIZATION_DIMENSIONS = ["group", "purpose", "environment"] as const;
 export type OrganizationDimension = typeof ORGANIZATION_DIMENSIONS[number];
@@ -147,20 +146,4 @@ export function deriveOrganization<T extends OrganizationProject>(
   })).sort((a, b) => Number(a.value === null) - Number(b.value === null) || compareLabels(a.label, b.label));
 
   return { items, sections, facets, inventoryTotal: inventory.length, scopedTotal: scoped.length };
-}
-
-export function summarizeOrganization(
-  items: readonly OrganizationItem<OrganizationProject>[],
-  signals: ReadonlyMap<number, { state: ProjectStatusKind; needsAttention: boolean }>,
-) {
-  let ready = 0;
-  let attention = 0;
-  let unconfirmed = 0;
-  for (const { project } of items) {
-    const signal = signals.get(project.id);
-    if (signal?.state === "ready") ready++;
-    if (!signal || signal.state === "unknown") unconfirmed++;
-    if (signal?.needsAttention) attention++;
-  }
-  return { ready, attention, unconfirmed };
 }

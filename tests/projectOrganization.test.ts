@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   deriveOrganization, EMPTY_ORGANIZATION_FILTERS, facetValue, inventoryOrganization, MISSING_FACET,
-  statusOrganization, summarizeOrganization,
+  statusOrganization,
 } from "../client/src/lib/projectOrganization";
 import { organizationHref, parseGroupBy, readOrganizationFilters } from "../client/src/lib/organizationUrl";
 
@@ -60,19 +60,11 @@ test("scope, search and all selected tags compose and count visible projects", (
   assert.equal(unknownScope.items.length, 0);
 });
 
-test("Home inventory uses the same organization keys and joins live observations by project ID", () => {
+test("a status inventory uses the same organization keys", () => {
   const projects = inventory.map(({ project, group }) => statusOrganization({ ...project, group }));
   const { sections } = deriveOrganization(projects, { groupBy: "environment" });
   const production = sections.find(({ value }) => value === "production")!;
   assert.deepEqual(production.items.map(({ project }) => project.id), [1, 3]);
-  assert.deepEqual(summarizeOrganization(production.items, new Map([
-    [3, { state: "ready", needsAttention: false }],
-    [2, { state: "down", needsAttention: true }],
-  ])), { ready: 1, attention: 0, unconfirmed: 1 });
-  assert.deepEqual(summarizeOrganization(production.items, new Map([
-    [1, { state: "down", needsAttention: true }],
-    [3, { state: "unknown", needsAttention: false }],
-  ])), { ready: 0, attention: 1, unconfirmed: 1 });
 });
 
 test("organization links round-trip group identity, missing facets and repeated tags", () => {

@@ -1,42 +1,13 @@
 import type { LocalStatusProject, LocalStatusReport, PeerAlert } from "../api/types";
-import { deriveOrganization, statusOrganization, type OrganizationSection } from "./projectOrganization";
 
 export type HomeState = LocalStatusProject["state"] | "unknown";
 export type HomeIssue = Omit<PeerAlert, "since"> & { since: string | null };
 export type HomeProject = LocalStatusProject & { displayState: HomeState; alerts: HomeIssue[] };
-export interface HomeGroup {
-  key: string;
-  label: string;
-  name: string | null;
-  projects: HomeProject[];
-  counts: Record<HomeState, number>;
-  alerts: number;
-}
-
 const emptyCounts = (): Record<HomeState, number> => ({
   ready: 0, down: 0, problem: 0, paused: 0, "not-deployed": 0, unknown: 0,
 });
 
-const criticalCount = (alerts: HomeIssue[]) => alerts.filter(a => a.severity === "critical").length;
 export const projectNeedsAttention = (p: HomeProject) => p.displayState === "down" || p.displayState === "problem" || p.alerts.length > 0;
-const stateRank = (p: HomeProject) => p.displayState === "down" || criticalCount(p.alerts) > 0 ? 0
-  : projectNeedsAttention(p) ? 1 : p.displayState === "unknown" ? 2 : p.displayState === "ready" ? 3 : 4;
-
-export function summarizeHomeGroups(sections: OrganizationSection<HomeProject>[]): HomeGroup[] {
-  return sections.map((section) => {
-    const counts = emptyCounts();
-    const projects = section.items.map(({ project }) => project).sort((a, b) => stateRank(a) - stateRank(b) || a.name.localeCompare(b.name) || a.id - b.id);
-    for (const project of projects) counts[project.displayState]++;
-    return { key: section.key, label: section.label, name: section.value, projects, counts, alerts: projects.reduce((sum, project) => sum + project.alerts.length, 0) };
-  }).sort((a, b) => {
-    const aProblems = a.projects.filter(projectNeedsAttention).length;
-    const bProblems = b.projects.filter(projectNeedsAttention).length;
-    const aCritical = a.projects.filter(p => stateRank(p) === 0).length;
-    const bCritical = b.projects.filter(p => stateRank(p) === 0).length;
-    return bCritical - aCritical || bProblems - aProblems || Number(a.name === null) - Number(b.name === null) ||
-      a.label.localeCompare(b.label);
-  });
-}
 
 export function buildHomeModel(report: LocalStatusReport, stale: boolean) {
   // Docker down means the server's status is a last-known health fallback, not
@@ -80,8 +51,7 @@ export function buildHomeModel(report: LocalStatusReport, stale: boolean) {
   }
   alerts.sort((a, b) => Number(b.severity === "critical") - Number(a.severity === "critical") ||
     (a.since ?? "").localeCompare(b.since ?? "") || a.id.localeCompare(b.id));
-  const { sections } = deriveOrganization(projects.map(statusOrganization), { groupBy: "group" });
-  return { counts, alerts, projects, groups: summarizeHomeGroups(sections), uncertain, dockerUnavailable };
+  return { counts, alerts, projects, uncertain, dockerUnavailable };
 }
 
 export function sampleIsStale(sampledAt: string | null | undefined, now: number, maxAgeMs = 60_000): boolean {

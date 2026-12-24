@@ -6,8 +6,9 @@ import { EMPTY_ORGANIZATION_FILTERS, type GroupBy, type OrganizationFilters } fr
 
 const EMPTY_IDS: string[] = [];
 
-/** Each console origin has one administrator. Remote inventories use their own preference key. */
-export function useProjectInventoryView(preferenceKey = "projects") {
+/** Each console origin has one administrator. Remote inventories use their own preference key.
+ *  Without `keepScope`, only the address limits the list to some projects; nothing is remembered. */
+export function useProjectInventoryView(preferenceKey = "projects", { keepScope = true } = {}) {
   const [params, setParams] = useSearchParams();
   const [savedGroupBy, saveGroupBy] = useLocalStorageState<GroupBy>(`${preferenceKey}-group-by`, "group");
   const [savedScope, saveScope] = useLocalStorageState<string[]>(`${preferenceKey}-scope`, EMPTY_IDS);
@@ -15,8 +16,8 @@ export function useProjectInventoryView(preferenceKey = "projects") {
   const groupBy = parseGroupBy(params.get("groupBy")) ?? parseGroupBy(savedGroupBy) ?? "group";
   const filters = useMemo(() => readOrganizationFilters(params), [params]);
   const hasScopeOverride = params.has("project") || ORGANIZATION_FILTER_PARAMS.some((key) => params.has(key));
-  const scope = useMemo(() => hasScopeOverride ? params.getAll("project").filter(Boolean) : Array.isArray(savedScope) ? savedScope : EMPTY_IDS,
-    [hasScopeOverride, params, savedScope]);
+  const scope = useMemo(() => hasScopeOverride ? params.getAll("project").filter(Boolean) : keepScope && Array.isArray(savedScope) ? savedScope : EMPTY_IDS,
+    [hasScopeOverride, params, savedScope, keepScope]);
   const scopeIds = useMemo(() => new Set(scope.map((id) => /^\d+$/.test(id) ? Number(id) : -1)), [scope]);
   const collapsed = useMemo(() => new Set(Array.isArray(savedCollapsed) ? savedCollapsed : EMPTY_IDS), [savedCollapsed]);
 
