@@ -86,7 +86,9 @@ function Canvas() {
     setSelection(next);
     if (next.type === "group" || node.type === "cluster") {
       setFocus(next.type === "group" ? next.key : node.data.title);
-      void flow.fitView({ nodes: [{ id: node.id }], padding: 0.15, duration: 400, maxZoom: 1.4 });
+      // Two frames: the side panel opens first and narrows the canvas, and the box has to fit what is left.
+      window.requestAnimationFrame(() => window.requestAnimationFrame(() =>
+        void flow.fitView({ nodes: [{ id: node.id }], padding: 0.15, duration: 400, maxZoom: 1.4 })));
     }
   }
 
