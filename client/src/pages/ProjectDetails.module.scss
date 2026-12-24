@@ -9,7 +9,7 @@
   grid-template-columns: 1fr 1fr;
   gap: 16px;
 
-  @media (max-width: 860px) { grid-template-columns: 1fr; }
+  @media (max-width: 960px) { grid-template-columns: 1fr; }
 }
 
 .chart-wrap {
@@ -24,10 +24,8 @@
 
   > span:first-child {
     color: var(--dim);
-    font-size: 11px;
+    font-size: 12px;
     font-weight: 600;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
   }
 
   > span:last-child {
@@ -60,15 +58,15 @@
   line-height: 1;
 }
 
-.status-up      { color: var(--success); border-color: rgba(63, 185, 80, 0.35); }
-.status-down    { color: var(--danger);  border-color: rgba(248, 81, 73, 0.35); }
+.status-up      { color: var(--success); border-color: rgba(69, 196, 135, 0.35); }
+.status-down    { color: var(--danger);  border-color: rgba(255, 122, 112, 0.35); }
 .status-unknown { color: var(--dim); }
-.status-paused  { color: #e6a817; border-color: rgba(230, 168, 23, 0.35); }
+.status-paused  { color: var(--warning); border-color: rgba(233, 180, 76, 0.35); }
 
 // Project status indicators
-.status-ready        { color: var(--success); border-color: rgba(63, 185, 80, 0.35); }
+.status-ready        { color: var(--success); border-color: rgba(69, 196, 135, 0.35); }
 .status-not-deployed { color: var(--dim); opacity: 0.7; }
-.status-problem      { color: #e6a817; border-color: rgba(230, 168, 23, 0.35); }
+.status-problem      { color: var(--warning); border-color: rgba(233, 180, 76, 0.35); }
 
 // ── Status card ────────────────────────────────────────────────────────────
 .status-row {
@@ -201,7 +199,7 @@
 }
 
 .unsaved-hint {
-  color: #e6a817;
+  color: var(--warning);
   font-size: 12px;
 }
 
@@ -217,7 +215,7 @@
 
 .commit-sha {
   color: var(--text);
-  font-size: 11px;
+  font-size: 12px;
   flex-shrink: 0;
 }
 
@@ -233,7 +231,7 @@
 
 .commit-meta {
   color: var(--dim);
-  font-size: 11px;
+  font-size: 12px;
   flex-shrink: 0;
 }
 
@@ -253,7 +251,7 @@
 }
 
 .danger-action {
-  border-color: rgba(248, 81, 73, 0.42);
+  border-color: rgba(255, 122, 112, 0.42);
   color: var(--danger);
 }
 
@@ -280,10 +278,8 @@
 
 .docker-container-header {
   color: var(--dim);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
 
   @media (max-width: 760px) {
     display: none;
@@ -293,7 +289,7 @@
 .docker-container-row {
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: rgba(13, 17, 23, 0.28);
+  background: rgba(11, 13, 20, 0.28);
   padding: 9px 10px;
   color: var(--text);
   font-size: 12px;
@@ -328,7 +324,7 @@
 
 .docker-state-running { background: var(--success); }
 .docker-state-stopped { background: var(--danger); }
-.docker-state-paused { background: #e6a817; }
+.docker-state-paused { background: var(--warning); }
 .docker-state-unknown { background: var(--dim); }
 
 .docker-container-empty {
@@ -364,10 +360,10 @@
   gap: 10px;
   align-items: start;
   margin-bottom: 10px;
-  border: 1px solid rgba(230, 168, 23, 0.38);
+  border: 1px solid rgba(233, 180, 76, 0.38);
   border-radius: var(--radius);
-  background: rgba(230, 168, 23, 0.09);
-  color: #e6a817;
+  background: rgba(233, 180, 76, 0.09);
+  color: var(--warning);
   padding: 11px 12px;
 
   svg { margin-top: 1px; }
@@ -466,16 +462,16 @@
     align-items: baseline;
     gap: 10px;
     min-width: 0;
-    font-size: 12.5px;
+    font-size: 13px;
   }
 
-  .status-pill { font-size: 11px; padding: 2px 7px; }
+  .status-pill { font-size: 12px; padding: 2px 7px; }
   .mono { font-size: 12px; }
 }
 
 .history-meta {
   flex-shrink: 0;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--dim);
 }
 
@@ -499,7 +495,7 @@
 
 .branch-auto-tag {
   flex-shrink: 0;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--primary);
 }
 
@@ -516,7 +512,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius);
 
-  .status-pill { font-size: 11px; }
+  .status-pill { font-size: 12px; }
 }
 
 .ingress-row-head {
@@ -564,7 +560,7 @@
   &[data-disabled] { opacity: 0.55; cursor: default; }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 760px) {
   .ingress-menu-item { min-height: 44px; }
 }
 
@@ -605,7 +601,7 @@
   margin: 4px 0 12px;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 960px) {
   .page-title {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;

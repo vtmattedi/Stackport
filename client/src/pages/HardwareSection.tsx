@@ -27,19 +27,19 @@ const METRICS: Record<Metric, {
 }> = {
   cpu: {
     label: "CPU", title: "CPU usage", format: formatPercentTick, domain: [0, 100],
-    series: [{ key: "cpuAvg", label: "Average", color: "#818cf8" }, { key: "cpuMax", label: "Peak", color: "#f0b429" }],
+    series: [{ key: "cpuAvg", label: "Average", color: "#7d80ff" }, { key: "cpuMax", label: "Peak", color: "#b9bbff" }],
   },
   memory: {
     label: "Memory", title: "Host memory used", format: formatPercentTick, domain: [0, 100],
-    series: [{ key: "memAvg", label: "Average", color: "#3fb950" }, { key: "memMax", label: "Peak", color: "#f85149" }],
+    series: [{ key: "memAvg", label: "Average", color: "#5fb7e8" }, { key: "memMax", label: "Peak", color: "#b5dcf3" }],
   },
   disk: {
     label: "Disk", title: "Disk space used", format: formatPercentTick, domain: [0, 100],
-    series: [{ key: "diskUsedPct", label: "Used", color: "#a371f7" }],
+    series: [{ key: "diskUsedPct", label: "Used", color: "#c28cf0" }],
   },
   network: {
     label: "Network", title: "Network throughput", format: formatRate,
-    series: [{ key: "netRxBps", label: "Received", color: "#818cf8" }, { key: "netTxBps", label: "Sent", color: "#f0b429" }],
+    series: [{ key: "netRxBps", label: "Received", color: "#4fbfb3" }, { key: "netTxBps", label: "Sent", color: "#a6e0d9" }],
   },
 };
 

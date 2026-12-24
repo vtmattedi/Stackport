@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Button } from "./ui/button";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
@@ -31,9 +32,9 @@ export function UpdateNotice() {
   return <aside className={styles.notice} role="status">
     <span>Stackport {label} is available{data.installed ? ` (installed ${data.installed})` : ""}.</span>
     <Link to="/host/maintenance">Review update</Link>
-    <button type="button" className="btn btn-ghost" onClick={() => {
+    <Button variant="outline" type="button" onClick={() => {
       try { localStorage.setItem(DISMISSED_KEY, label); } catch { /* Not being able to remember a dismissal only shows the notice again. */ }
       setDismissed(label);
-    }}>Dismiss</button>
+    }}>Dismiss</Button>
   </aside>;
 }

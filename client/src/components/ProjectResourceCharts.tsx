@@ -4,19 +4,19 @@ import { ResourceHistoryChart, type ResourceSeries } from "./ResourceHistoryChar
 import styles from "./ProjectResourceCharts.module.scss";
 
 const CPU: ResourceSeries<ProjectResourceHistoryPoint>[] = [
-  { key: "cpuAvg", label: "Average", color: "#818cf8" },
-  { key: "cpuMax", label: "Peak", color: "#f0b429" },
+  { key: "cpuAvg", label: "Average", color: "#7d80ff" },
+  { key: "cpuMax", label: "Peak", color: "#b9bbff" },
 ];
 const MEMORY: ResourceSeries<ProjectResourceHistoryPoint>[] = [
-  { key: "memUsedMb", label: "Average used", color: "#3fb950" },
-  { key: "memUsedMaxMb", label: "Peak used", color: "#f85149" },
+  { key: "memUsedMb", label: "Average used", color: "#5fb7e8" },
+  { key: "memUsedMaxMb", label: "Peak used", color: "#b5dcf3" },
 ];
 const NETWORK: ResourceSeries<ProjectResourceHistoryPoint>[] = [
-  { key: "netRxMb", label: "Received", color: "#22d3ee" },
-  { key: "netTxMb", label: "Sent", color: "#818cf8" },
+  { key: "netRxMb", label: "Received", color: "#4fbfb3" },
+  { key: "netTxMb", label: "Sent", color: "#a6e0d9" },
 ];
 const DISK: ResourceSeries<{ ts: string; sizeMb: number }>[] = [
-  { key: "sizeMb", label: "Project folder", color: "#a371f7" },
+  { key: "sizeMb", label: "Project folder", color: "#c28cf0" },
 ];
 
 export function ProjectResourceCharts({ resources, chartHeight = 180 }: {

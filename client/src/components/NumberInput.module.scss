@@ -11,7 +11,7 @@
   overflow: hidden;
   transition: border-color 0.12s ease;
 
-  &:focus-within { border-color: var(--brand); }
+  &:focus-within { border-color: var(--link); }
 
   // Nested so it outranks the global input[type="text"] rule.
   .control {
@@ -61,8 +61,8 @@
     user-select: none;
 
     &:first-child { border-bottom: 1px solid var(--input); }
-    &:hover:not(:disabled) { background: rgba(99, 102, 241, 0.12); color: var(--text); }
-    &:active:not(:disabled) { background: rgba(99, 102, 241, 0.22); }
+    &:hover:not(:disabled) { background: rgba(125, 128, 255, 0.12); color: var(--text); }
+    &:active:not(:disabled) { background: rgba(125, 128, 255, 0.22); }
     &:disabled { opacity: 0.35; cursor: default; }
   }
 }

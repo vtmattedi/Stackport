@@ -31,8 +31,8 @@ const spring = {
 
 export function StackPortAnimated({
   size = 220,
-  stackColor = "var(--stackport-stack-color, #6366f1)",
-  layerColor = "var(--stackport-stack-color, #6366f1)",
+  stackColor = "var(--stackport-stack-color, #5558e8)",
+  layerColor = "var(--stackport-stack-color, #5558e8)",
   portColor = "var(--stackport-port-color, #090909)",
   animated = true,
   ...props

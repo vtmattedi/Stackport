@@ -36,7 +36,7 @@ function RepositoryCheck({ repository }: { repository: AppRepository }) {
   const { composeFiles, envVariableNames, truncated } = result.inspection;
   if (composeFiles.length === 0) {
     return (
-      <div className="flex items-start gap-2 text-xs text-[var(--warning,#d29922)]">
+      <div className="flex items-start gap-2 text-xs text-[var(--warning)]">
         <AlertTriangle size={13} className="mt-0.5 shrink-0" />
         <span>No Compose file found on <span className="mono">{branch}</span>{truncated ? " (the repository is large, so GitHub's file list was cut short)" : ""}. Stackport deploys Compose projects: pick another repository, or choose another branch in the next step.</span>
       </div>

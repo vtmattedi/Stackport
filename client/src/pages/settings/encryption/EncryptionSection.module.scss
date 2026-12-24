@@ -7,7 +7,7 @@
   gap: 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: rgba(13, 17, 23, 0.28);
+  background: rgba(11, 13, 20, 0.28);
   padding: 12px;
 }
 
@@ -39,7 +39,7 @@
 .summary { margin: 0; font-size: 13px; font-weight: 600; }
 .time { color: var(--dim); font-weight: 400; }
 
-.ok svg { color: #3fb950; }
-.warn svg { color: #d29922; }
-.error svg { color: #f85149; }
+.ok svg { color: #45c487; }
+.warn svg { color: var(--warning); }
+.error svg { color: #ff7a70; }
 .info svg { color: var(--dim); }

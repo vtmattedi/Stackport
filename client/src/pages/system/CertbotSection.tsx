@@ -39,7 +39,7 @@ const URGENCY: Record<State, number> = { expired: 0, expiring: 1, missing: 2, un
 
 const BADGE_CLASS: Record<State, string> = {
   expired: "border-[var(--danger)] text-[var(--danger)]",
-  expiring: "border-[var(--warning,#d29922)] text-[var(--warning,#d29922)]",
+  expiring: "border-[var(--warning)] text-[var(--warning)]",
   missing: "text-[var(--dim)]",
   unknown: "text-[var(--dim)]",
   valid: "border-[var(--success)] text-[var(--success)]",

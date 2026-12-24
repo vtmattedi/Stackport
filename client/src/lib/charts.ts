@@ -1,15 +1,15 @@
 import type { ReactNode } from "react";
 
-export const CHART_TICK = { fill: "#7d8590", fontSize: 11 };
-export const CHART_GRID_COLOR = "#30363d";
+export const CHART_TICK = { fill: "#9aa3b8", fontSize: 12 };
+export const CHART_GRID_COLOR = "#252b3d";
 export const RESOURCE_CHART_MARGIN = { top: 10, right: 16, left: 2, bottom: 0 };
 export const CHART_TOOLTIP_STYLE: React.CSSProperties = {
-  background: "#161b22",
-  border: "1px solid #30363d",
+  background: "#131724",
+  border: "1px solid #252b3d",
   borderRadius: 6,
   padding: "8px 12px",
   fontSize: 12,
-  color: "#e6edf3",
+  color: "#eceef6",
 };
 
 export function formatChartTick(ts: ReactNode): string {

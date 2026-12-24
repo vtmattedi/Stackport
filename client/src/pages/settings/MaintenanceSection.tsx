@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Button } from "../../components/ui/button";
 import { Link } from "react-router-dom";
 import { Check, RefreshCw, Loader, FolderSearch, AlertCircle, Eraser } from "lucide-react";
 import { api, ApiError } from "../../api/client";
@@ -100,15 +101,14 @@ export default function MaintenanceSection() {
         <section className="card" aria-labelledby="repo-folders-heading">
           <h3 id="repo-folders-heading" className="card-title"><FolderSearch size={12} />Deploy folders</h3>
           <div className="form-actions mb-3">
-            <button
+            <Button variant="outline" size="sm"
               type="button"
-              className="btn btn-ghost btn-sm"
               onClick={() => void handleRepoScan()}
               disabled={scanning}
             >
               {scanning ? <Loader size={13} className="spin" /> : <FolderSearch size={13} />}
               Scan deploy folders
-            </button>
+            </Button>
           </div>
           {scanError && <div className="alert alert-error">{scanError}</div>}
           {repoScan ? (
@@ -172,15 +172,14 @@ export default function MaintenanceSection() {
                               {item.hasCompose ? (
                                 <span className="muted-text">Verify Docker ownership before removing</span>
                               ) : (
-                                <button
+                                <Button variant="outline-destructive" size="sm"
                                   type="button"
-                                  className="btn btn-ghost btn-sm btn-danger"
                                   disabled={cleaningFolder !== null}
                                   onClick={() => void handleCleanupOrphanFolder(item.path, item.folder)}
                                 >
                                   {cleaningFolder === item.path ? <Loader size={12} className="spin" /> : <Eraser size={12} />}
                                   Review deletion
-                                </button>
+                                </Button>
                               )}
                             </td>
                           </tr>
@@ -211,16 +210,15 @@ export default function MaintenanceSection() {
                             <td data-label="Expected folder"><span className="mono wrap-anywhere">{item.expectedFolder}</span></td>
                             <td>
                               {item.projectId && item.expectedFolder && (
-                                <button
+                                <Button variant="outline" size="sm"
                                   type="button"
-                                  className="btn btn-ghost btn-sm"
                                   title={`Rename to ${item.expectedFolder}`}
                                   disabled={renamingFolder !== null}
                                   onClick={() => void handleRenameMismatchFolder(item.projectId as number, item.folder, item.expectedFolder as string)}
                                 >
                                   {renamingFolder === item.folder ? <Loader size={12} className="spin" /> : <RefreshCw size={12} />}
                                   Review rename
-                                </button>
+                                </Button>
                               )}
                             </td>
                           </tr>

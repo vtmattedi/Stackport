@@ -163,7 +163,7 @@ function ToolExplorer() {
                     title={(
                       <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                         <span className="font-mono text-[13px] break-all">{tool.name}</span>
-                        <Badge variant="outline" className={tool.scope === "read" ? "border-[var(--success)] text-[var(--success)]" : "border-[var(--warning,#d29922)] text-[var(--warning,#d29922)]"}>{TOOL_SCOPES[tool.scope]}</Badge>
+                        <Badge variant="outline" className={tool.scope === "read" ? "border-[var(--success)] text-[var(--success)]" : "border-[var(--warning)] text-[var(--warning)]"}>{TOOL_SCOPES[tool.scope]}</Badge>
                         {tool.twoStep && <Badge variant="outline">two calls</Badge>}
                       </span>
                     )}
@@ -179,7 +179,7 @@ function ToolExplorer() {
                             <tbody>
                               {tool.parameters.map((param) => (
                                 <tr key={param.name}>
-                                  <td>{param.name}{param.required ? <span title="required" style={{ color: "var(--warning, #d29922)" }}> *</span> : null}</td>
+                                  <td>{param.name}{param.required ? <span title="required" style={{ color: "var(--warning)" }}> *</span> : null}</td>
                                   <td className="mono">{param.type}</td>
                                   <td>{param.description}</td>
                                 </tr>

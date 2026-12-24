@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Button } from "../../components/ui/button";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader, GitPullRequestArrow, Boxes, RefreshCw, GitBranch } from "lucide-react";
 import { api, ApiError } from "../../api/client";
@@ -177,15 +178,15 @@ export default function StackportUpdates() {
         </Stack>
       )}
       <div className={cn("row-actions", styles.versionActions)}>
-        <button className="btn btn-primary" type="button" onClick={() => void runSelfUpdate()}
+        <Button type="button" onClick={() => void runSelfUpdate()}
           disabled={updating || check.isFetching || !target}>
           {updating ? <Loader size={13} className="spin" /> : <GitPullRequestArrow size={13} />}
           {targetLabel ? `Review update to ${targetLabel}` : "Review update"}
-        </button>
-        <button className="btn btn-ghost" type="button" onClick={() => void check.refetch().then(() => queryClient.invalidateQueries({ queryKey: ["stackport-update-summary"] }))} disabled={check.isFetching || updating}>
+        </Button>
+        <Button variant="outline" type="button" onClick={() => void check.refetch().then(() => queryClient.invalidateQueries({ queryKey: ["stackport-update-summary"] }))} disabled={check.isFetching || updating}>
           <RefreshCw size={13} className={check.isFetching ? "spin" : undefined} />
           Check for updates
-        </button>
+        </Button>
       </div>
       <Hint>Stackport backs up the database before switching versions and rolls back if the new version fails its health checks.</Hint>
       {!updating && !check.isFetching && checkSucceeded && comparison.available.length > 0 && (
@@ -217,9 +218,9 @@ export default function StackportUpdates() {
             </select>
             {olderSelected && <Hint>Published {olderSelected.publishedAt}</Hint>}
             <div className="row-actions">
-              <button className="btn btn-ghost" type="button" onClick={() => void runSelfUpdate(true)} disabled={updating || check.isFetching || !olderTarget}>
+              <Button variant="outline" type="button" onClick={() => void runSelfUpdate(true)} disabled={updating || check.isFetching || !olderTarget}>
                 {olderTarget ? `Review downgrade to ${olderTarget.tag}` : "Review downgrade"}
-              </button>
+              </Button>
             </div>
           </Stack>
         </Disclosure>

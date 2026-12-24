@@ -104,9 +104,8 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
                 </Button>
                 <Button
                   type="button"
-                  variant={state.destructive ? "outline" : "default"}
+                  variant={state.destructive ? "destructive" : "default"}
                   size="sm"
-                  className={state.destructive ? "confirm-danger" : undefined}
                   disabled={state.requireText !== null && typed !== state.requireText}
                   onClick={() => close(true)}
                 >

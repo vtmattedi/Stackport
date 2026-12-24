@@ -1,4 +1,5 @@
 import { useState, useEffect, type FC } from "react";
+import { Button } from "../components/ui/button";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { GitCommitHorizontal, Globe2, KeyRound, Lock, Rocket, Server, User } from "lucide-react";
 import { browserSupportsWebAuthn, startAuthentication } from "@simplewebauthn/browser";
@@ -213,16 +214,16 @@ const Login: FC = () => {
                   required
                 />
               </div>
-              <button type="submit" className="btn btn-primary btn-full" disabled={loading || passkeyLoading}>
+              <Button className="w-full" type="submit" disabled={loading || passkeyLoading}>
                 {loading ? "Logging in..." : "Login"}
-              </button>
+              </Button>
             </form>
             {passkeyAvailable && (
-              <button type="button" className={`btn btn-full ${styles.passkeyButton}`} disabled={loading || passkeyLoading}
+              <Button variant="outline" className={`w-full ${styles.passkeyButton}`} type="button" disabled={loading || passkeyLoading}
                 onClick={() => void handlePasskeyLogin()}>
                 <KeyRound size={14} />
                 {passkeyLoading ? "Waiting for passkey..." : "Sign in with passkey"}
-              </button>
+              </Button>
             )}
           </>
         )}
@@ -260,9 +261,9 @@ const Login: FC = () => {
                   required
                 />
               </div>
-              <button type="submit" className="btn btn-primary btn-full" disabled={loading}>
+              <Button className="w-full" type="submit" disabled={loading}>
                 {loading ? "Checking..." : "Continue"}
-              </button>
+              </Button>
             </form>
             <span className="hint">
               Printed once by <code>stackport.sh</code> when this install was created.
@@ -319,9 +320,9 @@ const Login: FC = () => {
                   required
                 />
               </div>
-              <button type="submit" className="btn btn-primary btn-full" disabled={loading}>
+              <Button className="w-full" type="submit" disabled={loading}>
                 {loading ? "Saving..." : "Save and continue"}
-              </button>
+              </Button>
             </form>
           </>
         )}

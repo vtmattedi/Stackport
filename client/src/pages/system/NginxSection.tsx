@@ -239,7 +239,7 @@ export function NginxSection() {
                                   <td data-label="Goes to" className="mono">{route.service}:{route.port}</td>
                                   <td data-label="Certificate">
                                     <Link to={`/host/certbot?q=${encodeURIComponent(route.domain)}`} title="See it on Host > Certificates">
-                                      <Badge variant="outline" className={cert === "valid" ? "border-[var(--success)] text-[var(--success)]" : cert === "attention" ? "border-[var(--warning,#d29922)] text-[var(--warning,#d29922)]" : "text-[var(--dim)]"}>
+                                      <Badge variant="outline" className={cert === "valid" ? "border-[var(--success)] text-[var(--success)]" : cert === "attention" ? "border-[var(--warning)] text-[var(--warning)]" : "text-[var(--dim)]"}>
                                         {cert === "valid" ? "valid" : cert === "attention" ? "needs attention" : "none"}
                                       </Badge>
                                     </Link>

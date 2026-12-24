@@ -1,4 +1,5 @@
 import { BarChart2, LayoutDashboard, Cpu, Radar, ScrollText, ShieldAlert, RefreshCw } from "lucide-react";
+import { Button } from "../../components/ui/button";
 import { useLocation } from "react-router-dom";
 import SubShell from "../../components/SubShell";
 import { AppSelect } from "../../components/AppSelect";
@@ -37,10 +38,10 @@ function FilterBar() {
       <Field label="Period" htmlFor="insights-period">
         <AppSelect id="insights-period" value={period} onValueChange={(v) => setPeriod(v as PeriodId)} options={PERIODS} triggerClassName={styles.periodSelect} size="sm" />
       </Field>
-      <button type="button" className="btn btn-ghost btn-sm" onClick={refresh} aria-label="Refresh Insights" title="Reload every section">
+      <Button variant="outline" size="sm" type="button" onClick={refresh} aria-label="Refresh Insights" title="Reload every section">
         <RefreshCw size={13} />
         <span className={styles.hideNarrow}>Refresh</span>
-      </button>
+      </Button>
     </div>
   );
 }

@@ -11,10 +11,10 @@
 .filters { display: flex; flex-wrap: wrap; gap: 6px; }
 .choice-label { flex-basis: 100%; font-size: 12px; font-weight: 500; color: var(--dim); }
 .filter { font-size: 12px; min-height: 34px; padding: 4px 12px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--dim); cursor: pointer; }
-.filter[aria-pressed="true"] { color: var(--text, inherit); border-color: var(--accent, currentColor); background: rgba(99, 102, 241, 0.12); }
+.filter[aria-pressed="true"] { color: var(--text, inherit); border-color: var(--accent, currentColor); background: rgba(125, 128, 255, 0.12); }
 .filter:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-@media (max-width: 767px) {
+@media (max-width: 760px) {
   .filter { min-height: 44px; }
 }
 

@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Button } from "../../components/ui/button";
 import { Link, useSearchParams } from "react-router-dom";
 import { ShieldAlert, SlidersHorizontal, X } from "lucide-react";
 import type { NginxLogEntry } from "../../api/types";
@@ -46,11 +47,11 @@ export default function AnomaliesSection() {
       <div className={styles.sectionTools}>
         <HealthCheckToggle />
         <MaskIpsButton />
-        <button type="button" className={cn("btn btn-sm", showRules ? "btn-primary" : "btn-ghost")} onClick={() => setShowRules((v) => !v)} aria-expanded={showRules}>
+        <Button variant={showRules ? "default" : "outline"} size="sm" type="button" onClick={() => setShowRules((v) => !v)} aria-expanded={showRules}>
           <SlidersHorizontal size={13} />Rules {enabled}/{RULES.length}
-        </button>
+        </Button>
       </div>
-      {host && <div className="form-actions"><Link className="btn btn-ghost btn-sm" to="/insights/anomalies"><X size={12} />Clear host filter</Link></div>}
+      {host && <div className="form-actions"><Button asChild variant="outline" size="sm"><Link to="/insights/anomalies"><X size={12} />Clear host filter</Link></Button></div>}
       <CoverageNote coverage={sample.data?.coverage} hours={hours} periodLabel={periodLabel} />
       <TrafficFreshness fetchedAt={sample.fetchedAt} latest={sample.entries[0]?.time} />
 
@@ -116,7 +117,7 @@ export default function AnomaliesSection() {
                 );
               })}
               <div className="form-actions mt-2">
-                <Link className="btn btn-ghost btn-sm" to={trafficDetailsHref("requests", { rule: rule.id, host })}>Matching requests ({items.length})</Link>
+                <Button asChild variant="outline" size="sm"><Link to={trafficDetailsHref("requests", { rule: rule.id, host })}>Matching requests ({items.length})</Link></Button>
               </div>
             </ExpandableCard>
           ))}

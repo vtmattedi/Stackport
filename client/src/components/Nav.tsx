@@ -111,7 +111,7 @@ function ProjectsSubmenu({ projects }: { projects: ProjectView[] | null }) {
           title={projectStatusLabel(status)}
         />
         {project.favorite && (
-          <Star size={11} fill="currentColor" style={{ color: "var(--brand)", flexShrink: 0 }} />
+          <Star size={11} fill="currentColor" style={{ color: "var(--link)", flexShrink: 0 }} />
         )}
         <span className={styles.submenuItemLabel}>{project.name}</span>
         {project.instances.length > 1 && <span className={styles.submenuBadge}>{project.instances.length}</span>}
