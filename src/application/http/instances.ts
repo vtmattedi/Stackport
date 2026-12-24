@@ -9,11 +9,12 @@ import { parseLogQuery } from "../../modules/deployments/logQuery";
 import { Router, Request, Response, NextFunction } from "express";
 import { getDatabase } from "../../config/database";
 import { requireAuth } from "../../modules/identity/middleware/session";
-import { auditLog, logger } from "../../shared/logger";
+import { auditLog } from "../../shared/logger";
 import { rowToInstance, DEPLOY_TRIGGERS, type DeployTrigger } from "../../modules/projects/types";
 import { clearPendingAutoDeploy } from "../../modules/automation/autoDeploy";
 import { disableWebhook, enableWebhook, getWebhookDetails, pingWebhook, reinstallWebhook, webhookBaseUrl } from "../../modules/automation/githubWebhooks";
 import { healthChecker } from "../../modules/deployments/health";
+import { projectChanged, statusNow } from "../../modules/status/triggers";
 import { writeNginxConfig } from "../../modules/ingress/nginx/configWriter";
 import { emitGlobalEvent, emitProjectDataUpdate } from "../realtime";
 import { buildProject, cleanOrphanFolder, composeProject, deployProject, ensureProjectProxyNetwork, getProjectComposeEnvFiles, getProjectComposeVariables, getProjectComposePolicy, getProjectIngressTargets, getProjectComposeFileContent, getProjectLogs, isValidBranchName, forceRebuildProject, pullProject, recreateProject, renameProjectRepoFolder, restartBlocker, restartProject, rollbackProject, dropProjectServiceVolumes, redeployProjectService, scanComposeFiles, scanProjectRepoFolders, stopProject, stopAndPurgeProject, validateComposeFileChoice } from "../../modules/deployments/operations";
@@ -1420,9 +1421,10 @@ function setProjectPaused(req: Request<{ id: string }>, res: Response, paused: b
   if (paused) {
     healthChecker.unschedule(id);
     clearPendingAutoDeploy(id);
+    statusNow();
   } else {
     healthChecker.schedule(project);
-    healthChecker.check(id).catch((err: unknown) => logger.error({ err, projectId: id }, "health check failed"));
+    projectChanged(id);
   }
   auditLog(req.user ?? "unknown", paused ? "project.pause" : "project.resume", project.name, "ok");
   res.json(project);

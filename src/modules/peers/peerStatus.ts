@@ -44,7 +44,7 @@ export function isStatusReport(value: unknown): value is PeerStatusReport {
 /** A few numbers per instance for a list or a sidebar dot, so a page does not have to carry (or interpret) the whole snapshot. */
 export interface StatusSummary {
   host: StatusSnapshot["host"];
-  projects: { total: number; ready: number; problem: number; down: number; notDeployed: number; paused: number };
+  projects: { total: number; ready: number; starting: number; problem: number; down: number; notDeployed: number; paused: number };
   runningActions: number;
   alerts: { total: number; critical: number };
 }
@@ -53,7 +53,7 @@ export function summarize(report: Pick<StatusSnapshot, "host" | "projects" | "ac
   const count = (state: string): number => report.projects.filter((project) => project.state === state).length;
   return {
     host: report.host,
-    projects: { total: report.projects.length, ready: count("ready"), problem: count("problem"), down: count("down"), notDeployed: count("not-deployed"), paused: count("paused") },
+    projects: { total: report.projects.length, ready: count("ready"), starting: count("starting"), problem: count("problem"), down: count("down"), notDeployed: count("not-deployed"), paused: count("paused") },
     runningActions: report.actions.length,
     alerts: { total: report.alerts.length, critical: report.alerts.filter((alert) => alert.severity === "critical").length },
   };

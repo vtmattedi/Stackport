@@ -21,7 +21,7 @@ import { getAuditEntries } from "../src/shared/auditStore";
 function fixtureSnapshot(projectId: number, group: string): CollectedState {
   const snapshot: StatusSnapshot = {
     host: null, actions: [], alerts: [],
-    projects: [{ id: projectId, name: "Example project", group, state: "ready", containers: { running: 1, total: 1 },
+    projects: [{ id: projectId, name: "Example project", group, state: "ready", reason: null, containers: { running: 1, total: 1 },
       health: "ok", lastCheckedAt: "2026-12-07T00:00:00.000Z", traffic: null }],
   };
   return { snapshot, conditions: [], groups: new Map([[projectId, group]]) };

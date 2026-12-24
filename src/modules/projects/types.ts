@@ -165,6 +165,7 @@ export interface InstanceRow {
   health_check_domain_id: number | null;
   health_check_interval_s: number;
   last_status: string;
+  health_failures: number;
   last_response_ms: number | null;
   last_checked_at: string | null;
   github_repo: string | null;

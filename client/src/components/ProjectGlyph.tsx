@@ -3,7 +3,7 @@ import type { ProjectStatusKind } from "../lib/projectStatus";
 import styles from "./ProjectGlyph.module.scss";
 
 const TONE: Record<ProjectStatusKind, string> = {
-  ready: styles.ready, down: styles.down, problem: styles.problem,
+  ready: styles.ready, down: styles.down, problem: styles.problem, starting: styles.starting,
   paused: styles.idle, "not-deployed": styles.idle, unknown: styles.idle,
 };
 

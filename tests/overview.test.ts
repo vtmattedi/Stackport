@@ -9,7 +9,7 @@ const inDays = (days: number): string => new Date(NOW + days * 86_400_000).toISO
 const issue = (projectId: number | null, code: string, severity: "warning" | "critical" = "warning"): HomeIssue =>
   ({ id: `${code}:${projectId ?? "host"}`, severity, code, scope: projectId === null ? "host" : "project", projectId, subject: projectId === null ? "Disk" : "shop", message: "The message.", since: inDays(-1) });
 const seen = (id: number, displayState: HomeState, alerts: HomeIssue[] = []): HomeProject =>
-  ({ id, name: "shop", state: "ready", displayState, alerts, containers: { running: 1, total: 2 }, group: null, health: "ok", lastCheckedAt: null, traffic: null });
+  ({ id, name: "shop", state: "ready", reason: null, displayState, alerts, containers: { running: 1, total: 2 }, group: null, health: "ok", lastCheckedAt: null, traffic: null });
 const of = (...states: [ProjectSummary["status"], boolean?][]) => states.map(([status, needsLook = false]) => ({ status, needs: needsLook }));
 
 test("the title says how many projects are up and what the rest are", () => {
@@ -17,16 +17,22 @@ test("the title says how many projects are up and what the rest are", () => {
   assert.deepEqual(headline(of(["ready"])), { title: "Your project is live", detail: "" });
   assert.deepEqual(headline(of(["ready", true], ["ready"], ["down", true], ["paused"])), { title: "2 of 4 projects are live", detail: "1 is down, 1 is paused, and 1 live project needs a look" });
   assert.equal(headline(of(["unknown"], ["unknown"])).title, "The state of your projects is not confirmed");
+  assert.equal(headline(of(["ready"], ["starting"], ["problem"])).detail, "1 is unstable and 1 is starting");
+  assert.equal(headline(of(["ready"], ["ready"]), true).title, "Both projects were live");
   assert.equal(headline([]).title, "No projects yet");
 });
 
 test("a project shows its main instance's state, and says when another one is in trouble", () => {
   const instances = [{ id: 1, isPrimary: true, instanceName: "main" }, { id: 2, isPrimary: false, instanceName: "v2" }];
   const other = summarizeProject(instances, new Map([[1, seen(1, "ready")], [2, seen(2, "down")]]));
-  assert.deepEqual(other, { status: "ready", needs: true, label: "Live, v2 is down", note: "v2 is down", plates: 2 });
+  assert.deepEqual(other, { status: "ready", needs: true, label: "Live, v2 is down", note: "v2 is down", reason: null, unchecked: false, plates: 2 });
   const failed = summarizeProject(instances, new Map([[1, seen(1, "ready", [issue(1, "project_deploy_failed")])]]));
   assert.equal(failed.label, "Live, deploy failed");
   assert.equal(summarizeProject(instances, new Map()).status, "unknown");
+  const unstable = summarizeProject(instances, new Map([[1, { ...seen(1, "problem"), reason: "web restarted 4 times in 5 minutes" }]]));
+  assert.deepEqual([unstable.label, unstable.reason], ["Unstable", "web restarted 4 times in 5 minutes."]);
+  const bare = summarizeProject(instances, new Map([[1, { ...seen(1, "ready"), health: "none" as const }]]));
+  assert.deepEqual([bare.label, bare.needs, bare.unchecked], ["Live, not checked", false, true]);
 });
 
 test("what needs a hand is one entry per project, with the fix first", () => {

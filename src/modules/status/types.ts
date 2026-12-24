@@ -25,7 +25,7 @@ export interface HostStatus {
   sampledAt: string;
 }
 
-export type ProjectState = "ready" | "problem" | "down" | "not-deployed" | "paused";
+export type ProjectState = "ready" | "starting" | "problem" | "down" | "not-deployed" | "paused";
 
 export interface ProjectRequestStats {
   /** The length of the window the numbers cover, in seconds. */
@@ -42,8 +42,10 @@ export interface ProjectStatus {
   name: string;
   group: string | null;
   state: ProjectState;
+  /** Why it is not `ready`, as a short phrase that names services at most; null when there is nothing to say. */
+  reason: string | null;
   containers: { running: number; total: number };
-  /** `none` when no health check is configured, `unknown` before the first check has run. */
+  /** `none` when nothing checks the app itself (no health check, and no Docker HEALTHCHECK on every container), `unknown` before the first result. */
   health: "ok" | "failing" | "unknown" | "none";
   lastCheckedAt: string | null;
   /** From the proxy's access log; null until it has been read, or when Nginx is not running. */

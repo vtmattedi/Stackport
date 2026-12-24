@@ -60,7 +60,7 @@ const TIMED_OUT = 12;
 
 /** Resolve through Docker's embedded DNS, then connect. Arguments are passed as positional
  *  parameters, never spliced into the script text. */
-const PROBE_SCRIPT = [
+export const PROBE_SCRIPT = [
   'nslookup "$1" 127.0.0.11 >/dev/null 2>&1 || exit ' + NOT_RESOLVED,
   "start=$(date +%s)",
   'nc -w 3 "$1" "$2" </dev/null >/dev/null 2>&1 && exit 0',

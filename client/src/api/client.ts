@@ -1,3 +1,4 @@
+import { forgetStatus } from "../lib/statusCache";
 import type { DnsApproval, DnsChange, DnsPreview, DnsRecord, DnsZone, DomainSearchResult, HostingerConfiguration, HostingerSettings, HostingerVps, VerificationResult } from "./domainManagement";
 import type {
   AuthenticationResponseJSON, PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON, RegistrationResponseJSON,
@@ -141,6 +142,7 @@ export function markSignedIn(): void {
 }
 
 export function markSignedOut(): void {
+  forgetStatus();
   try { localStorage.removeItem(SIGNED_IN_KEY); } catch { /* storage unavailable */ }
 }
 

@@ -1578,7 +1578,7 @@ export interface PairingCodeResult { code: string; expiresAt: string; grants: Pe
 
 /** A peer's projects, as the peer itself reports them (GET /peers/targets/:id/projects ...). `stale` means the peer could not be reached and this is its last answer. */
 export interface PeerRead<T> { data: T; stale: boolean; fetchedAt: string }
-export type RemoteProjectState = "ready" | "problem" | "down" | "not-deployed" | "paused";
+export type RemoteProjectState = "ready" | "starting" | "problem" | "down" | "not-deployed" | "paused";
 export interface RemoteProject {
   id: number;
   name: string;
@@ -1589,7 +1589,7 @@ export interface RemoteProject {
   branch: string | null;
   paused: boolean;
   favorite: boolean;
-  status: { state: RemoteProjectState; containers: { running: number; total: number }; health: "ok" | "failing" | "unknown" | "none"; lastCheckedAt: string | null; traffic: { windowS: number; requests: number; serverErrors: number; errorRatePct: number | null; p95Ms: number | null } | null } | null;
+  status: { state: RemoteProjectState; reason?: string | null; containers: { running: number; total: number }; health: "ok" | "failing" | "unknown" | "none"; lastCheckedAt: string | null; traffic: { windowS: number; requests: number; serverErrors: number; errorRatePct: number | null; p95Ms: number | null } | null } | null;
   domains: { id: number; domain: string }[];
   lastCommit: { sha: string; message: string | null; author: string | null; at: string | null } | null;
   createdAt: string;
@@ -1614,7 +1614,7 @@ export interface PeerAction { id: string; kind: string; projectId: number | null
 export interface PeerAlert { id: string; severity: "warning" | "critical"; code: string; scope: "host" | "project"; projectId: number | null; subject: string; message: string; since: string }
 export interface PeerStatusReport {
   host: PeerHostStatus | null;
-  projects: { id: number; name: string; state: RemoteProjectState; containers: { running: number; total: number } }[];
+  projects: { id: number; name: string; state: RemoteProjectState; /** Absent from a server before 1.15. */ reason?: string | null; containers: { running: number; total: number } }[];
   actions: PeerAction[];
   alerts: PeerAlert[];
   ageSeconds: number | null;
@@ -1634,7 +1634,7 @@ export interface LocalStatusReport extends Omit<PeerStatusReport, "projects"> {
 }
 export interface StatusSummary {
   host: PeerHostStatus | null;
-  projects: { total: number; ready: number; problem: number; down: number; notDeployed: number; paused: number };
+  projects: { total: number; ready: number; starting?: number; problem: number; down: number; notDeployed: number; paused: number };
   runningActions: number;
   alerts: { total: number; critical: number };
 }

@@ -40,13 +40,16 @@ $narrow: 1300px;
 
   &::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: currentColor; }
   &[data-status="ready"] { color: var(--success); }
+  &[data-status="starting"] { color: var(--link); &::before { border: 2px solid currentColor; border-radius: 50%; background: none; } }
   &[data-status="problem"] { color: var(--warning); &::before { transform: rotate(45deg); border-radius: 1px; } }
   &[data-status="down"] { color: var(--danger); &::before { border-radius: 50%; } }
+
+  i { color: var(--dim); font-style: normal; font-weight: 400; }
 
   @media (max-width: $phone) { font-size: 16px; font-weight: 600; }
 }
 
-.reason { max-width: 90ch; margin: -4px 0 14px; color: var(--warning); font-size: 14px; &[data-status="down"] { color: var(--danger); } }
+.reason { max-width: 90ch; margin: -4px 0 14px; color: var(--warning); font-size: 14px; &[data-status="down"] { color: var(--danger); } &[data-status="starting"] { color: var(--link); } }
 
 .actions {
   display: flex;
@@ -65,6 +68,7 @@ $narrow: 1300px;
   border-radius: 2px;
   background: #69728a;
   &[data-status="ready"] { background: var(--success); }
+  &[data-status="starting"] { background: var(--brand-hover); }
   &[data-status="problem"] { background: var(--warning); }
   &[data-status="down"] { border-radius: 50%; background: var(--danger); }
 }

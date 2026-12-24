@@ -33,19 +33,20 @@ slow to keep up is disconnected instead): reconnect and use the new snapshot. An
 
 **A heartbeat proves the connection, not the data.** `dataAgeS` is how old the data behind the stream is: a few seconds normally. If it keeps rising, Stackport cannot collect (Docker or the database is failing) and what you hold is stale:
 raise your own alarm on it. If Stackport cannot collect at all when you connect, the connection is closed with 1011 instead of sending an empty snapshot, which would read as "no projects, nothing wrong".
-Stackport collects status about every 10 seconds for the signed-in dashboard and shares those samples with the stream when enabled.
+Stackport collects status about every 10 seconds, and right after an action, a health check or a look at the proxy ends. The signed-in dashboard and the stream share those samples.
 
 ### Data
 
 ```ts
 host:     { cpuPercent, memPercent, memUsedMb, memTotalMb, load1, diskUsedPct, netRxBps, netTxBps, sampledAt } | null
-projects: [{ id, name, group, state, containers: { running, total }, health, lastCheckedAt,
+projects: [{ id, name, group, state, reason, containers: { running, total }, health, lastCheckedAt,
              traffic: { windowS, requests, serverErrors, errorRatePct, p95Ms } | null }]
 actions:  [{ id, kind, projectId, projectName, startedAt, phase, percent, etaSeconds, basis }]
 alerts:   [{ id, severity, code, scope, projectId, subject, message, since, value, unit }]
 ```
 
-- `state`: `ready`, `problem` (running, health check failing), `down`, `not-deployed`, `paused`. The Projects page reads the same collector.
+- `state` and `reason`: see [Project states](#project-states). The web UI reads the same collector.
+- `health`: `ok`, `failing`, `unknown` (no result yet) or `none`. `none` means nothing asks the app itself; the web UI says "Live, not checked". Without a health check of its own, a project is `ok` when Docker's `HEALTHCHECK` passes for every container that counts.
 - `traffic` covers the last 5 minutes of Nginx's access log, per project, without Stackport's own health checks. `p95Ms` and `errorRatePct` can be `null`; with fewer than 20 requests they are real numbers but the alert rules ignore them, and so should you.
 - `actions[].percent` is an **estimate** of how far along a running action is, 0 to 95 while it runs (an action that has finished is simply no longer in the list), with `etaSeconds` left and what it rests on in `basis`:
   `steps` (a Docker build is in its build phase and reports "step 3 of 9"), `phase` (a Docker build, by where it is: preparing, pulling, building, deploying, starting) or `time` (how long the last
@@ -55,10 +56,30 @@ alerts:   [{ id, severity, code, scope, projectId, subject, message, since, valu
   (`project_down:3`), so an adapter makes events by comparing two lists: a new `id` appeared, an `id` went away. `since` is when Stackport first saw it (it restarts with Stackport).
   The browser push alerts (something expected did not happen) are a different system and are not repeated here.
 
+### Project states
+
+| `state` | Shown as | When |
+|---|---|---|
+| `ready` | Live | the containers run, the proxy reaches them, and the health check passes if there is one |
+| `starting` | Starting | the containers were just deployed, restarted or resumed, and the first check has not finished |
+| `problem` | Unstable | a container restarted 3 times or more in the last 10 minutes, Docker reports one unhealthy, the proxy misses one of several services, or one health check failed |
+| `down` | Down | a container is stopped, the proxy reaches none of the services, or two health checks in a row failed |
+| `not-deployed` | Not deployed | no container that counts |
+| `paused` | Paused | paused by a person |
+
+`reason` says why a project is not `ready`, such as `web restarted 4 times in 5 minutes`; it is `null` when there is nothing to add. It names Compose services and ports, never hostnames. Containers labelled `com.stackport.health.ignore=true` do not count.
+
+What the state rests on:
+
+- **Health check.** It runs on the project's interval. After a failure it runs again within 30 seconds, and at least once a minute while the project is down, whatever the interval is. Each project is also checked once after Stackport starts.
+- **Proxy.** About once a minute, Stackport asks Nginx in one command whether every routed service accepts a connection. A failure counts once a second look, 10 seconds later, confirms it. If the look itself fails, nothing is claimed.
+- **Restarts.** Docker's restart count is read for containers that came up in the last 10 minutes.
+- **Grace period.** After a deploy, restart or resume, failed checks count as "starting" for the project's health grace period (60 seconds unless changed), or until the first check passes. The first minute after Stackport starts is treated the same way. A crash loop is reported at once.
+
 | `code` | Severity | When |
 |---|---|---|
-| `project_down` | critical | a container that counts is not running |
-| `project_unhealthy` | critical | everything runs, the health check fails; also a project whose last health check failed while Docker is unreachable (its containers cannot be checked, so it is not reported as "down") |
+| `project_down` | critical | the project is `down` because a container that counts is stopped |
+| `project_unhealthy` | critical when `down`, warning when `problem` | the containers run, but the proxy cannot reach them or the health check failed twice in a row (critical); a container keeps restarting, Docker reports it unhealthy, or the proxy misses one of several services (warning). One failed health check shows as `problem` and raises nothing. Also a project whose health check was failing when Docker became unreachable |
 | `project_deploy_failed` | warning | the project's latest deploy failed, in the last 24 h |
 | `project_error_rate` | warning at 1%, critical at 5% | 5xx share of the last 5 minutes (at least 20 requests) |
 | `project_latency` | warning at 2 s, critical at 5 s | p95 response time over the last 5 minutes (at least 20 requests) |
@@ -66,7 +87,7 @@ alerts:   [{ id, severity, code, scope, projectId, subject, message, since, valu
 | `host_docker_down` | critical | Docker is not reachable |
 | `host_nginx_down` | critical | Docker says the Nginx container is missing or stopped (a check that merely failed, such as a timeout, raises nothing) |
 
-Paused and not-deployed projects raise nothing. The thresholds are fixed in code for now.
+Paused, starting and not-deployed projects raise nothing. The thresholds are fixed in code for now.
 
 ## Security
 

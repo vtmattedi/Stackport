@@ -31,7 +31,7 @@ export const pollingCadenceS = {
   version: 1,
   // Docker
   containerStats: envSeconds("POLL_CONTAINER_STATS_S", 5),       // `docker stats` — CPU/RAM
-  containerState: envSeconds("POLL_CONTAINER_STATE_S", 20),      // `docker ps -a`
+  containerState: envSeconds("POLL_CONTAINER_STATE_S", 8),       // `docker ps -a`
   dockerComposeLs: envSeconds("POLL_DOCKER_COMPOSE_LS_S", 30),   // `docker compose ls`
   dockerDiskUsage: envSeconds("POLL_DOCKER_DISK_USAGE_S", 600),  // `docker system df`
   dockerStorageCheck: envSeconds("POLL_DOCKER_STORAGE_CHECK_S", 600), // automatic build-cache cleanup check

@@ -323,12 +323,12 @@ function normalizeHttpInstanceUpdate(input: UpdateInstanceInput): UpdateInstance
 
 export function setInstancePaused(instanceId: number, paused: boolean): InstanceContext {
   const db = getDatabase();
-  const row = db.prepare("SELECT last_status FROM project_instances WHERE id = ?").get(instanceId) as { last_status: string } | undefined;
+  const row = db.prepare("SELECT last_status, health_failures FROM project_instances WHERE id = ?").get(instanceId) as { last_status: string; health_failures: number } | undefined;
   if (!row) throw new ProjectAdminError(404, "Instance not found");
 
   const now = new Date().toISOString();
-  db.prepare("UPDATE project_instances SET paused = ?, last_status = ?, updated_at = ? WHERE id = ?")
-    .run(paused ? 1 : 0, paused ? "unknown" : row.last_status, now, instanceId);
+  db.prepare("UPDATE project_instances SET paused = ?, last_status = ?, health_failures = ?, updated_at = ? WHERE id = ?")
+    .run(paused ? 1 : 0, paused ? "unknown" : row.last_status, paused ? 0 : row.health_failures, now, instanceId);
   return requireInstance(instanceId);
 }
 

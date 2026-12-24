@@ -142,9 +142,11 @@ $narrow: 1300px;
   font-size: 13px;
 
   > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .unchecked { color: var(--dim); }
   i { font-style: normal; @media (max-width: $phone) { display: none; } }
   &::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 2px; background: currentColor; }
   &[data-status="ready"] { color: var(--success); }
+  &[data-status="starting"] { color: var(--link); &::before { border: 2px solid currentColor; border-radius: 50%; background: none; } }
   &[data-status="problem"] { color: var(--warning); &::before { transform: rotate(45deg); border-radius: 1px; } }
   &[data-status="down"] { color: var(--danger); &::before { border-radius: 50%; } }
 }
@@ -163,8 +165,11 @@ $narrow: 1300px;
   color: var(--dim);
   text-overflow: ellipsis;
   white-space: nowrap;
-  // On a phone the state has room for one word, so what is wrong goes on the second line.
-  em { display: none; color: var(--warning); font-style: normal; @media (max-width: $phone) { display: inline; } }
+  em { color: var(--warning); font-style: normal; }
+  em[data-status="down"] { color: var(--danger); }
+  em[data-status="starting"] { color: var(--link); }
+  // On a phone the state has room for one word, so what is wrong goes on the second line. On a wide screen the note stands beside the state.
+  em[data-note] { display: none; @media (max-width: $phone) { display: inline; } }
 }
 .usage { height: 26px; svg { display: block; width: 100%; height: 100%; } }
 .actions { position: relative; z-index: 1; display: flex; justify-content: flex-end; gap: 4px; }

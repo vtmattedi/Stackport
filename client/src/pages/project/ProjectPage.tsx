@@ -4,6 +4,7 @@ import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-r
 import type { Instance, ProjectView } from "../../api/types";
 import { ProjectGlyph } from "../../components/ProjectGlyph";
 import { RunLog } from "../../components/RunLog";
+import { StatusAge } from "../../components/StatusAge";
 import { LinkTabs } from "../../components/SubShell";
 import { TimeAgo } from "../../components/TimeAgo";
 import { useDeployPanel } from "../../components/deploy/DeployPanel";
@@ -14,7 +15,7 @@ import { useLocalTelemetry } from "../../hooks/useLocalTelemetry";
 import { actionLabel, isListedDeployment } from "../../lib/actionLabels";
 import { formatEta } from "../../lib/format";
 import { PROJECT_TABS, projectPath, resolveProjectTab, type ProjectTab } from "../../lib/projectRoutes";
-import { explainProjectStatus, findProjectStack, projectStatusLabel } from "../../lib/projectStatus";
+import { explainProjectStatus, findProjectStack, isUnchecked, projectStatusLabel } from "../../lib/projectStatus";
 import { cn } from "../../lib/utils";
 import { InstanceSwitch } from "./InstanceSwitch";
 import { ProjectActions } from "./ProjectActions";
@@ -93,7 +94,8 @@ function InstancePage({ project, listed, tab }: { project: ProjectView; listed: 
 function Header() {
   const { project, instance, siblings, domains, status, observed, docker } = useProjectPage();
   const site = domains[0] ?? instance.domains?.[0];
-  const trouble = status === "down" || status === "problem" || (observed?.alerts.length ?? 0) > 0;
+  const { stale, age, checking } = useLocalTelemetry();
+  const why = explainProjectStatus(observed);
   return (
     <>
       <header className={styles.header}>
@@ -101,7 +103,8 @@ function Header() {
         <div className={styles.heading}>
           <h1>{project.name}</h1>
           <div className={styles.facts}>
-            <span className={styles.status} data-status={status}>{projectStatusLabel(status)}</span>
+            <span className={styles.status} data-status={status}><span>{projectStatusLabel(status)}{isUnchecked(observed) && <i title="Nothing asks the app itself. Set a health check in Settings.">, not checked</i>}</span></span>
+            <StatusAge stale={stale} age={age} checking={checking} />
             {site && <a className={cn("mono", styles.site)} href={`${site.useSsl ? "https" : "http"}://${site.domain}`} target="_blank" rel="noreferrer">{site.domain}<ExternalLink size={12} aria-hidden="true" /></a>}
             {instance.desiredBranch && siblings.length === 1 && <span className={cn("mono", styles.branch)}>{instance.desiredBranch}</span>}
           </div>
@@ -109,7 +112,7 @@ function Header() {
         {siblings.length > 1 && <InstanceSwitch />}
         <ProjectActions />
       </header>
-      {trouble && <p className={styles.reason} data-status={status} role="status">{explainProjectStatus(observed)}</p>}
+      {why && <p className={styles.reason} data-status={status} role="status">{why}</p>}
       <RunStrip />
     </>
   );

@@ -3,6 +3,7 @@ import { useLocation, useNavigationType } from "react-router-dom";
 import { useLocalStorageState } from "../../hooks/useLocalStorageState";
 import { useMediaQuery, usePhone } from "../../hooks/useMediaQuery";
 import { useKeyboardOpen } from "../../hooks/useKeyboardOpen";
+import { useStatusFeed } from "../../hooks/useLocalTelemetry";
 import { useNotificationLinks } from "../../hooks/useNotificationLinks";
 import { BottomBar } from "./BottomBar";
 import { Sidebar } from "./Sidebar";
@@ -19,6 +20,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const collapsed = choice ?? narrow;
   useKeyboardOpen(phone);
   useNotificationLinks();
+  useStatusFeed();
   const { pathname, hash } = useLocation();
   const arrival = useNavigationType();
   const crumbs = useCrumbs();

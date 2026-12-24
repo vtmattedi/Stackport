@@ -2,6 +2,7 @@ import { afterEach, beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { initializeDatabase, getDatabase, closeDatabase } from "../src/config/database";
 import { HealthChecker, type HealthProbe } from "../src/modules/deployments/health";
+import { noteContainersChanged } from "../src/modules/deployments/settling";
 import { createProject } from "./helpers/instances";
 import { addProjectDomain } from "../src/modules/ingress/domains";
 import { updatePushConfig } from "../src/modules/notifications/push/transport";
@@ -37,12 +38,14 @@ test("health transition and enqueue are atomic; repeats deduplicate and recovery
     assert.equal(getDatabase().inTransaction, false, "network probe must remain outside SQLite transactions");
     return { status, responseMs: 5 };
   });
+  await checker.check(id);
+  assert.equal(events().length, 0, "one failure waits for the second");
   await checker.check(id); await checker.check(id);
   assert.equal(events().length, 1);
   const first = events()[0].event_key;
   status = "up"; await checker.check(id);
   assert.equal((getDatabase().prepare("SELECT status FROM push_deliveries").get() as { status: string }).status, "cancelled");
-  status = "down"; await checker.check(id);
+  status = "down"; await checker.check(id); await checker.check(id);
   assert.equal(events().length, 2);
   assert.notEqual(events()[1].event_key, first);
 });
@@ -50,6 +53,7 @@ test("health transition and enqueue are atomic; repeats deduplicate and recovery
 test("enqueue SQL failure cannot commit a DOWN transition without the eligible event", async () => {
   const id = project(); const db = getDatabase();
   const checker = new HealthChecker(async () => ({ status: "down", responseMs: 1 }));
+  db.prepare("UPDATE project_instances SET health_failures=1 WHERE id=?").run(id);
   db.exec("CREATE TEMP TRIGGER producer_fail BEFORE INSERT ON push_deliveries BEGIN SELECT RAISE(ABORT,'enqueue failed'); END");
   try {
     await assert.rejects(checker.check(id), /enqueue failed/);
@@ -67,6 +71,7 @@ test("overlapping probes reread authoritative state and produce only one inciden
   const probe = async (): Promise<HealthProbe> => {
     calls++; await new Promise<void>((resolve) => releases.push(resolve)); return { status: "down", responseMs: 2 };
   };
+  getDatabase().prepare("UPDATE project_instances SET health_failures=1 WHERE id=?").run(id);
   const one = new HealthChecker(probe); const two = new HealthChecker(probe);
   const first = one.check(id); const overlappingLocal = one.check(id); const overlappingProcess = two.check(id);
   assert.equal(calls, 2, "same-process overlapping probe is suppressed");
@@ -95,9 +100,25 @@ test("an older cross-process probe cannot overwrite a newer healthy result", asy
   assert.equal(events().length, 0);
 });
 
+test("a failure while the app is still starting does not count, and its first success ends the grace period", async () => {
+  const id = project(); let status: HealthProbe["status"] = "down";
+  const row = () => getDatabase().prepare("SELECT last_status, health_failures FROM project_instances WHERE id=?").get(id) as { last_status: string; health_failures: number };
+  const checker = new HealthChecker(async () => ({ status, responseMs: 1 }));
+  noteContainersChanged(id);
+  await checker.containersChanged(id); await checker.check(id); await checker.check(id);
+  assert.deepEqual(row(), { last_status: "unknown", health_failures: 0 });
+  status = "up"; await checker.check(id);
+  status = "down"; await checker.check(id);
+  assert.deepEqual(row(), { last_status: "down", health_failures: 1 });
+  assert.equal(events().length, 0);
+  noteContainersChanged(id, Date.now() - 61_000);
+  await checker.check(id);
+  assert.equal(events().length, 1, "the grace period is over");
+});
+
 test("health incidents observed while disabled are not replayed when enabled", async () => {
   const id = project(); const checker = new HealthChecker(async () => ({ status: "down", responseMs: 1 }));
-  updatePushConfig({ enabled: false }); await checker.check(id);
+  updatePushConfig({ enabled: false }); await checker.check(id); await checker.check(id);
   updatePushConfig({ enabled: true }); await checker.check(id);
   assert.equal(events().length, 0);
 });

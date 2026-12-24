@@ -8,6 +8,7 @@ import { AppSelect } from "../components/AppSelect";
 import { useDeployPanel } from "../components/deploy/DeployPanel";
 import { OrganizationFilterButton, OrganizationFilterChips } from "../components/OrganizationFilters";
 import { NewProjectWizard } from "../components/project-wizard/NewProjectWizard";
+import { StatusAge } from "../components/StatusAge";
 import { Button } from "../components/ui/button";
 import { Segmented } from "../components/ui/segmented";
 import { useSystem } from "../context/SystemContext";
@@ -105,12 +106,13 @@ export default function Projects() {
       onPin={() => void togglePinned(project)} onOpen={openPanel} onResume={openWizard} />
   );
 
+  const age = <StatusAge stale={telemetry.stale} age={telemetry.age} checking={telemetry.checking} />;
   const select = !selecting && <Button ref={selectTrigger} type="button" variant="outline" size={phone ? "icon" : "default"} aria-label={phone ? "Select projects" : undefined} onClick={() => setSelecting(true)}><ListChecks />{!phone && "Select"}</Button>;
 
   return (
     <main className="main main-wide">
       <header className={styles.heading}>
-        <h1>Projects</h1>
+        <h1>Projects {!phone && age}</h1>
         {projects.length > 0 && !phone && <div>
           {select}
           <Button type="button" onClick={() => openWizard()}><Plus />New project</Button>
@@ -137,7 +139,8 @@ export default function Projects() {
           </div>
           <OrganizationFilterChips filters={{ ...filters, query: "" }} facets={filtered.facets} onChange={(next) => setFilters({ ...next, query: filters.query })} onClear={clearFilters}
             scopeLabel={scope.length ? `Only ${filtered.scopedTotal} of ${filtered.inventoryTotal} projects` : undefined} />
-          {telemetry.stale && !telemetry.query.isPending && <p className={styles.stale} role="status">The state of the projects could not be read{telemetry.age !== null ? ` in the last ${Math.round(telemetry.age)} seconds` : ""}, so it may be out of date.</p>}
+          {phone && age}
+          {telemetry.stale && !telemetry.checking && <p className={styles.stale} role="status">The state of the projects could not be read just now, so what you see may be out of date.</p>}
 
           {selecting && <div className={styles.selection} role="group" aria-label="Selected projects">
             <span role="status">{selected.size} selected{hidden > 0 ? `, ${hidden} of them not shown` : ""}</span>
