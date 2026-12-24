@@ -28,7 +28,7 @@ Everything before step 5 can be undone by removing what was added, and the old r
 3. Connect each running routed container to it under `iso<id>-<service>`. (The alias differs from the shared
    `sp<id>-<service>`, so a lookup of it can only be answered on the new network.)
 4. From inside nginx, check that every route resolves and accepts a connection on the new network
-   (the same probe as Domains > Routing). If any does not, remove the network and stop: *nothing was changed*.
+   (the same probe as Domains > Hostnames). If any does not, remove the network and stop: *nothing was changed*.
 5. Set the flag and write nginx's config, so upstreams use `iso<id>-<service>`. If nginx refuses it, restore the
    flag and the config and remove the network.
 6. Check the routes again through the new config.
@@ -45,7 +45,7 @@ switch nginx's config, then remove `stackport-iso-<id>`.
   compose policy accepts exactly that network and alias for exactly that project, and no other project's.
 - **Start-up:** each isolated project's network is made if missing, nginx is connected to it, the services are
   connected and taken off the shared network. A recreated nginx loses networks it was connected to by hand, so
-  this is what brings the routes back after an update. If it fails, Domains > Routing and
+  this is what brings the routes back after an update. If it fails, Domains > Hostnames and
   `stackport_get_project_ingress_health` say why (name does not resolve, nginx not on the network).
 - **Deleting a project** removes its network when nothing is still on it.
 

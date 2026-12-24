@@ -1,237 +1,116 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { AlertCircle, Loader, Network, RefreshCw, Trash2 } from "lucide-react";
+import { Loader, Search, Trash2 } from "lucide-react";
+import { Link } from "react-router-dom";
 import { api } from "../../api/client";
-import type { DockerNetworkInfo, NetworkOwnerKind, NetworkRemoval } from "../../api/types";
-import { AppSelect } from "../../components/AppSelect";
+import type { DockerNetworkInfo, NetworkHeadroom, NetworkOwnerKind, NetworkRemoval } from "../../api/types";
+import { useConfirm } from "../../components/ConfirmDialog";
 import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
-import { Checkbox } from "../../components/ui/checkbox";
-import { CheckRow, Field } from "../../components/ui/field";
-import { Disclosure } from "../../components/Disclosure";
-import { Stack } from "../../components/ui/stack";
-import { Hint, Prose } from "../../components/ui/text";
-import { SubShellSectionHeader } from "../../components/SubShell";
-import { useConfirm } from "../../components/ConfirmDialog";
+import { Input } from "../../components/ui/input";
+import { Segmented } from "../../components/ui/segmented";
 import { notify } from "../../lib/notify";
-import styles from "./NetworksSection.module.scss";
+import listStyles from "../projects/ProjectList.module.scss";
+import styles from "./Server.module.scss";
 
-const KIND_LABEL: Record<NetworkOwnerKind, string> = {
-  docker: "Docker",
-  stackport: "Stackport",
-  project: "Project",
-  group: "Network group",
-  isolated: "Isolated project",
-  legacy: "Left by 1.3.0",
-  other: "Other",
+const OWNER: Record<NetworkOwnerKind, string> = {
+  docker: "Part of Docker", stackport: "Stackport itself", project: "Project", group: "Shared by a network group",
+  isolated: "Isolated project", legacy: "Left by Stackport 1.3.0", other: "Not Stackport's",
 };
+const FILTERS = [{ value: "all", label: "All" }, { value: "projects", label: "Projects" }, { value: "groups", label: "Groups" }, { value: "unused", label: "Unused" }] as const;
+type Filter = (typeof FILTERS)[number]["value"];
 
-const FILTERS: { value: "all" | NetworkOwnerKind; label: string }[] = [
-  { value: "all", label: "All owners" },
-  { value: "docker", label: "Docker" },
-  { value: "project", label: "Projects" },
-  { value: "isolated", label: "Isolated projects" },
-  { value: "group", label: "Network groups" },
-  { value: "stackport", label: "Stackport" },
-  { value: "legacy", label: "Legacy networks" },
-  { value: "other", label: "Other" },
-];
-
-function OwnerCell({ network }: { network: DockerNetworkInfo }) {
-  const { owner } = network;
-  return (
-    <div className={styles.owner}>
-      <span className={`${styles.kind} ${styles[`kind${owner.kind[0].toUpperCase()}${owner.kind.slice(1)}` as keyof typeof styles] ?? ""}`}>{KIND_LABEL[owner.kind]}</span>
-      {owner.projectId !== null
-        ? <Link to={`/instances/${owner.projectId}`}>{owner.label}</Link>
-        : <span className={styles.muted}>{owner.label}</span>}
-    </div>
-  );
+function inFilter(network: DockerNetworkInfo, filter: Filter): boolean {
+  if (filter === "projects") return network.owner.kind === "project" || network.owner.kind === "isolated";
+  if (filter === "groups") return network.owner.kind === "group";
+  if (filter === "unused") return network.containers.length === 0 && network.owner.kind !== "docker";
+  return true;
 }
 
-/** The pools as short lines: 15 whole /16 ranges from 172.17.0.0 to 172.31.0.0 are one line, not fifteen. */
-function summarizePools(pools: { base: string; size: number }[]): string[] {
-  const lines: string[] = [];
-  for (let i = 0; i < pools.length;) {
-    let j = i;
-    while (j + 1 < pools.length && pools[j + 1].size === pools[i].size) j += 1;
-    const run = pools.slice(i, j + 1);
-    lines.push(run.length === 1
-      ? `${run[0].base}, in /${run[0].size} networks`
-      : `${run.length} ranges from ${run[0].base} to ${run[run.length - 1].base}, one /${run[0].size} network each`);
-    i = j + 1;
-  }
-  return lines;
-}
-
-/** Address capacity and Docker networks on this host. */
+/** Server > Network: how many more networks fit, and the ones there are. */
 export function NetworksSection() {
-  const { data, error, isFetching, refetch } = useQuery({
-    queryKey: ["system", "networks"],
-    queryFn: () => api.getNetworks(),
-    refetchInterval: 30_000,
-    retry: false,
-  });
-  const [filter, setFilter] = useState<"all" | NetworkOwnerKind>("all");
-  const [unusedOnly, setUnusedOnly] = useState(false);
-  const [selecting, setSelecting] = useState(false);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const { data, error, refetch } = useQuery({ queryKey: ["system", "networks"], queryFn: () => api.getNetworks(), refetchInterval: 30_000, retry: false });
+  const [filter, setFilter] = useState<Filter>("all");
+  const [search, setSearch] = useState("");
   const [removing, setRemoving] = useState(false);
   const confirm = useConfirm();
 
-  const header = (
-    <SubShellSectionHeader
-      title="Networks"
-      icon={Network}
-      description="Docker's networks on this host, who owns each, and how much of Docker's address pool each takes."
-      actions={(
-        <Button type="button" variant="outline" size="xs" onClick={() => void refetch()} disabled={isFetching}>
-          <RefreshCw size={13} className={isFetching ? "spin" : undefined} />
-          Refresh
-        </Button>
-      )}
-    />
-  );
-
-  if (error && !data) return <>{header}<Alert variant="destructive"><AlertCircle size={14} /><AlertDescription>{error.message}</AlertDescription></Alert></>;
-  if (!data) return <>{header}<Loader size={14} className="spin" /></>;
-
+  if (error && !data) return <Alert variant="destructive"><AlertDescription>The networks could not be read: {error.message}</AlertDescription></Alert>;
+  if (!data) return <p className={styles.empty}>Loading…</p>;
   const { networks, headroom } = data;
-  const shown = networks.filter((n) => (filter === "all" || n.owner.kind === filter) && (!unusedOnly || (n.containers.length === 0 && n.owner.kind !== "docker")));
-  const shownRemovable = shown.filter((n) => n.removalBlocker === null);
-  const chosen = shownRemovable.filter((n) => selected.has(n.id));
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = networks.filter((network) => inFilter(network, filter) && words.every((word) => `${network.name} ${network.owner.label} ${network.subnets.join(" ")} ${network.containers.map(({ name }) => name).join(" ")}`.toLowerCase().includes(word)));
+  const removable = shown.filter(({ removalBlocker }) => removalBlocker === null);
 
-  function endSelection() {
-    setSelecting(false);
-    setSelected(new Set());
-  }
-
-  async function removeChosen() {
-    if (removing || chosen.length === 0) return;
+  async function remove(chosen: DockerNetworkInfo[]) {
+    const one = chosen.length === 1 ? chosen[0]!.name : null;
+    if (!(await confirm({
+      title: one ? `Remove the network ${one}?` : `Remove ${chosen.length} unused networks?`,
+      description: "Nothing is attached now. Docker makes a stopped project's network again when the project starts.",
+      body: one ? undefined : <ul className="max-h-60 overflow-auto text-sm">{chosen.map((network) => <li key={network.id}><span className="mono">{network.name}</span> <span className="text-[var(--dim)]">{network.owner.label}</span></li>)}</ul>,
+      confirmLabel: one ? "Remove network" : "Remove networks", destructive: true,
+    }))) return;
     setRemoving(true);
     try {
-      if (!(await confirm({
-        title: `Remove ${chosen.length} ${chosen.length === 1 ? "network" : "networks"}?`,
-        description: "Docker re-creates a stopped project's network when it starts, if an address pool slice is available.",
-        body: <ul className={styles.reviewList}>{chosen.map((network) => (
-          <li key={network.id}><strong className="mono">{network.name}</strong> · {network.owner.label}</li>
-        ))}</ul>,
-        confirmLabel: "Remove networks", destructive: true,
-      }))) return;
       // The server takes at most 50 names in a call; 1.3.0 left one network per project, so there can be more.
       const results: NetworkRemoval[] = [];
       for (let at = 0; at < chosen.length; at += 50) {
         const batch = chosen.slice(at, at + 50);
-        results.push(...(await api.removeNetworks(batch.map((n) => n.name), batch.map((n) => n.id))).results);
+        results.push(...(await api.removeNetworks(batch.map(({ name }) => name), batch.map(({ id }) => id))).results);
       }
-      const failed = results.filter((r) => !r.removed);
-      const removed = results.length - failed.length;
-      if (removed > 0) notify.success(`${removed} ${removed === 1 ? "network" : "networks"} removed.`);
-      if (failed.length > 0) notify.error(new Error(failed.map((r) => `${r.name}: ${r.reason ?? "not removed"}`).join("; ")), "Some networks were not removed");
-      if (failed.length === 0) endSelection();
-      else setSelected(new Set(chosen.filter((n) => failed.some((f) => f.name === n.name)).map((n) => n.id)));
-    } catch (err) {
-      notify.error(err, "Could not remove the networks");
+      const failed = results.filter((result) => !result.removed);
+      if (results.length > failed.length) notify.success(one ? `${one} removed.` : `${results.length - failed.length} networks removed.`);
+      if (failed.length > 0) notify.error(new Error(failed.map(({ name, reason }) => `${name}: ${reason ?? "not removed"}`).join("; ")), "Some networks were not removed");
+    } catch (failure) {
+      notify.error(failure, "The networks could not be removed");
     } finally {
       setRemoving(false);
       void refetch();
     }
   }
-  const counts = (kind: "all" | NetworkOwnerKind) => (kind === "all" ? networks.length : networks.filter((n) => n.owner.kind === kind).length);
-  const percent = headroom.capacity > 0 ? Math.min(100, Math.round((headroom.used / headroom.capacity) * 100)) : 0;
-  const fillClass = headroom.level === "critical" ? styles.meterFillCritical : headroom.level === "warning" ? styles.meterFillWarning : "";
 
   return (
     <>
-      {header}
-      {error && <Alert variant="destructive" className="mb-3"><AlertCircle size={14} /><AlertDescription>Refresh failed. Showing the last network inventory.</AlertDescription></Alert>}
-      <div className="card" style={{ marginBottom: 16 }}>
-        <div className="card-title">Address space</div>
-        <div className={styles.meter} role="img" aria-label={`${headroom.used} of ${headroom.capacity} address pool slices used`}>
-          <div className={`${styles.meterFill} ${fillClass}`} style={{ width: `${percent}%` }} />
+      {error && <Alert variant="destructive"><AlertDescription>Could not refresh. This is the last list that loaded.</AlertDescription></Alert>}
+      <Headroom headroom={headroom} />
+      <div>
+        <div className={listStyles.toolbar}>
+          <div className={listStyles.search}><Search size={15} aria-hidden="true" /><Input type="search" value={search} onChange={(event) => setSearch(event.target.value)} aria-label="Search networks" placeholder="Search network, project or address" /></div>
+          <Segmented label="Show" value={filter} onChange={setFilter} options={FILTERS.map((option) => ({ ...option, count: networks.filter((network) => inFilter(network, option.value)).length }))} />
+          {filter === "unused" && removable.length > 1 && <div className={listStyles.more}><Button type="button" variant="outline-destructive" disabled={removing} onClick={() => void remove(removable)}>
+            {removing ? <Loader size={14} className="spin" /> : <Trash2 size={14} />}Remove {removable.length} unused</Button></div>}
         </div>
-        <div className={styles.meterText}>
-          <span><strong>{headroom.used}</strong> of {headroom.capacity} slices used</span>
-          <span><strong>{headroom.free}</strong> {headroom.free === 1 ? "network fits" : "networks fit"} before Docker cannot create another</span>
-        </div>
-        <Stack gap={2} className="mt-3">
-          {!headroom.poolsKnown && <Hint>Capacity is estimated using Docker's default pools.</Hint>}
-          {headroom.advice && <Hint>{headroom.advice}</Hint>}
-          <Disclosure title="Address pool details and setup">
-            <Stack gap={3}>
-              <ul className={styles.pools} aria-label="Docker's address pools">
-                {summarizePools(headroom.pools).map((line) => <li key={line} className="mono">{line}</li>)}
-              </ul>
-              <Prose>To enlarge the pool, run the Stackport CLI on the server. Applying a new pool restarts Docker and interrupts running containers.</Prose>
-              <code className="mono wrap-anywhere rounded-md border border-border bg-background px-3 py-2 text-xs">sudo stackport network-pool set --base 10.20.0.0/14 --size 24</code>
-              <Hint>The example offers 1,024 network slices. Stackport checks for conflicts, previews containers affected by the restart, and asks before applying. Existing networks keep their addresses.</Hint>
-            </Stack>
-          </Disclosure>
-        </Stack>
-      </div>
-
-      <section className="card" aria-labelledby="network-inventory-heading">
-        <h3 id="network-inventory-heading" className="card-title">Network inventory</h3>
-        <div className="form-fields mb-3">
-          <Field label="Owner" htmlFor="network-owner">
-            <AppSelect id="network-owner" value={filter} disabled={removing}
-              options={FILTERS.map(({ value, label }) => ({ value, label: `${label} (${counts(value)})` }))}
-              onValueChange={(value) => { setFilter(value as typeof filter); setSelected(new Set()); }} />
-          </Field>
-          <CheckRow className={styles.unused} control={<Checkbox checked={unusedOnly} disabled={removing}
-            onCheckedChange={(checked) => { setUnusedOnly(checked === true); setSelected(new Set()); }} />} title="No containers attached" />
-        </div>
-        <div className="form-actions mb-3">
-          {selecting ? <>
-            <Hint role="status">{chosen.length} selected</Hint>
-            <Button type="button" variant="outline" size="sm" disabled={removing || shownRemovable.length === 0}
-              onClick={() => setSelected(new Set(shownRemovable.map((n) => n.id)))}>Select all eligible shown</Button>
-            <Button type="button" variant="destructive" size="sm" disabled={removing || chosen.length === 0} onClick={() => void removeChosen()}>
-              {removing ? <Loader size={13} className="spin" /> : <Trash2 size={13} />} Review removal
-            </Button>
-            <Button type="button" variant="ghost" size="sm" disabled={removing} onClick={endSelection}>Cancel selection</Button>
-          </> : <>
-            <Hint>{shown.length} {shown.length === 1 ? "network" : "networks"}</Hint>
-            {shownRemovable.length > 0 && <Button type="button" variant="outline" size="sm" onClick={() => setSelecting(true)}>Select networks</Button>}
-          </>}
-        </div>
-        {shown.length === 0 ? (
-          <div className={styles.empty}>No network matches.</div>
-        ) : (
-          <div className={styles.tableWrap}>
-            <table role="table" className={styles.table + " record-table"}>
-              <thead><tr><th>Name</th><th>Owner</th><th>Subnet</th><th>Slices</th><th>Containers</th></tr></thead>
-              <tbody>
-                {shown.map((network) => (
-                  <tr key={network.id || network.name}>
-                    <td className={styles.name}>
-                      {selecting && <label className={styles.networkSelection}>
-                        <Checkbox
-                          aria-label={`Select ${network.name}`}
-                          disabled={network.removalBlocker !== null || removing}
-                          title={network.removalBlocker ?? "Nothing is attached: it can be removed"}
-                          checked={selected.has(network.id) && network.removalBlocker === null}
-                          onCheckedChange={(checked) => setSelected((current) => { const next = new Set(current); if (checked === true) next.add(network.id); else next.delete(network.id); return next; })}
-                        />
-                      </label>}
-                      {network.name}
-                      {network.internal && <span className={styles.muted}> (internal)</span>}
-                      {selecting && network.removalBlocker && <Hint>{network.removalBlocker}</Hint>}
-                    </td>
-                    <td data-label="Owner"><OwnerCell network={network} /></td>
-                    <td data-label="Subnet" className="mono">{network.subnets.length ? network.subnets.join(", ") : <span className={styles.muted}>none</span>}</td>
-                    <td data-label="Slices">{network.slices || <span className={styles.muted} title="Outside Docker's pools: it costs the pool nothing">0</span>}</td>
-                    <td data-label="Containers" title={network.containers.map((c) => c.name).join(", ") || undefined}>
-                      {network.containers.length || <span className={styles.muted}>none</span>}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+        {shown.length === 0 ? <p className={styles.empty}>{filter === "unused" && !search ? "Every network is in use." : "Nothing matches."}</p> : (
+          <div className={styles.list}><ul>{shown.map((network) => (
+            <li key={`${network.id}:${network.name}`} className={styles.network}>
+              <span><span className="mono">{network.name}</span>{network.internal && <small>No way out to the internet</small>}</span>
+              <span>{network.owner.projectId !== null ? <Link className="ext-link" to={`/instances/${network.owner.projectId}`}>{network.owner.label}</Link> : network.owner.label}<small>{OWNER[network.owner.kind]}</small></span>
+              <span className="mono">{network.subnets.join(", ") || <span className={styles.dim}>No address range</span>}</span>
+              <span title={network.containers.map(({ name }) => name).join(", ") || undefined}>{network.containers.length ? `${network.containers.length} container${network.containers.length === 1 ? "" : "s"}` : <span className={styles.dim}>Unused</span>}</span>
+              {network.removalBlocker === null ? <Button type="button" variant="ghost" size="icon" disabled={removing} aria-label={`Remove ${network.name}`} title="Remove" onClick={() => void remove([network])}><Trash2 size={15} /></Button> : <span />}
+            </li>
+          ))}</ul></div>
         )}
-      </section>
+      </div>
     </>
+  );
+}
+
+function Headroom({ headroom }: { headroom: NetworkHeadroom }) {
+  const used = headroom.capacity > 0 ? Math.min(100, (headroom.used / headroom.capacity) * 100) : 0;
+  return (
+    <section className={styles.block} aria-labelledby="headroom-heading">
+      <header><div><h2 id="headroom-heading">Room for {headroom.free} more network{headroom.free === 1 ? "" : "s"}</h2><p>Each project takes at least one, and Docker has {headroom.capacity} to give out{headroom.poolsKnown ? "" : ", going by its defaults"}. At zero, new projects cannot start.</p></div></header>
+      <div className={styles.meter} data-level={headroom.level} role="img" aria-label={`${headroom.used} of ${headroom.capacity} used`}><i style={{ width: `${used}%` }} /></div>
+      {headroom.advice && <p>{headroom.advice}</p>}
+      <details open={headroom.level === "critical"}>
+        <summary>Make room for more</summary>
+        <div className="mt-3 grid gap-3">
+          <p>Run this on the server. It checks for conflicts, lists the containers it restarts, and asks before it changes anything. The example makes room for 1,024 networks.</p>
+          <pre className="output-block">sudo stackport network-pool set --base 10.20.0.0/14 --size 24</pre>
+          <p>Address ranges in use now: <span className="mono">{headroom.pools.map(({ base, size }) => `${base} in /${size}`).join(", ")}</span></p>
+        </div>
+      </details>
+    </section>
   );
 }

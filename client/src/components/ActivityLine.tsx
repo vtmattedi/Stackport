@@ -1,5 +1,7 @@
 import { Link } from "react-router-dom";
 import type { ActivityItem } from "../api/types";
+import { activityLink } from "../lib/activity";
+import { formatShortDateTime } from "../lib/format";
 import { ProjectGlyph } from "./ProjectGlyph";
 import { TimeAgo } from "./TimeAgo";
 import styles from "./ActivityLine.module.scss";
@@ -15,8 +17,8 @@ export function activityCause(item: ActivityItem): string | null {
 }
 
 /** One thing that happened, on one line. */
-export function ActivityLine({ item }: { item: ActivityItem }) {
-  const to = item.instanceId === null ? null : `/instances/${item.instanceId}${item.kind === "deploy" ? "/deployments" : ""}`;
+export function ActivityLine({ item, exact }: { item: ActivityItem; /** Clock time, for a list already grouped by day. */ exact?: boolean }) {
+  const to = activityLink(item);
   const cause = activityCause(item);
   return (
     <div className={styles.line}>
@@ -26,7 +28,7 @@ export function ActivityLine({ item }: { item: ActivityItem }) {
         <span data-failed={item.ok === false || undefined}>{item.text}</span>
         {cause && <span className={styles.dim}> {cause}</span>}
       </span>
-      <span className={styles.when}><TimeAgo ts={item.at} /></span>
+      <span className={styles.when}>{exact ? <time dateTime={item.at} title={formatShortDateTime(item.at)}>{new Date(item.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</time> : <TimeAgo ts={item.at} />}</span>
     </div>
   );
 }

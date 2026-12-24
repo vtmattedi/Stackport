@@ -1,22 +1,19 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "../../components/ui/button";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader, GitPullRequestArrow, Boxes, RefreshCw, GitBranch } from "lucide-react";
+import { ArrowUpCircle, ExternalLink, Loader, RefreshCw } from "lucide-react";
 import { api, ApiError } from "../../api/client";
 import type { CommitInfo, SelfUpdateStatus } from "../../api/types";
-import { Disclosure } from "../../components/Disclosure";
+import { AppSelect } from "../../components/AppSelect";
 import { useConfirm } from "../../components/ConfirmDialog";
-import { Stack } from "../../components/ui/stack";
-import { Hint } from "../../components/ui/text";
 import { formatShortDateTime } from "../../lib/format";
-import { cn } from "../../lib/utils";
-import styles from "../Settings.module.scss";
+import styles from "./Server.module.scss";
 
 const ACTIVITY_LABEL = {
   running: "Update in progress",
-  success: "Previous update succeeded",
-  failed: "Previous update failed",
-  "rolled-back": "Previous version restored",
+  success: "The last update went well",
+  failed: "The last update failed",
+  "rolled-back": "The last update did not start, so the old version came back",
 } satisfies Record<SelfUpdateStatus["status"], string>;
 
 const PHASE_LABEL = {
@@ -134,100 +131,63 @@ export default function StackportUpdates() {
   }
 
   function commitList(commits: CommitInfo[]) {
-    return <ul className={styles.commitList}>
-      {commits.map(c => (
-        <li key={c.sha}>
-          {commitLink(c)}
-          <span className={styles.commitMessage} title={c.message}>{c.message}</span>
-          {c.date && <span className={styles.commitDate}>{formatShortDateTime(c.date)}</span>}
-        </li>
-      ))}
-    </ul>;
+    return <ul className={styles.commits}>{commits.map((c) => <li key={c.sha}>{commitLink(c)}<span>{c.message}</span>{c.date && <time dateTime={c.date}>{formatShortDateTime(c.date)}</time>}</li>)}</ul>;
   }
 
-  return <section className="card" aria-label="Stackport updates">
-    <Stack gap={3}>
-      <h2 className="card-title"><Boxes size={13} />Stackport updates</h2>
-      <div className={styles.versionCurrent}>
-        <span>Installed version</span>
-        <strong>{installed}</strong>
-        <div className={styles.versionMeta}>
-          {comparison?.mode === "branch" && <span className={styles.versionBranch}><GitBranch size={11} />{comparison.branch}</span>}
-          {commit && commitLink(commit)}
-          {commit?.message && <span className={styles.versionMessage} title={commit.message}>{commit.message}</span>}
-          {commit?.date && <span>{formatShortDateTime(commit.date)}</span>}
+  const headline = updating || check.isFetching ? updateStatus : !checkSucceeded ? updateStatus
+    : target ? `${targetLabel} is ready to install` : withdrawn ? "This release was withdrawn" : "Stackport is up to date";
+  const recheck = () => void check.refetch().then(() => queryClient.invalidateQueries({ queryKey: ["stackport-update-summary"] }));
+
+  return (
+    <section className={styles.block} aria-labelledby="updates-heading">
+      <header>
+        <div role="status">
+          <h2 id="updates-heading">{headline}</h2>
+          <p>{installed} is installed{comparison?.mode === "branch" && <> from <span className="mono">{comparison.branch}</span></>}{commit && <>, commit {commitLink(commit)}</>}{lastChecked && `. Checked ${formatShortDateTime(lastChecked)}`}.</p>
         </div>
-      </div>
-      {withdrawn && <div role="alert" className="alert alert-error">The installed release has been withdrawn and is not suited for use. Update to a newer release, or go back to an older one under "Install an older version".</div>}
-      <div role="status" className="min-w-0">
-        <strong className="text-sm">{updateStatus}</strong>
-        {lastChecked && <Hint>Last check {formatShortDateTime(lastChecked)}</Hint>}
-        {!checkSucceeded && !check.isFetching && checkError && <Hint>{checkError}</Hint>}
-      </div>
-      {updateError && <div role="alert" className="alert alert-error">{updateError}</div>}
+        <div className={styles.tools}>
+          <Button variant="outline" type="button" onClick={recheck} disabled={check.isFetching || updating}><RefreshCw size={14} className={check.isFetching ? "spin" : undefined} />Check again</Button>
+          {(target || updating) && <Button type="button" onClick={() => void runSelfUpdate()} disabled={updating || check.isFetching || !target}>
+            {updating ? <Loader size={14} className="spin" /> : <ArrowUpCircle size={14} />}{updating ? "Updating" : `Update to ${targetLabel}`}</Button>}
+        </div>
+      </header>
+      {withdrawn && <p role="alert" className="text-destructive!">{installed} should not be used any more. {target ? "Update to the newer release." : "Go back to an older one below until a newer release is out."}</p>}
+      {!checkSucceeded && !check.isFetching && checkError && <p className="text-destructive!">{checkError}</p>}
+      {updateError && <p role="alert" className="text-destructive!">{updateError}</p>}
       {selected && !updating && (
-        <Stack gap={2}>
-          <label htmlFor="stackport-release-select">Available version</label>
-          <select id="stackport-release-select" value={selected.tag} onChange={(event) => setSelectedTag(event.target.value)}>
-            {releases.map((release, index) => <option key={release.tag} value={release.tag}>
-              {release.tag}{index === 0 ? " (recommended)" : ""}
-            </option>)}
-          </select>
-          <Hint>Published {selected.publishedAt}</Hint>
-          {comparison?.releaseUrl && <a href={comparison.releaseUrl + selected.tag} target="_blank" rel="noreferrer">View changes on GitHub</a>}
-        </Stack>
+        <div className={styles.setting}>
+          <span>{releases.length > 1 ? <label htmlFor="stackport-release">Version to install</label> : selected.tag}<small>Published {formatShortDateTime(selected.publishedAt)}. The database is backed up first, and the old version comes back if the new one does not start.</small></span>
+          <span className={styles.tools}>
+            {releases.length > 1 && <AppSelect id="stackport-release" value={selected.tag} onValueChange={setSelectedTag} options={releases.map(({ tag }, index) => ({ value: tag, label: index === 0 ? `${tag} (latest)` : tag }))} />}
+            {comparison?.releaseUrl && <Button asChild variant="outline"><a href={comparison.releaseUrl + selected.tag} target="_blank" rel="noreferrer">What changed<ExternalLink size={14} /></a></Button>}
+          </span>
+        </div>
       )}
-      <div className={cn("row-actions", styles.versionActions)}>
-        <Button type="button" onClick={() => void runSelfUpdate()}
-          disabled={updating || check.isFetching || !target}>
-          {updating ? <Loader size={13} className="spin" /> : <GitPullRequestArrow size={13} />}
-          {targetLabel ? `Review update to ${targetLabel}` : "Review update"}
-        </Button>
-        <Button variant="outline" type="button" onClick={() => void check.refetch().then(() => queryClient.invalidateQueries({ queryKey: ["stackport-update-summary"] }))} disabled={check.isFetching || updating}>
-          <RefreshCw size={13} className={check.isFetching ? "spin" : undefined} />
-          Check for updates
-        </Button>
-      </div>
-      <Hint>Stackport backs up the database before switching versions and rolls back if the new version fails its health checks.</Hint>
-      {!updating && !check.isFetching && checkSucceeded && comparison.available.length > 0 && (
-        <Disclosure title={`${comparison.available.length} available commit${comparison.available.length === 1 ? "" : "s"}`}>
-          {commitList(comparison.available)}
-        </Disclosure>
+      {activity && (activity.status === "running" || activity.status === "failed" || activity.output) && (
+        <details key={activity.id} open={activity.status === "running"}>
+          <summary>{ACTIVITY_LABEL[activity.status]}{activity.target ? ` (${activity.target})` : ""}{activity.startedAt && `, ${formatShortDateTime(activity.startedAt)}`}</summary>
+          {activity.output ? <pre className="output-block mt-3">{activity.output}</pre> : <p className="mt-3">No output yet.</p>}
+        </details>
+      )}
+      {!updating && checkSucceeded && comparison.available.length > 0 && (
+        <details><summary>{comparison.available.length} new commit{comparison.available.length === 1 ? "" : "s"}</summary>{commitList(comparison.available)}</details>
       )}
       {checkSucceeded && comparison.pending.length > 0 && (
-        <Disclosure title={`${comparison.pending.length} pending commit${comparison.pending.length === 1 ? "" : "s"} on main`}>
-          <Stack gap={3}>
-            <Hint>These reach <code>{comparison.branch}</code> after CI and upgrade tests pass.</Hint>
-            {commitList(comparison.pending)}
-          </Stack>
-        </Disclosure>
+        <details><summary>{comparison.pending.length} commit{comparison.pending.length === 1 ? "" : "s"} waiting for tests</summary>{commitList(comparison.pending)}</details>
       )}
-      {activity && (
-        <Disclosure key={activity.id} title={`${ACTIVITY_LABEL[activity.status]}${activity.target ? ` · ${activity.target}` : ""}`} defaultOpen={activity.status === "running"}
-          meta={activity.startedAt && formatShortDateTime(activity.startedAt)}>
-          {activity.output ? <pre className={styles.updateOutput}>{activity.output}</pre> : <Hint>No output yet.</Hint>}
-        </Disclosure>
-      )}
-      {older.length > 0 && !updating && (
-        <Disclosure title="Install an older version">
-          <Stack gap={2}>
-            <Hint>Go back to an earlier published release, for example when the installed one is withdrawn or causing problems. Only v1.12.0 and later are offered, because older releases cannot read this database.</Hint>
-            <label htmlFor="stackport-older-release-select">Older version</label>
-            <select id="stackport-older-release-select" value={olderSelected?.tag ?? ""} onChange={(event) => setOlderTag(event.target.value)}>
-              {older.map((release) => <option key={release.tag} value={release.tag}>{release.tag}</option>)}
-            </select>
-            {olderSelected && <Hint>Published {olderSelected.publishedAt}</Hint>}
-            <div className="row-actions">
-              <Button variant="outline" type="button" onClick={() => void runSelfUpdate(true)} disabled={updating || check.isFetching || !olderTarget}>
-                {olderTarget ? `Review downgrade to ${olderTarget.tag}` : "Review downgrade"}
-              </Button>
+      <details>
+        <summary>Go back to an older version</summary>
+        <div className="mt-3 grid gap-3">
+          {older.length > 0 && <>
+            <div className="flex flex-wrap gap-2">
+              <AppSelect aria-label="Older version" value={olderSelected?.tag ?? ""} disabled={updating} onValueChange={setOlderTag} options={older.map(({ tag, publishedAt }) => ({ value: tag, label: `${tag}, ${formatShortDateTime(publishedAt)}` }))} />
+              <Button variant="outline" type="button" onClick={() => void runSelfUpdate(true)} disabled={updating || check.isFetching || !olderTarget}>Install {olderTarget?.tag}</Button>
             </div>
-          </Stack>
-        </Disclosure>
-      )}
-      <Disclosure title="Restore the previous version">
-        <Hint>Run <code>sudo stackport rollback</code> on the host. If recovery needs the pre-update database snapshot, changes made after that snapshot are lost.</Hint>
-      </Disclosure>
-    </Stack>
-  </section>;
+            <p>Releases before v1.12.0 cannot read this database, so they are not listed.</p>
+          </>}
+          <p>If the dashboard does not open after an update, run <code>sudo stackport rollback</code> on the server. If that has to bring the old database back too, changes made since the update are lost.</p>
+        </div>
+      </details>
+    </section>
+  );
 }

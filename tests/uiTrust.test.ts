@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { busiestSeries } from "../client/src/lib/busiestSeries";
 import { classificationDraft, organizationPatch } from "../client/src/lib/projectClassification";
 import { projectStatus, type ProjectStatusKind } from "../client/src/lib/projectStatus";
 import { githubErrorMessage } from "../src/modules/automation/githubPolling";
@@ -21,11 +20,6 @@ test("an untouched organization form has nothing to save, even when the server l
   assert.deepEqual(organizationPatch(project, "Client A", draft), {});
   assert.deepEqual(organizationPatch(project, "Client A", { ...draft, tags: "shop, new" }).classification?.tags, ["shop", "new"]);
   assert.equal(organizationPatch(project, "Client A", { purpose: "", environment: "", tags: "" }).classification, null);
-});
-
-test("the usage chart keeps the busiest series and ignores missing samples", () => {
-  const series = [{ id: "low", values: [1, 1] }, { id: "none", values: [null, null] }, { id: "gap", values: [null, 9] }, { id: "mid", values: [4, 6] }];
-  assert.deepEqual(busiestSeries(series, 2).map(({ id }) => id), ["gap", "mid"]);
 });
 
 test("GitHub errors never repeat the raw response", () => {

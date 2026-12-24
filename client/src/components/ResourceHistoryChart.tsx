@@ -35,7 +35,7 @@ export function ResourceHistoryChart<T extends { ts: string }>({
               <Line key={key} dataKey={key} name={label} type="monotone" stroke={color}
                 strokeWidth={2} dot={points === 1 ? { r: 3 } : false} isAnimationActive={false} />
             ))}
-            {present.length > 1 && <Legend wrapperStyle={{ fontSize: 11 }} />}
+            {present.length > 1 && <Legend wrapperStyle={{ fontSize: 13 }} />}
           </LineChart>
         </ResponsiveContainer>
       )}

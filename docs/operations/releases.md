@@ -30,7 +30,7 @@ Stackport checks the release catalog about a minute after it starts and every tw
 
 Releases from **v1.12.0** on can be installed over a newer one. Migration 046 (v1.12.0) is the last that rewrote the database schema, and every later migration only adds, so any release from v1.12.0 on can read a database a newer one migrated. Older releases cannot, so they are never offered.
 
-In **Server → Updates and power**, open **Install an older version**, choose a published, non-withdrawn release older than the installed one, and review the downgrade. Command-line operators run `sudo stackport update --version v1.12.0 --allow-downgrade`. The flag is required, a version is required with it, and the target must be an ancestor of the installed commit. The host takes the usual database backup first, stages and verifies the target, and restores the installed version if the older one fails its health checks. Settings that only a newer version understands are ignored until you update again.
+In **Server → Updates and power**, open **Go back to an older version**, choose a published, non-withdrawn release older than the installed one, and review the downgrade. Command-line operators run `sudo stackport update --version v1.12.0 --allow-downgrade`. The flag is required, a version is required with it, and the target must be an ancestor of the installed commit. The host takes the usual database backup first, stages and verifies the target, and restores the installed version if the older one fails its health checks. Settings that only a newer version understands are ignored until you update again.
 
 If the installed release is withdrawn, update to a newer release or go back to an older one.
 

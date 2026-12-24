@@ -94,7 +94,7 @@ Run `pwsh -File scripts/test-clean-install.ps1 -BridgeCheckout <path>` to exerci
 | Leaking fields | The payload is built **field by field** into fixed types (`modules/status/types.ts`); a column added to a table does not reach the stream by itself. Env values, logs, paths, hostnames, repository names, commit messages, Nginx extras and credentials are not in it, and a test creates a project with such values and checks none of them appear. Text a person typed (a project's name and group) is stripped of control characters and cut to 80 characters. Alert messages are fixed sentences; they never carry command output. |
 | Being the way in | The stream only reads. Nothing on it can start, stop, deploy or change anything. |
 
-Audit log: `status-stream.enable`, `.disable`, and for each connection `.connect` (with the token's name and the address, or the reason for a refusal that was a bad token) and `.disconnect`.
+Recorded in Activity: `status-stream.enable`, `.disable`, and for each connection `.connect` (with the token's name and the address, or the reason for a refusal that was a bad token) and `.disconnect`.
 
 ### Behind Nginx
 
@@ -104,7 +104,7 @@ can use `ws://127.0.0.1:3000/status/ws` with no proxy in between.
 
 ## Limits and what is not here
 
-- No replay: after a reconnect the snapshot is the state; there is no history. Insights has the history.
+- No replay: after a reconnect the snapshot is the state; there is no history. Activity and Traffic have the history.
 - No per-section or per-project subscription: a token sees what its scope allows, all of it.
 - The alert thresholds are not configurable yet.
 - A restart of Stackport resets every alert's `since`.

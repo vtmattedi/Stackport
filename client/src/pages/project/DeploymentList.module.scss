@@ -49,18 +49,4 @@ $phone: 760px;
   @media (max-width: $phone) { padding: 0 14px 14px; }
 }
 
-.log, .why {
-  max-height: 420px;
-  overflow: auto;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: #07090e;
-  font: 12.5px/1.6 var(--mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.why { border-color: rgba(255, 122, 112, 0.35); color: var(--danger); }
 .blocked { color: var(--danger); font-size: 14px; }
-.gone { color: var(--dim); font-size: 14px; }

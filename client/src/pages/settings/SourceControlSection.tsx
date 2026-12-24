@@ -1,4 +1,4 @@
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { Button } from "../../components/ui/button";
 import { Stack } from "../../components/ui/stack";
 import { Hint } from "../../components/ui/text";
@@ -6,12 +6,10 @@ import { useSystemSelector } from "../../context/SystemContext";
 import { projectTriggerLabel, sourceControlPath } from "../../lib/sourceControl";
 import DeployTriggersSection from "./DeployTriggersSection";
 import GithubSection from "./GithubSection";
-import { GithubDeliveriesSection } from "./GithubDeliveriesSection";
 
 const VIEWS = [
   { value: "connection", label: "Connection" },
   { value: "triggers", label: "Deploy triggers" },
-  { value: "deliveries", label: "Deliveries" },
 ] as const;
 
 export default function SourceControlSection() {
@@ -22,6 +20,8 @@ export default function SourceControlSection() {
   const requestedProject = params.get("project") || undefined;
   const project = requestedProject ? projects?.find(({ id }) => String(id) === requestedProject) : undefined;
 
+  // GitHub's deliveries moved to Activity.
+  if (candidate === "deliveries") return <Navigate to={`/activity/github${requestedProject ? `?project=${requestedProject}` : ""}`} replace />;
   return (
     <Stack gap={4}>
       <nav className="form-actions" aria-label="Source control views">
@@ -41,9 +41,7 @@ export default function SourceControlSection() {
           </> : <Hint>{projects ? <>The instance is unavailable. <Link className="ext-link" to={sourceControlPath(view)}>Clear instance scope</Link></> : "Loading instance scope…"}</Hint>}
         </section>
       )}
-      {view === "connection" ? <GithubSection /> :
-        view === "triggers" ? <DeployTriggersSection /> :
-        (!requestedProject || project) && <GithubDeliveriesSection project={project} />}
+      {view === "connection" ? <GithubSection /> : <DeployTriggersSection />}
     </Stack>
   );
 }

@@ -20,7 +20,7 @@ test("pages that moved resolve to where they live now", () => {
     ["/insights/requests?host=a.example.com&rule=injection", "/traffic/requests?host=a.example.com&rule=injection"],
     ["/insights/resources", "/server/health#usage"],
     ["/settings/domains", "/domains/hostnames"],
-    ["/settings/domains?domainTab=dns", "/domains/dns"],
+    ["/settings/domains?domainTab=dns", "/domains/base"],
     ["/settings/domains?domainTab=hostinger", "/settings/credentials#hostinger"],
     ["/settings/github?installed=1", "/settings/git?installed=1"],
     ["/settings/deploy-triggers?project=4", "/settings/git?project=4&view=triggers"],

@@ -20,7 +20,7 @@ const RULES: Record<string, Rule> = {
 
   "/insights": "/traffic/overview",
   "/insights/overview": "/traffic/overview",
-  "/insights/traffic": "/traffic/hostnames",
+  "/insights/traffic": "/traffic/overview",
   "/insights/requests": "/traffic/requests",
   "/insights/anomalies": "/traffic/anomalies",
   "/insights/resources": "/server/health#usage",
@@ -56,7 +56,7 @@ const RULES: Record<string, Rule> = {
   "/settings/domains": (params) => {
     const tab = params.get("domainTab");
     params.delete("domainTab");
-    return tab === "dns" ? "/domains/dns" : tab === "hostinger" ? "/settings/credentials#hostinger" : "/domains/hostnames";
+    return tab === "dns" ? "/domains/base" : tab === "hostinger" ? "/settings/credentials#hostinger" : "/domains/hostnames";
   },
   "/settings/protections": "/settings/defaults",
   "/settings/hardening": "/settings/defaults",

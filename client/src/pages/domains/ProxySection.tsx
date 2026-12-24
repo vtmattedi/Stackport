@@ -1,30 +1,26 @@
 import { useEffect, useRef, useState } from "react";
-import { AlertCircle, Eye, FileText, Layers, Loader, RefreshCw, RotateCw, Save, Settings } from "lucide-react";
+import { FileText, Loader, RotateCw } from "lucide-react";
 import { api, ApiError } from "../../api/client";
 import type { NginxDocument, NginxDocumentKind } from "../../api/types";
-import { AppSelect } from "../../components/AppSelect";
-import { Disclosure } from "../../components/Disclosure";
+import { useConfirm } from "../../components/ConfirmDialog";
 import NginxCode from "../../components/NginxCode";
+import { SaveBar } from "../../components/SaveBar";
 import { ServiceError } from "../../components/ServiceError";
-import { StatusChip } from "../../components/StatusChip";
-import { SubShellSectionHeader } from "../../components/SubShell";
-import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
-import { Stack } from "../../components/ui/stack";
-import { Tabs, TabsList, TabsTrigger } from "../../components/ui/tabs";
-import { Hint, Prose } from "../../components/ui/text";
+import { Segmented } from "../../components/ui/segmented";
+import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { useSystem } from "../../context/SystemContext";
 import { formatShortDateTime } from "../../lib/format";
 import { notify } from "../../lib/notify";
-import { OutputBlock } from "../../components/OutputBlock";
-import styles from "../server/Docker.module.scss";
+import rowStyles from "../project/Ingress.module.scss";
+import styles from "./Proxy.module.scss";
 
 const NGINX_DOC_KEY = "stackport_system_nginx_doc";
 const DOCUMENTS = [
-  { value: "generated", label: "Generated", icon: Eye, title: "Inspect generated sites-available/default" },
-  { value: "failed", label: "Failed", icon: AlertCircle, title: "Inspect the last generated config that failed validation or reload" },
-  { value: "general", label: "General", icon: Settings, title: "Edit the general config template" },
-  { value: "project", label: "Project", icon: FileText, title: "Edit the per-project block template" },
+  { value: "generated", label: "In use", about: "What Stackport generated from the templates and the hostnames. It is rebuilt on every change, so it is not edited here." },
+  { value: "failed", label: "Failed", about: "The last generated config that did not pass the check. It was never used." },
+  { value: "general", label: "Server template", about: "The part shared by every hostname. Saving rebuilds the config, checks it and loads it." },
+  { value: "project", label: "Hostname template", about: "Repeated for each hostname. Saving rebuilds the config, checks it and loads it." },
 ] as const;
 
 function readDocumentKind(): NginxDocumentKind {
@@ -42,15 +38,17 @@ function readDocumentKind(): NginxDocumentKind {
 /** Domains > Proxy: how the Nginx configuration is generated, checked and reloaded. */
 export function ProxySection() {
   const { system: data, refreshSystem: refresh, applyNginx } = useSystem();
+  const confirm = useConfirm();
   const nginx = data?.nginx;
   const layer = nginx?.layer;
   const documents = DOCUMENTS.filter(({ value }) => value !== "failed" || layer?.failedConfigExists);
 
   const [docKind, setDocKind] = useState<NginxDocumentKind>(() => readDocumentKind());
-  const [filesOpen, setFilesOpen] = useState(false);
   const [doc, setDoc] = useState<NginxDocument | null>(null);
   const [docDraft, setDocDraft] = useState("");
   const [loadingDoc, setLoadingDoc] = useState(false);
+  const dirty = !!doc?.editable && docDraft !== doc.content;
+  useUnsavedChanges(dirty);
   const docRequest = useRef(0);
   const [savingDoc, setSavingDoc] = useState(false);
   const [docResult, setDocResult] = useState<{ ok: boolean; output: string } | null>(null);
@@ -63,9 +61,9 @@ export function ProxySection() {
   }, [docKind]);
 
   useEffect(() => {
-    if (filesOpen) void loadDocument(docKind);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload when the file kind changes or the editor is opened
-  }, [docKind, filesOpen]);
+    void loadDocument(docKind);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reload when the file kind changes
+  }, [docKind]);
 
   useEffect(() => {
     if (docKind === "failed" && layer && !layer.failedConfigExists) setDocKind("generated");
@@ -90,6 +88,12 @@ export function ProxySection() {
     }
   }
 
+  async function open(kind: NginxDocumentKind) {
+    if (kind === docKind || savingDoc) return;
+    if (dirty && !(await confirm({ title: "Discard your changes?", description: "The template was changed and not saved.", confirmLabel: "Discard", destructive: true }))) return;
+    setDocKind(kind);
+  }
+
   async function saveTemplate() {
     if (docKind !== "general" && docKind !== "project") return;
     const toastId = notify.loading(`Saving ${docKind} template...`);
@@ -104,7 +108,7 @@ export function ProxySection() {
       notify.success(`Saved ${document.path}.`, { id: toastId });
       const final = await applyNginx();
       const ok = final?.ok ?? false;
-      setResult({ heading: ok ? "Template saved and applied" : "Template saved. Apply failed.", ok,
+      setResult({ heading: ok ? "Saved and applied" : "The template was saved, but could not be applied", ok,
         output: [`Saved ${document.path}`, final?.log ?? ""].filter(Boolean).join("\n") });
       refresh();
     } catch (err) {
@@ -123,7 +127,7 @@ export function ProxySection() {
     setResult(null);
     try {
       const result = await api.reloadNginx();
-      setResult({ ...result, heading: result.ok ? "Current config reloaded" : result.validationOk ? "Validation passed. Reload failed." : "Current config failed validation" });
+      setResult({ ...result, heading: result.ok ? "Reloaded" : result.validationOk ? "The config is valid, but the proxy could not load it" : "The config has a mistake, so it was not loaded" });
       if (result.ok) {
         notify.success("Nginx reloaded.", { id: toastId });
         refresh();
@@ -143,145 +147,69 @@ export function ProxySection() {
     setResult(null);
     try {
       const final = await applyNginx();
-      setResult({ heading: final?.ok ? "Config generated and applied" : "Generate and apply failed", ok: !!final?.ok,
+      setResult({ heading: final?.ok ? "Rebuilt and applied" : "The new config could not be applied", ok: !!final?.ok,
         output: final?.log || "No operation output was returned." });
       refresh();
-      if (docKind === "generated" && filesOpen) void loadDocument("generated");
+      if (docKind === "generated") void loadDocument("generated");
     } finally {
       setApplying(false);
     }
   }
 
-  const applied = !!layer?.lastOperation;
+  const last = layer?.lastOperation;
+  const working = applying || reloading;
+  if (!nginx) return <section className={rowStyles.card}><p className={rowStyles.empty}>Loading the proxy…</p></section>;
+  if (!nginx.available) return <ServiceError service="Nginx" reason={nginx.reason} />;
+  const broken = nginx.configTest?.ok === false;
+  const facts: [string, string][] = layer ? [
+    ["Generated config", layer.targetPath],
+    ["Server template", layer.generalTemplatePath ?? layer.fixedBlockPath],
+    ["Hostname template", layer.projectTemplatePath ?? layer.domainTemplatePath],
+    ["Earlier versions", `${layer.backupCount} in ${layer.backupDir}`],
+  ] : [];
+
   return (
     <>
-      <SubShellSectionHeader
-        title="Nginx"
-        icon={Layers}
-        meta={(
-          <>
-            {nginx?.version && <span className="mono muted-text">{nginx.version}</span>}
-            {nginx?.available !== undefined && <StatusChip ok={!!nginx.available} labels={["available", "unavailable"]} />}
-            {nginx?.available && nginx.active !== undefined && <StatusChip ok={nginx.active} labels={["active", "inactive"]} />}
-          </>
-        )}
-        description="Nginx runs in the stackport-nginx container and sends every hostname to its project."
-      />
-      {!nginx ? (
-        <Loader size={14} className="spin" />
-      ) : !nginx.available ? (
-        <ServiceError service="Nginx" reason={nginx.reason} />
-      ) : (
-        <Stack gap={4}>
-          <section className="card mb-0!" aria-labelledby="nginx-config-heading">
-            <h3 className="card-title" id="nginx-config-heading">Config &amp; reload</h3>
-            <Stack gap={3}>
-              <div className="form-fields">
-                <Stack gap={2}>
-                  <Hint>Build a config from Stackport's routes and templates, validate it, then reload Nginx.</Hint>
-                  <div className="form-actions"><Button type="button" size="sm" onClick={() => void apply()} disabled={applying || reloading}>
-                    {applying ? <Loader size={13} className="spin" /> : <FileText size={13} />} Generate and apply
-                  </Button></div>
-                </Stack>
-                <Stack gap={2}>
-                  <Hint>Validate and reload the installed file.</Hint>
-                  <div className="form-actions"><Button type="button" variant="outline" size="sm" onClick={() => void reload()} disabled={reloading || applying || !layer?.exists}>
-                    {reloading ? <Loader size={13} className="spin" /> : <RotateCw size={13} />} Reload current config
-                  </Button></div>
-                </Stack>
-              </div>
-              {result && <div role="status">
-                <p className="text-sm font-medium mb-2">{result.heading}</p>
-                <OutputBlock output={result.output} ok={result.ok} onDismiss={() => setResult(null)} />
-              </div>}
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                {applied
-                  ? <StatusChip ok={layer!.lastOperation!.ok} labels={["last apply worked", "last apply failed"]} />
-                  : <Badge variant="outline" className="text-[var(--dim)]">not applied yet</Badge>}
-                {layer?.lastOperation && (
-                  <span className="text-xs text-[var(--dim)]">{formatShortDateTime(layer.lastOperation.updatedAt)} · {layer.lastOperation.restartCount} {layer.lastOperation.restartCount === 1 ? "restart" : "restarts"}</span>
-                )}
-                {nginx.configTest && <StatusChip ok={nginx.configTest.ok} labels={["installed config validates", "installed config fails validation"]} />}
-              </div>
-              {!applied && <Hint>No apply result recorded yet.</Hint>}
-              {layer?.lastOperation?.output && (
-                <Disclosure title="Last apply output" meta={layer.lastOperation.ok ? undefined : "failed"}>
-                  <pre className={`output-block${layer.lastOperation.ok ? "" : " output-stderr"}`} style={{ fontSize: "0.76em" }}>{layer.lastOperation.output}</pre>
-                </Disclosure>
-              )}
-              {nginx.configTest?.output && (
-                <Disclosure title="Installed config validation output">
-                  <pre className="output-block" style={{ fontSize: "0.78em" }}>{nginx.configTest.output}</pre>
-                </Disclosure>
-              )}
-            </Stack>
-          </section>
+      <section className={rowStyles.card} aria-labelledby="proxy-heading">
+        <header>
+          <div>
+            <h2 id="proxy-heading">{!nginx.active ? "The proxy is stopped" : broken ? "The proxy runs, but its config has a mistake" : "The proxy is running"}</h2>
+            <p>{!nginx.active ? "No hostname answers until it starts again." : broken ? "It keeps answering with the config it loaded. The next restart would fail." : "Nginx sends every hostname to its project."}
+              {last ? <> Last applied {formatShortDateTime(last.updatedAt)}{last.ok ? "." : ", which failed."}</> : null}{nginx.version ? ` Version ${nginx.version.replace(/^nginx\//i, "")}.` : ""}</p>
+          </div>
+          <span className={rowStyles.tools}>
+            <Button type="button" variant="outline" onClick={() => void reload()} disabled={working || !layer?.exists} title="Checks the config on disk and loads it again">
+              {reloading ? <Loader size={14} className="spin" /> : <RotateCw size={14} />}Reload</Button>
+            <Button type="button" onClick={() => void apply()} disabled={working} title="Builds the config from the hostnames and templates, checks it, and loads it">
+              {applying ? <Loader size={14} className="spin" /> : <FileText size={14} />}Rebuild and apply</Button>
+          </span>
+        </header>
+        {result ? <div className={styles.result} role="status">
+          <p data-ok={result.ok}>{result.heading}</p>
+          <details open={!result.ok}><summary>Details</summary><pre className="output-block">{result.output || "No output."}</pre></details>
+        </div> : ((last && !last.ok && last.output) || (broken && nginx.configTest?.output)) && <div className={styles.result}>
+          <details><summary>What went wrong</summary><pre className="output-block">{broken ? nginx.configTest?.output : last?.output}</pre></details>
+        </div>}
+      </section>
 
-          {layer && (
-            <Disclosure title="Where the files are" meta="paths and backups">
-              <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-[max-content_1fr]">
-                {([
-                  ["Generated config", layer.targetPath],
-                  ["General template", layer.generalTemplatePath ?? layer.fixedBlockPath],
-                  ["Project template", layer.projectTemplatePath ?? layer.domainTemplatePath],
-                  ["Backups", `${layer.backupCount} in ${layer.backupDir}`],
-                ] as const).map(([name, value]) => (
-                  <div key={name} className="contents">
-                    <dt className="text-xs text-[var(--dim)]">{name}</dt>
-                    <dd className="mono break-all">{value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </Disclosure>
-          )}
+      <section className={rowStyles.card} aria-labelledby="proxy-files-heading">
+        <header>
+          <div><h2 id="proxy-files-heading">Config files</h2><p>{DOCUMENTS.find(({ value }) => value === docKind)?.about}</p></div>
+          <Segmented label="File" value={docKind} onChange={(kind) => void open(kind)} options={documents} />
+        </header>
+        <div className={styles.file}>
+          <p><span className="mono">{doc?.path ?? ""}</span>{doc?.updatedAt && <> Changed {formatShortDateTime(doc.updatedAt)}.</>}</p>
+          {loadingDoc ? <p><Loader size={14} className="spin inline" /> Loading…</p>
+            : docResult && !docResult.ok ? <p role="alert" className="text-destructive">{docResult.output}</p>
+            : doc?.editable ? <NginxCode value={docDraft} mode="editable" onChange={setDocDraft} /> : <NginxCode value={docDraft} mode="view" />}
+        </div>
+      </section>
 
-          <Disclosure title="Inspect config files and templates" meta={docKind} open={filesOpen} onOpenChange={setFilesOpen}>
-            <Stack gap={3}>
-              <Prose>Look at what was generated, or edit the templates the config is generated from. Saving a template applies it.</Prose>
-              <div className={styles.nginxDocHeader}>
-                <div className={styles.nginxDocPicker}>
-                  <label htmlFor="nginx-document-kind">File to view</label>
-                  <AppSelect id="nginx-document-kind" value={docKind} onValueChange={(value) => setDocKind(value as NginxDocumentKind)} options={documents} disabled={savingDoc} />
-                </div>
-                <Tabs className={styles.nginxDocTabs} value={docKind} onValueChange={(value) => setDocKind(value as NginxDocumentKind)}>
-                  <TabsList aria-label="Nginx files">
-                    {documents.map(({ value, label, icon: Icon, title }) => (
-                      <TabsTrigger key={value} value={value} className={value === "failed" ? styles.failedDocTab : undefined} title={title} disabled={savingDoc}>
-                        <Icon size={12} />{label}
-                      </TabsTrigger>
-                    ))}
-                  </TabsList>
-                </Tabs>
-                <div className="form-actions">
-                  <Button type="button" variant="outline" size="xs" onClick={() => void loadDocument()} disabled={loadingDoc || savingDoc}>
-                    {loadingDoc ? <Loader size={12} className="spin" /> : <RefreshCw size={12} />}
-                    Refresh file
-                  </Button>
-                  {doc?.editable && (
-                    <Button type="button" variant="outline" size="xs" onClick={() => void saveTemplate()} disabled={savingDoc || applying || reloading || docDraft === doc.content}>
-                      {savingDoc ? <Loader size={12} className="spin" /> : <Save size={12} />}
-                      Save and apply
-                    </Button>
-                  )}
-                </div>
-              </div>
-              <div className={styles.nginxDocMeta}>
-                <span className="mono path-text">{doc?.path ?? "No file loaded"}</span>
-                {doc?.sizeBytes != null && <span className="mono">{doc.sizeBytes} bytes</span>}
-                {doc?.updatedAt && <span className="mono">{formatShortDateTime(doc.updatedAt)}</span>}
-              </div>
-              {loadingDoc ? (
-                <div className="empty" style={{ padding: 18 }}><Loader size={16} className="spin" /></div>
-              ) : doc?.editable ? (
-                <NginxCode value={docDraft} mode="editable" onChange={setDocDraft} />
-              ) : (
-                <NginxCode value={docDraft} mode="view" />
-              )}
-              {docResult && <OutputBlock output={docResult.output} ok={docResult.ok} onDismiss={() => setDocResult(null)} />}
-            </Stack>
-          </Disclosure>
-        </Stack>
-      )}
+      {facts.length > 0 && <details className={styles.where}>
+        <summary>Where the files are on the server</summary>
+        <dl>{facts.map(([name, value]) => <div key={name}><dt>{name}</dt><dd className="mono">{value}</dd></div>)}</dl>
+      </details>}
+      <SaveBar shown={dirty} saving={savingDoc} saveLabel="Save and apply" disabled={working} onSave={() => void saveTemplate()} onDiscard={() => setDocDraft(doc?.content ?? "")} />
     </>
   );
 }

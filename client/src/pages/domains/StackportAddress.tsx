@@ -1,137 +1,70 @@
 import { useEffect, useState } from "react";
-import { useUnsavedChanges } from "../../components/UnsavedChanges";
-import { KeyRound, Loader, Radio, RotateCw, Save, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { NginxAppConfig } from "../../api/types";
-import { useConfirm } from "../../components/ConfirmDialog";
-import { Badge } from "../../components/ui/badge";
-import { Button } from "../../components/ui/button";
-import { CheckRow, Field } from "../../components/ui/field";
+import { SaveBar } from "../../components/SaveBar";
+import { ServiceError } from "../../components/ServiceError";
+import { Field } from "../../components/ui/field";
 import { Input } from "../../components/ui/input";
-import { Stack } from "../../components/ui/stack";
-import { Switch } from "../../components/ui/switch";
-import { Hint, Prose } from "../../components/ui/text";
+import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { useSystem } from "../../context/SystemContext";
-import { formatShortDateTime } from "../../lib/format";
-import { OutputBlock } from "../../components/OutputBlock";
+import { certificateNote } from "../../lib/ingress";
+import { SwitchRow } from "../project/settings/parts";
+import styles from "../project/settings/Settings.module.scss";
 
-/** Where Nginx serves the console and GitHub sends its webhooks and registration callbacks. */
+type Draft = Pick<NginxAppConfig, "enabled" | "domain" | "useSsl">;
+
+/** Domains > This console: the hostname Stackport itself answers on. GitHub sends webhooks there too. */
 export function StackportAddress() {
-  const { system: data, refreshSystem: refresh, updateNginxAppConfig, certbotAction } = useSystem();
-  const confirm = useConfirm();
-  const nginx = data?.nginx;
-  const certbot = data?.certbot;
+  const { system, refreshSystem, updateNginxAppConfig } = useSystem();
+  const nginx = system?.nginx;
   const app = nginx?.layer?.app;
-
-  const [enabled, setEnabled] = useState(false);
-  const [domain, setDomain] = useState("");
-  const [useSsl, setUseSsl] = useState(true);
-  const [dirty, setDirty] = useState(false);
+  const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
-  const [saveResult, setSaveResult] = useState<{ ok: boolean; output: string } | null>(null);
-  const [certOp, setCertOp] = useState<"issue" | "renew" | "delete" | null>(null);
-  const [certResult, setCertResult] = useState<{ ok: boolean; output: string } | null>(null);
+  const [failure, setFailure] = useState("");
 
-  const changed = dirty && (!app || enabled !== app.enabled || domain !== app.domain || useSsl !== app.useSsl);
+  const value = draft ?? app;
+  const changed = !!draft && !!app && (draft.enabled !== app.enabled || draft.domain.trim() !== app.domain || draft.useSsl !== app.useSsl);
   useUnsavedChanges(changed);
+  useEffect(() => { if (!changed) setDraft(null); }, [changed]);
 
-  useEffect(() => {
-    if (changed || !app) return;
-    setEnabled(app.enabled);
-    setDomain(app.domain);
-    setUseSsl(app.useSsl);
-    setDirty(false);
-  }, [app, changed]);
+  if (!nginx) return <p className={styles.scope}>Loading…</p>;
+  if (!nginx.available || !app || !value) return <ServiceError service="Nginx" reason={nginx.reason} />;
+  const change = (part: Partial<Draft>) => setDraft({ enabled: value.enabled, domain: value.domain, useSsl: value.useSsl, ...part });
 
   async function save() {
+    if (!draft) return;
     setSaving(true);
-    setSaveResult(null);
+    setFailure("");
     try {
-      const final = await updateNginxAppConfig({ enabled, domain, allowHttp: !useSsl });
-      const saved = final?.meta?.["app"] as NginxAppConfig | undefined;
-      if (saved) {
-        setEnabled(saved.enabled);
-        setDomain(saved.domain);
-        setUseSsl(saved.useSsl);
-        setDirty(false);
-      }
-      setSaveResult({
-        ok: final?.ok ?? false,
-        output: [`hostname: ${saved?.domain || "none"}`, `port: ${saved?.port ?? "-"}`, `enabled: ${saved?.enabled ? "yes" : "no"}`, `https: ${saved?.useSsl ? "yes" : "no"}`, final?.log ?? ""].filter(Boolean).join("\n"),
-      });
-      refresh();
+      const final = await updateNginxAppConfig({ enabled: draft.enabled, domain: draft.domain.trim(), allowHttp: !draft.useSsl });
+      if (final?.ok) setDraft(null);
+      else setFailure(final?.log || "No output was kept.");
+      refreshSystem();
     } finally {
       setSaving(false);
     }
   }
 
-  async function runCert(op: "issue" | "renew" | "delete") {
-    if (!app?.domain) return;
-    if (op === "delete") {
-      const ok = await confirm({ title: `Delete the certificate for ${app.domain}?`, description: "Stackport stops serving HTTPS on this hostname until a new certificate is issued.", confirmLabel: "Delete", destructive: true });
-      if (!ok) return;
-    }
-    setCertOp(op);
-    setCertResult(null);
-    const final = await certbotAction(app.domain, op);
-    setCertResult(final ? { ok: final.ok ?? false, output: final.log } : { ok: false, output: "Certbot action failed" });
-    setCertOp(null);
-    refresh();
-  }
-
-  const certEntry = certbot?.entries?.find((entry) => entry.domain === app?.domain) ?? null;
-  const showCert = !!app?.enabled && !!app.domain && app.useSsl;
-
+  const note = certificateNote(app.useSsl, system?.certbot?.entries?.find(({ domain }) => domain === app.domain));
   return (
-    <div className="card mb-0!">
-      <div className="card-title"><Radio size={13} />Stackport's own address</div>
-      {!nginx?.available || !app ? (
-        <Hint>Nginx is not running, so this cannot be changed. See <Link to="/domains/hostnames">Domains</Link>.</Hint>
-      ) : (
-        <Stack gap={4}>
-          <Prose>Serve Stackport itself on a hostname, so you can open it by name and so GitHub can deliver webhooks to it.</Prose>
-          <CheckRow
-            control={<Switch checked={enabled} onCheckedChange={(value) => { setEnabled(value); setDirty(true); }} />}
-            title="Serve Stackport at a hostname"
-            hint={`Nginx forwards the hostname to this server's port ${app.port}. While this is on, projects cannot use that port.`}
-          />
-          <Field label="Hostname" htmlFor="stackport-hostname" hint="Create its DNS record yourself. Stackport does not check it." className="max-w-md">
-            <Input id="stackport-hostname" type="text" placeholder="stackport.example.com" value={domain} onChange={(event) => { setDomain(event.target.value); if (domain.trim().toLowerCase() === app.domain && event.target.value.trim().toLowerCase() !== app.domain) setUseSsl(true); setDirty(true); }} />
+    <section className={styles.section} style={{ maxWidth: 820 }} aria-labelledby="console-heading">
+      <header><h2 id="console-heading">This console's address</h2><p>Open Stackport by name instead of by IP address and port. GitHub needs it to tell Stackport about pushes.</p></header>
+      <div className={styles.card}>
+        <SwitchRow title="Answer on a hostname" hint={`The proxy sends it to port ${app.port}. Projects cannot use that port while this is on.`} checked={value.enabled} onChange={(enabled) => change({ enabled })} />
+        {(value.enabled || value.domain) && <>
+          <Field label="Hostname" htmlFor="stackport-hostname" hint="Its DNS record has to point at this server first.">
+            <Input id="stackport-hostname" type="text" autoCapitalize="none" spellCheck={false} placeholder="stackport.example.com" value={value.domain}
+              onChange={(event) => change({ domain: event.target.value, ...(event.target.value.trim().toLowerCase() !== app.domain && { useSsl: true }) })} />
           </Field>
-          <CheckRow
-            control={<Switch checked={!useSsl} onCheckedChange={(allowHttp) => { setUseSsl(!allowHttp); setDirty(true); }} />}
-            title="Allow non-secure HTTP"
-            hint="By default, Stackport obtains a certificate before switching to this address and redirects HTTP to HTTPS."
-          />
-          {showCert && (
-            <Stack gap={2}>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                <Badge variant="outline">{certEntry ? certEntry.status : "no certificate"}</Badge>
-                <span className="text-xs text-[var(--dim)]">{certEntry?.expiresAt ? `Ends ${formatShortDateTime(certEntry.expiresAt)}` : "Not issued yet"}</span>
-                <div className="flex gap-1.5">
-                  <Button type="button" size="xs" variant={certEntry?.hasCertificate ? "outline" : "default"} disabled={certOp !== null || !!certEntry?.hasCertificate || !certbot?.emailConfigured}
-                    title={certbot?.emailConfigured ? undefined : "Set an account email in Domains > Hostnames first"} onClick={() => void runCert("issue")}>
-                    {certOp === "issue" ? <Loader size={12} className="spin" /> : <KeyRound size={12} />} Issue certificate
-                  </Button>
-                  <Button type="button" size="xs" variant="outline" disabled={certOp !== null || !certEntry?.hasCertificate} onClick={() => void runCert("renew")}>
-                    {certOp === "renew" ? <Loader size={12} className="spin" /> : <RotateCw size={12} />} Renew
-                  </Button>
-                  <Button type="button" size="icon-xs" variant="ghost" disabled={certOp !== null || !certEntry?.hasCertificate} title="Delete the certificate" aria-label="Delete the certificate" onClick={() => void runCert("delete")}>
-                    {certOp === "delete" ? <Loader size={12} className="spin" /> : <Trash2 size={12} />}
-                  </Button>
-                </div>
-              </div>
-              {certResult && <OutputBlock output={certResult.output} ok={certResult.ok} onDismiss={() => setCertResult(null)} />}
-            </Stack>
-          )}
-          <div>
-            <Button type="button" disabled={saving || !changed || (enabled && !domain.trim())} onClick={() => void save()}>
-              {saving ? <Loader size={14} className="spin" /> : <Save size={14} />} Save
-            </Button>
-          </div>
-          {saveResult && <OutputBlock output={saveResult.output} ok={saveResult.ok} onDismiss={() => setSaveResult(null)} />}
-        </Stack>
-      )}
-    </div>
+          <SwitchRow title="Require HTTPS" hint="Stackport gets a certificate before it moves to a new hostname, and sends plain HTTP to HTTPS." checked={value.useSsl} onChange={(useSsl) => change({ useSsl })} />
+        </>}
+        {app.enabled && app.domain && !changed && <p className={styles.scope}>
+          Now at <a className="ext-link mono" href={`${app.useSsl ? "https" : "http"}://${app.domain}`}>{app.domain}</a>. {note.text}. <Link className="ext-link" to={`/domains/hostnames?q=${encodeURIComponent(app.domain)}`}>Certificate</Link>
+        </p>}
+      </div>
+      {failure && <div role="alert"><p className="text-destructive">The address was not changed. Usually the DNS record does not point at this server yet.</p>
+        <details><summary className="cursor-pointer text-sm">Details</summary><pre className="output-block">{failure}</pre></details></div>}
+      <SaveBar shown={changed} saving={saving} disabled={value.enabled && !value.domain.trim()} onSave={() => void save()} onDiscard={() => { setDraft(null); setFailure(""); }} />
+    </section>
   );
 }
