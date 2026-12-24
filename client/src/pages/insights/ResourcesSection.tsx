@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, ChevronUp, Cpu, Layers, List, Server, XCircle } from "lucide-react";
 import { AreaChart, Area, LineChart, Line, CartesianGrid, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer } from "recharts";
 import type { ProjectResourceSummaryItem, ResourceMetric } from "../../api/types";
-import { CHART_GRID_COLOR, CHART_TICK, RESOURCE_CHART_MARGIN, formatChartTick, formatMemory, formatPercentTick } from "../../lib/charts";
+import { busiestSeries, CHART_GRID_COLOR, CHART_TICK, RESOURCE_CHART_MARGIN, formatChartTick, formatMemory, formatPercentTick } from "../../lib/charts";
 import { cn } from "../../lib/utils";
 import { AppSelect } from "../../components/AppSelect";
 import { ProjectResourceCharts } from "../../components/ProjectResourceCharts";
@@ -21,6 +21,9 @@ const METRIC_OPTIONS: Array<{ value: ResourceMetric; label: string }> = [
   { value: "net", label: "Network" },
   { value: "disk", label: "Disk" },
 ];
+
+/** Lines in the usage chart. The table below it lists every project. */
+const CHARTED_PROJECTS = 5;
 
 type SortColumn = "cpu" | "memory" | "net" | "disk";
 
@@ -73,7 +76,8 @@ export default function ResourcesSection() {
     return sort.dir === "desc" ? sorted.reverse() : sorted;
   }, [summary.data, isScoped, projectIds, sort]);
 
-  const series = timeseries.data?.series ?? [];
+  const allSeries = timeseries.data?.series ?? [];
+  const series = useMemo(() => busiestSeries(timeseries.data?.series ?? [], CHARTED_PROJECTS), [timeseries.data]);
   const chartRows = useMemo(() => {
     const ts = timeseries.data;
     if (!ts) return [];
@@ -122,7 +126,7 @@ export default function ResourcesSection() {
       <Panel
         title="Usage by project"
         icon={Layers}
-        meta={`last ${windowLabel}${timeseries.data?.granularity === "day" ? " · daily" : ""}`}
+        meta={`last ${windowLabel}${timeseries.data?.granularity === "day" ? " · daily" : ""}${allSeries.length > series.length ? ` · busiest ${series.length} of ${allSeries.length}` : ""}`}
         actions={<AppSelect value={metric} onValueChange={(v) => setMetric(v as ResourceMetric)} options={METRIC_OPTIONS} triggerClassName={styles.metricSelect} size="sm" />}
       >
         <ChartState loading={timeseries.loading} empty={!series.some((item) => item.values.some((value) => value !== null))} emptyText="No samples for this metric in the selected projects and period." height={260}>

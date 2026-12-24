@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { GitBranch, Loader, RefreshCw, Save } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -38,6 +39,7 @@ export default function DeployTriggersSection() {
     draft.enabled !== saved.enabled || draft.credentialId !== saved.credentialId ||
     draft.pollIntervalS !== saved.pollIntervalS || draft.webhookSafetyCheck !== saved.webhookSafetyCheck
   );
+  useUnsavedChanges(changed);
 
   async function save() {
     if (!draft || !changed || working) return;

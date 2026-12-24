@@ -27,7 +27,7 @@ import { projectNeedsAttention } from "../lib/homeStatus";
 import { notify } from "../lib/notify";
 import { cn } from "../lib/utils";
 import { useDeployWithPreview } from "../components/RevisionPreview";
-import { aggregateStatus } from "../lib/projectStatus";
+import { projectStatus } from "../lib/projectStatus";
 import { toInventoryItem, type ProjectInventoryItem } from "../lib/projectInventory";
 import { FirstRun } from "./projects/FirstRun";
 import { ProjectInventoryRow } from "./projects/ProjectInventoryRow";
@@ -56,11 +56,11 @@ export default function Projects() {
     filters,
   }), [authorizedInventory, scopeIds, filters, groupBy]);
   const visibleProjects = organization.items.map(({ project }) => project);
-  // A project's signal is its worst instance: one unhealthy instance means the project needs attention.
+  // The state is the primary instance's, but one unhealthy instance still means the project needs attention.
   const signals = useMemo(() => new Map(projects.map((project) => {
     const observed = project.instances.flatMap((instance) => telemetry.projects.get(instance.id) ?? []);
     return [project.id, {
-      state: observed.length < project.instances.length ? "unknown" as const : aggregateStatus(observed.map((item) => item.displayState)),
+      state: projectStatus(project.instances, (id) => telemetry.projects.get(id)?.displayState),
       needsAttention: observed.some(projectNeedsAttention),
     }] as const;
   })), [projects, telemetry.projects]);

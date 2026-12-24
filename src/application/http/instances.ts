@@ -1294,7 +1294,7 @@ router.get("/:id/branches", requireAuth, async (req: Request<{ id: string }>, re
     res.json({ branches, desiredBranch, fetchedAt: fetchedRow?.branches_fetched_at ?? null });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    res.status(502).json({ error: `GitHub API error: ${msg}` });
+    res.status(502).json({ error: msg });
   }
 });
 

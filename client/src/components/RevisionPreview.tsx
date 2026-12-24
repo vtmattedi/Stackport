@@ -110,13 +110,13 @@ export function RevisionPreview({ queryKey, load, direction }: {
 
 /** Deploy with the preview confirmation: used by the project page and the command
  *  palette. Resolves once the deploy has started, or was cancelled. */
-export function useDeployWithPreview(): (project: Pick<Instance, "id" | "sourceType" | "desiredBranch">, branch?: string) => Promise<void> {
+export function useDeployWithPreview(): (project: Pick<Instance, "id" | "name" | "sourceType" | "desiredBranch">, branch?: string) => Promise<void> {
   const confirm = useConfirm();
   const { startProjectAction } = useSystemActions();
   return useCallback(async (project, branch) => {
     if (project.sourceType === "upload") {
       const ok = await confirm({
-        title: "Deploy uploaded files?",
+        title: `Deploy ${project.name}?`,
         description: "Builds from the files already on this host and starts or updates the project's containers.",
         confirmLabel: "Deploy",
       });
@@ -124,8 +124,8 @@ export function useDeployWithPreview(): (project: Pick<Instance, "id" | "sourceT
       return;
     }
     const ok = await confirm({
-      title: `Deploy ${branch ?? project.desiredBranch ?? "the branch"}?`,
-      description: "Fetches the latest code on this branch, rebuilds images, and starts or updates the project's containers.",
+      title: `Deploy ${project.name}?`,
+      description: `Fetches the latest code on ${branch || project.desiredBranch || "its branch"}, rebuilds images, and starts or updates the project's containers.`,
       confirmLabel: "Deploy",
       body: (
         <RevisionPreview

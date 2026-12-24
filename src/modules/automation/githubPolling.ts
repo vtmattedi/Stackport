@@ -73,6 +73,26 @@ export async function githubApiGet(path: string, token: string | null): Promise<
   return (await httpGet(`https://api.github.com${path}`, token, false)).body;
 }
 
+/** What an operator reads when GitHub refuses a request. Never the raw response body, which is JSON or an HTML page. */
+export function githubErrorMessage(status: number, body: string, context: { authenticated: boolean; rateLimited: boolean; resetsAt: string | null }): string {
+  if (context.rateLimited) {
+    return `GitHub's request limit is used up (${status}).${context.resetsAt ? ` It resets at ${context.resetsAt}.` : ""}` +
+      (context.authenticated ? "" : " A GitHub token raises the limit from 60 to 5000 requests an hour.");
+  }
+  if (status === 401) return "GitHub rejected the token (401). It may have expired or been revoked.";
+  if (status === 404) {
+    return context.authenticated
+      ? "GitHub could not find this repository, branch or commit, or the token has no access to it (404)."
+      : "GitHub could not find this repository, branch or commit (404). A private repository needs a GitHub token.";
+  }
+  let message = "";
+  try {
+    const parsed = JSON.parse(body) as { message?: unknown } | null;
+    if (typeof parsed?.message === "string") message = parsed.message.slice(0, 200);
+  } catch { /* Not JSON: the status says enough. */ }
+  return `GitHub returned an error (${status})${message ? `: ${message}` : "."}`;
+}
+
 function httpGet(url: string, token: string | null, useCache = true): Promise<GitHubResponse> {
   return new Promise((resolve, reject) => {
     const headers: Record<string, string> = {
@@ -104,12 +124,8 @@ function httpGet(url: string, token: string | null, useCache = true): Promise<Gi
           if (res.statusCode && res.statusCode >= 400) {
             const resetHeader = res.headers["x-ratelimit-reset"];
             const rateLimited = (res.statusCode === 403 || res.statusCode === 429) && rateRemaining === 0;
-            const hint = rateLimited
-              ? ` (rate limit exhausted${typeof resetHeader === "string" ? `, resets at ${new Date(Number(resetHeader) * 1000).toISOString()}` : ""}${token ? "" : " — configure a GitHub token to raise the limit from 60/h to 5000/h"})`
-              : res.statusCode === 404 && !token
-                ? " (repo not found — private repos need a GitHub token)"
-                : "";
-            reject(new Error(`GitHub API ${res.statusCode}${hint}: ${body.slice(0, 200)}`));
+            const resetsAt = typeof resetHeader === "string" ? new Date(Number(resetHeader) * 1000).toISOString() : null;
+            reject(new Error(githubErrorMessage(res.statusCode, body, { authenticated: !!token, rateLimited, resetsAt })));
             return;
           }
           const parsed = JSON.parse(body) as unknown;

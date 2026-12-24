@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useUnsavedChanges } from "../../components/UnsavedChanges";
 import { Bell, Loader, RefreshCw, Save, Send, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api } from "../../api/client";
@@ -113,6 +114,7 @@ export default function BrowserPushSection({ active, onDelivery }: { active: boo
   const thisBrowser = browsers.find((browser) => browser.id === currentId);
   const registered = !!thisBrowser && browserState.registered;
   const changed = JSON.stringify(draft) !== JSON.stringify(saved);
+  useUnsavedChanges(changed);
   const identityError = status?.identityError ?? saved?.identityError;
   const testBlocked = !saved?.enabled || changed || !!identityError;
   const enrollmentBlocked = testBlocked || browserState.removalPending || permission === "unsupported" || permission === "denied";

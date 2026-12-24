@@ -11,7 +11,7 @@ import { useSocket } from "../context/SocketContext";
 import { useSystem } from "../context/SystemContext";
 import { cn } from "../lib/utils";
 import { HOST_SECTIONS } from "../lib/hostSections";
-import { aggregateStatus, projectStatusLabel, type ProjectStatusKind } from "../lib/projectStatus";
+import { projectStatus, projectStatusLabel, type ProjectStatusKind } from "../lib/projectStatus";
 import { useLocalTelemetry } from "../hooks/useLocalTelemetry";
 import { StackPortBrand } from "../logo/StackPortBrand";
 import styles from "./Nav.module.scss";
@@ -103,7 +103,7 @@ function ProjectsSubmenu({ projects }: { projects: ProjectView[] | null }) {
   const telemetry = useLocalTelemetry();
   const groups = [...new Set((projects ?? []).map(project => project.groupName).filter((name): name is string => !!name))].sort((a, b) => a.localeCompare(b));
   const renderProject = (project: ProjectView) => {
-    const status = aggregateStatus(project.instances.map((instance) => telemetry.projects.get(instance.id)?.displayState ?? "unknown"));
+    const status = projectStatus(project.instances, (id) => telemetry.projects.get(id)?.displayState);
     return (
       <Link key={project.id} to={`/projects/${project.id}`} className={styles.submenuItem}>
         <span
@@ -169,7 +169,7 @@ export default function Nav() {
     return localStorage.getItem("sidebar-expanded") === "true";
   });
 
-  const projectsActive = location.pathname.startsWith("/projects");
+  const projectsActive = /^\/(projects|instances)(\/|$)/.test(location.pathname);
   const systemActive = location.pathname.startsWith("/host");
 
   useEffect(() => {
@@ -339,7 +339,7 @@ export default function Nav() {
     {/* Phones: the sidebar becomes a bottom bar with the busiest pages and a More menu. */}
     <nav className={styles.mobileBar} aria-label="Main">
       <NavLink to="/home" className={mobileLink}><LayoutDashboard size={18} /><span>Home</span></NavLink>
-      <NavLink to="/projects" className={mobileLink}><FolderDot size={18} /><span>Projects</span></NavLink>
+      <Link to="/projects" className={mobileLink({ isActive: projectsActive })} aria-current={projectsActive ? "page" : undefined}><FolderDot size={18} /><span>Projects</span></Link>
       <NavLink to="/host" className={mobileLink}><Cpu size={18} /><span>Host</span></NavLink>
       <NavLink to="/insights" className={mobileLink}><BarChart2 size={18} /><span>Insights</span></NavLink>
       <Popover open={moreOpen} onOpenChange={setMoreOpen}>

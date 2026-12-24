@@ -49,11 +49,12 @@ export function projectStatusLabel(status: ProjectStatusKind): string {
   }
 }
 
-const STATUS_SEVERITY: ProjectStatusKind[] = ["down", "problem", "not-deployed", "unknown", "ready"];
-
-/** What a project shows when it has several instances: the worst state among its running ones, or paused when every instance is paused. */
-export function aggregateStatus(statuses: ProjectStatusKind[]): ProjectStatusKind {
-  const running: ProjectStatusKind[] = statuses.filter((status) => status !== "paused");
-  if (running.length === 0) return statuses.length ? "paused" : "unknown";
-  return STATUS_SEVERITY.find((status) => running.includes(status)) ?? "unknown";
+/** What a project shows when it has several instances: the state of its primary one. The others are shown beside it,
+ *  so a preview that was never deployed does not make a live project look undeployed. */
+export function projectStatus(
+  instances: Pick<Instance, "id" | "isPrimary">[],
+  statusOf: (instanceId: number) => ProjectStatusKind | undefined,
+): ProjectStatusKind {
+  const primary = instances.find((instance) => instance.isPrimary) ?? instances[0];
+  return (primary && statusOf(primary.id)) ?? "unknown";
 }

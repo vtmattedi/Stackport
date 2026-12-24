@@ -403,6 +403,7 @@ textarea {
   border-radius: var(--radius);
   font-size: 13px;
   margin-bottom: 14px;
+  overflow-wrap: anywhere;
 }
 
 .alert-error  { background: rgba(248,81,73,.1); color: var(--danger); border: 1px solid rgba(248,81,73,.25); }
@@ -1119,8 +1120,13 @@ tr:last-child td { border-bottom: none; }
   place-items: center;
   width: 34px;
   height: 34px;
-  border: 1px solid rgba(248, 81, 73, 0.32);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
+  color: var(--dim);
+}
+
+.confirm-icon-danger {
+  border-color: rgba(248, 81, 73, 0.32);
   color: var(--danger);
   background: rgba(248, 81, 73, 0.1);
 }

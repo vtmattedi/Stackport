@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useDiscardUnsavedChanges, useUnsavedChanges } from "../components/UnsavedChanges";
 import { ArrowLeft, FolderDot, GitBranch, Loader, Plus, Save, Settings2, Trash2 } from "lucide-react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api/client";
@@ -145,6 +146,7 @@ function ProjectSettings({ project }: { project: ProjectView }) {
   const navigate = useNavigate();
   const confirm = useConfirm();
   const { refreshProjects } = useSystemActions();
+  const discardUnsaved = useDiscardUnsavedChanges();
   const allProjects = useSystemSelector((snap) => snap.projects);
   const [credentials, setCredentials] = useState<Credential[]>([]);
   const [name, setName] = useState(project.name);
@@ -163,6 +165,7 @@ function ProjectSettings({ project }: { project: ProjectView }) {
   const organization = organizationPatch(project, group, labels);
   const organizationChanged = Object.keys(organization).length > 0;
   const sourceChanged = github && (repo.trim() !== (project.githubRepo ?? "") || tokenId !== project.githubCredentialId);
+  useUnsavedChanges(nameChanged || organizationChanged || sourceChanged);
 
   async function save(section: "name" | "organization" | "source", change: Parameters<typeof api.updateProject>[1]) {
     setSaving(section);
@@ -191,6 +194,7 @@ function ProjectSettings({ project }: { project: ProjectView }) {
     try {
       await api.deleteProject(project.id);
       notify.success(`${project.name} deleted.`);
+      discardUnsaved();
       navigate("/projects");
     } catch (err) {
       notify.error(err, `Failed to delete ${project.name}`);

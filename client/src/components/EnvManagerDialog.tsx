@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useUnsavedChanges } from "./UnsavedChanges";
 import { useQueryClient, useQuery } from "@tanstack/react-query";
 import { ClipboardPaste, Copy, Eye, EyeOff, FileText, Loader, Plus, Save, Search, Trash2, Upload, WandSparkles, X } from "lucide-react";
 import type { EnvVariable, ProjectEnvFile } from "../api/types";
@@ -128,6 +129,7 @@ export function EnvManagerDialog({ projectId, projectName, envFiles, onEnvFilesC
   const envDraftChanged = selectedEnvFile
     ? envPath !== selectedEnvFile.relativePath || JSON.stringify(envVariables) !== JSON.stringify(editableVariables(selectedEnvFile))
     : envPath !== draftPath || filledEnvVariables.length > 0;
+  useUnsavedChanges(envDraftChanged);
 
   const normalizedSearch = search.trim().toLowerCase();
   const searchMatches = useMemo(() => {

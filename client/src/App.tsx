@@ -1,12 +1,13 @@
 import { CommandPalette } from "./components/CommandPalette";
 import { lazy, Suspense } from "react";
-import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation, useParams } from "react-router-dom";
+import { createBrowserRouter, RouterProvider, Routes, Route, Navigate, Outlet, useLocation, useParams } from "react-router-dom";
 import { Loader } from "lucide-react";
 import { isAuthenticated } from "./api/client";
 import Nav from "./components/Nav";
 import Login from "./pages/Login";
 import { Toaster } from "./components/ui/sonner";
 import { ConfirmProvider } from "./components/ConfirmDialog";
+import { UnsavedChangesProvider } from "./components/UnsavedChanges";
 import { GlobalRealtime } from "./components/GlobalRealtime";
 import { GlobalActionToasts } from "./components/GlobalActionToasts";
 import { BrowserPushRecoveryNotice } from "./components/BrowserPushRecoveryNotice";
@@ -87,10 +88,10 @@ function PrivateLayout() {
   );
 }
 
-export default function App() {
+function AppRoutes() {
   return (
-    <BrowserRouter>
-      <ConfirmProvider>
+    <ConfirmProvider>
+      <UnsavedChangesProvider>
         <Routes>
           <Route path="/" element={<Login />} />
           <Route element={<PrivateLayout />}>
@@ -153,7 +154,14 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         <Toaster position="top-right" />
-      </ConfirmProvider>
-    </BrowserRouter>
+      </UnsavedChangesProvider>
+    </ConfirmProvider>
   );
+}
+
+// useBlocker, which guards unsaved forms, only works in a data router.
+const router = createBrowserRouter([{ path: "*", element: <AppRoutes /> }]);
+
+export default function App() {
+  return <RouterProvider router={router} />;
 }

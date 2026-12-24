@@ -9,7 +9,7 @@ import { TimeAgo } from "../../components/TimeAgo";
 import { ProjectOrganizationMeta } from "../../components/ProjectOrganizationMeta";
 import type { HomeProject } from "../../lib/homeStatus";
 import type { GroupBy } from "../../lib/projectOrganization";
-import { aggregateStatus, explainProjectStatus, projectStatusLabel, type ProjectStatusKind } from "../../lib/projectStatus";
+import { projectStatus, explainProjectStatus, projectStatusLabel, type ProjectStatusKind } from "../../lib/projectStatus";
 import { cn } from "../../lib/utils";
 import styles from "../Projects.module.scss";
 
@@ -59,8 +59,7 @@ export function ProjectInventoryRow({ project: item, observed, groupBy, githubCr
   selection?: { checked: boolean; onChange: (value: boolean) => void };
 }) {
   const p = item.primary;
-  const statuses = item.instances.map((instance) => observed.get(instance.id)?.displayState ?? "unknown");
-  const pStatus = aggregateStatus(statuses);
+  const pStatus = projectStatus(item.instances, (id) => observed.get(id)?.displayState);
   const primaryObserved = p ? observed.get(p.id) : undefined;
   const pStatusReason = item.instances.length > 1
     ? `${item.instances.length} instances. ${item.instances.map((instance) => `${instance.instanceName}: ${projectStatusLabel(observed.get(instance.id)?.displayState ?? "unknown")}`).join(" · ")}`
@@ -111,11 +110,14 @@ export function ProjectInventoryRow({ project: item, observed, groupBy, githubCr
             </span>
             <ProjectOrganizationMeta group={item.groupName} classification={item.classification} groupBy={groupBy} />
             {item.secondary.length > 0 && <span className={styles.subLine}>
-              {item.secondary.map((instance) => (
-                <Link key={instance.id} className="ext-link" to={`/instances/${instance.id}`} title={`${projectStatusLabel(observed.get(instance.id)?.displayState ?? "unknown")}${instance.desiredBranch ? ` · ${instance.desiredBranch}` : ""}`}>
-                  {instance.instanceName}{instance.paused ? " (paused)" : ""}
-                </Link>
-              ))}
+              {item.secondary.map((instance) => {
+                const status = observed.get(instance.id)?.displayState ?? (instance.paused ? "paused" : "unknown");
+                return (
+                  <Link key={instance.id} className="ext-link" to={`/instances/${instance.id}`} title={`${projectStatusLabel(status)}${instance.desiredBranch ? ` · ${instance.desiredBranch}` : ""}`}>
+                    {instance.instanceName}{status === "ready" ? "" : ` (${projectStatusLabel(status).toLowerCase()})`}
+                  </Link>
+                );
+              })}
             </span>}
           </div>
         </div>
