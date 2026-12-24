@@ -51,7 +51,7 @@ import type {
   HardeningDefaults,
   ProjectEnforcement,
   NetworkHeadroom,
-  NetworkOverview,
+  NetworkOverview, Topology,
   NetworkRemoval,
   PowerPreflight,
   PowerState,
@@ -654,6 +654,7 @@ export const api = {
   getProjectIngressHealth: (projectId: number) => request<IngressHealth>(`/instances/${projectId}/ingress-health`),
   getNetworkHeadroom: () => request<NetworkHeadroom>("/system/network-headroom"),
   getNetworks: () => request<NetworkOverview>("/system/networks"),
+  getTopology: () => request<Topology>("/system/topology"),
   removeNetworks: (names: string[], expectedNetworkIds?: string[]) =>
     request<{ results: NetworkRemoval[] }>("/system/networks/remove", { method: "POST", body: JSON.stringify({ names, expectedNetworkIds }) }),
   getPower: () => request<{ state: PowerState; preflight: PowerPreflight }>("/system/power"),

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { AlertCircle, Loader, Network, RefreshCw, Trash2 } from "lucide-react";
@@ -16,6 +16,19 @@ import { SubShellSectionHeader } from "../../components/SubShell";
 import { useConfirm } from "../../components/ConfirmDialog";
 import { notify } from "../../lib/notify";
 import styles from "./NetworksSection.module.scss";
+
+/** Loaded when the map is shown: the graph library is not part of the list view. */
+const NetworkMap = lazy(() => import("./networkMap/NetworkMap"));
+
+type View = "map" | "list";
+const VIEW_KEY = "stackport.networks.view";
+
+/** The last view chosen on this browser; a narrow screen starts on the list. */
+function initialView(): View {
+  const stored = window.localStorage.getItem(VIEW_KEY);
+  if (stored === "map" || stored === "list") return stored;
+  return window.matchMedia("(max-width: 760px)").matches ? "list" : "map";
+}
 
 const KIND_LABEL: Record<NetworkOwnerKind, string> = {
   docker: "Docker",
@@ -65,8 +78,31 @@ function summarizePools(pools: { base: string; size: number }[]): string[] {
   return lines;
 }
 
-/** Address capacity and Docker networks on this host. */
+/** The host's network as a map, or as the inventory of Docker networks. */
 export function NetworksSection() {
+  const [view, setView] = useState<View>(initialView);
+  const toggle = (
+    <div role="group" aria-label="View" className="flex gap-1">
+      {(["map", "list"] as const).map((value) => (
+        <Button key={value} type="button" size="xs" variant={view === value ? "default" : "outline"} aria-pressed={view === value}
+          onClick={() => { window.localStorage.setItem(VIEW_KEY, value); setView(value); }}>
+          {value === "map" ? "Map" : "List"}
+        </Button>
+      ))}
+    </div>
+  );
+
+  if (view === "list") return <NetworkList toggle={toggle} />;
+  return (
+    <>
+      <SubShellSectionHeader title="Networks" icon={Network} description="What is connected to what on this host, and every way in from outside." actions={toggle} />
+      <Suspense fallback={<Loader size={14} className="spin" />}><NetworkMap /></Suspense>
+    </>
+  );
+}
+
+/** Address capacity and Docker networks on this host. */
+function NetworkList({ toggle }: { toggle: React.ReactNode }) {
   const { data, error, isFetching, refetch } = useQuery({
     queryKey: ["system", "networks"],
     queryFn: () => api.getNetworks(),
@@ -86,10 +122,13 @@ export function NetworksSection() {
       icon={Network}
       description="Docker's networks on this host, who owns each, and how much of Docker's address pool each takes."
       actions={(
-        <Button type="button" variant="outline" size="xs" onClick={() => void refetch()} disabled={isFetching}>
-          <RefreshCw size={13} className={isFetching ? "spin" : undefined} />
-          Refresh
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {toggle}
+          <Button type="button" variant="outline" size="xs" onClick={() => void refetch()} disabled={isFetching}>
+            <RefreshCw size={13} className={isFetching ? "spin" : undefined} />
+            Refresh
+          </Button>
+        </div>
       )}
     />
   );

@@ -93,13 +93,15 @@ async function seed(): Promise<void> {
   ];
   // UI_HARNESS_PROJECTS=none leaves the list empty, which is what a fresh server shows.
   for (const input of process.env["UI_HARNESS_PROJECTS"] === "none" ? [] : projects) {
-    const project = createProject({ ...input, sourceType: "upload" });
+    const { instance } = createProject({ ...input, sourceType: "upload" });
     try {
-      reserveHostnameForProject(project.id, project.name);
+      reserveHostnameForProject(instance.id, input.name);
       // A route (service and port) is what makes a hostname count as published, which is what Nginx and Certbot list.
-      for (const domain of listProjectDomains(project.id)) setProjectDomainRoute(project.id, domain.id, "web", 3000);
+      for (const domain of listProjectDomains(instance.id)) setProjectDomainRoute(instance.id, domain.id, input.name === "shop-api" ? "api" : input.name === "blog" ? "blog" : "web", 3000);
     } catch { /* the page shows what it can */ }
   }
+  // One public TCP forward, so the network map has a port to mark.
+  if (process.env["UI_HARNESS_PROJECTS"] !== "none") (await import("../../src/modules/ingress/tcp")).insertTcpExposure(1, 5432, "db", 5432);
   createApiToken({ name: "laptop Claude Code", expiresInDays: 90, scope: "read" });
   createApiToken({ name: "ci deploy (production only)", expiresInDays: 30, scope: "write", projectGroup: "production" });
   createApiToken({ name: "old token", expiresInDays: null, scope: "write" });

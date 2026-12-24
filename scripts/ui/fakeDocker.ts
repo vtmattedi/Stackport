@@ -26,6 +26,7 @@ const CONTAINERS: FakeContainer[] = [
   { id: "e5f6a1b2c3d4", name: "2-shop-api-api-1", image: "shop-api", state: "running", status: "Up 2 days", ports: "127.0.0.1:8102->8080/tcp", project: "2-shop-api", service: "api", cpu: "0.8%", mem: "120MiB / 3.8GiB", memPct: "3.1%" },
   { id: "f6a1b2c3d4e5", name: "3-shop-staging-web-1", image: "shop-web", state: "exited", status: "Exited (0) 4 days ago", ports: "", project: "3-shop-staging", service: "web", cpu: "--", mem: "--", memPct: "--" },
   { id: "0a1b2c3d4e5f", name: "4-blog-blog-1", image: "ghost:5-alpine", state: "running", status: "Up 6 hours", ports: "127.0.0.1:8103->2368/tcp", project: "4-blog", service: "blog", cpu: "0.2%", mem: "210MiB / 3.8GiB", memPct: "5.4%" },
+  { id: "2c3d4e5f6a1b", name: "stackport-tcp-1", image: "alpine/socat:1.8.0.3", state: "running", status: "Up 2 days", ports: "0.0.0.0:5432->7000/tcp", project: null, service: "", cpu: "0.0%", mem: "4MiB / 3.8GiB", memPct: "0.1%" },
   { id: "1b2c3d4e5f6a", name: "watchtower", image: "containrrr/watchtower", state: "running", status: "Up 9 days", ports: "", project: null, service: "", cpu: "0.0%", mem: "8MiB / 3.8GiB", memPct: "0.2%" },
 ];
 
@@ -46,12 +47,26 @@ const NETWORKS: FakeNetwork[] = [
   { id: "n2".padEnd(64, "0"), name: "host", driver: "host", subnet: null, project: null, attached: [] },
   { id: "n3".padEnd(64, "0"), name: "none", driver: "null", subnet: null, project: null, attached: [] },
   { id: "n4".padEnd(64, "0"), name: "stackport_default", driver: "bridge", subnet: "172.18.0.0/16", project: "stackport", attached: ["stackport", "stackport-nginx"] },
+  { id: "n10".padEnd(64, "0"), name: "stackport-proxy", driver: "bridge", subnet: "172.30.0.0/16", project: null, attached: ["stackport-nginx", "1-shop-web-1", "2-shop-api-api-1", "4-blog-blog-1"] },
   { id: "n5".padEnd(64, "0"), name: "1-shop_default", driver: "bridge", subnet: "172.19.0.0/16", project: "1-shop", attached: ["1-shop-web-1", "1-shop-db-1"] },
   { id: "n6".padEnd(64, "0"), name: "2-shop-api_default", driver: "bridge", subnet: "172.20.0.0/16", project: "2-shop-api", attached: ["2-shop-api-api-1"] },
   { id: "n7".padEnd(64, "0"), name: "3-shop-staging_default", driver: "bridge", subnet: "172.21.0.0/16", project: "3-shop-staging", attached: [] },
   { id: "n8".padEnd(64, "0"), name: "4-blog_default", driver: "bridge", subnet: "172.22.0.0/16", project: "4-blog", attached: ["4-blog-blog-1"] },
   { id: "n9".padEnd(64, "0"), name: "old-experiment_default", driver: "bridge", subnet: "172.23.0.0/16", project: "old-experiment", attached: [] },
 ];
+
+/** A container as `docker inspect` reports it, from the same fixtures. */
+function inspected(c: FakeContainer): unknown {
+  const on = NETWORKS.filter((n) => n.attached.includes(c.name));
+  const ports: Record<string, { HostIp: string; HostPort: string }[]> = {};
+  for (const [, ip, from, to] of c.ports.matchAll(/([\d.]+):(\d+)->(\d+)/g)) ports[`${to}/tcp`] = [{ HostIp: ip!, HostPort: from! }];
+  return {
+    Id: c.id, Name: `/${c.name}`, Image: c.image, State: c.state, Health: c.status.includes("healthy") ? "healthy" : null,
+    Compose: c.project ?? "", Service: c.service, Managed: c.name.startsWith("stackport-tcp-") ? "tcp-exposure" : "", NetworkMode: "bridge",
+    Networks: Object.fromEntries(on.map((n) => [n.name, { IPAddress: n.subnet!.replace("0.0/16", `0.${n.attached.indexOf(c.name) + 2}`), Aliases: [c.service].filter(Boolean) }])),
+    Ports: c.state === "running" ? ports : {}, Exposed: {},
+  };
+}
 
 const ndjson = (rows: unknown[]): string => rows.map((row) => JSON.stringify(row)).join("\n");
 
@@ -69,6 +84,9 @@ function answer(cmd: string, args: string[]): Answer | null {
 
   const [a, b] = args;
   if (a === "version") return { out: JSON.stringify({ Client: { Version: "27.3.1" }, Server: { Version: "27.3.1" } }) };
+  // The network map: ids first, then one JSON line per container with the fields it asks for.
+  if (a === "ps" && args.includes("--quiet")) return { out: CONTAINERS.map((c) => c.id).join("\n") };
+  if (a === "inspect" && args.includes("--type")) return { out: ndjson(CONTAINERS.filter((c) => args.includes(c.id)).map(inspected)) };
   if (a === "ps") {
     return {
       out: ndjson(CONTAINERS.map((c) => ({ ID: c.id, Names: c.name, Image: c.image, State: c.state, Status: c.status, Ports: c.ports, Labels: c.project ? label(c.project, c.service) : "" }))),
