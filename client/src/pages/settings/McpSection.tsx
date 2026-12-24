@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import LiveStatusSection from "./LiveStatusSection";
 import { Link, useSearchParams } from "react-router-dom";
 import { KeyRound, Loader, Plus, Search, Unplug, Wrench } from "lucide-react";
 import { AppSelect } from "../../components/AppSelect";
@@ -37,13 +38,14 @@ const VIEWS = [
   { value: "connect", label: "Connect a client" },
   { value: "access", label: "Manage access" },
   { value: "tools", label: "Tool reference" },
+  { value: "live", label: "Live status" },
 ] as const;
 
 function mcpHref(view: typeof VIEWS[number]["value"], client: McpClient): string {
   const params = new URLSearchParams();
   if (view !== "connect") params.set("view", view);
   if (client === "codex") params.set("client", client);
-  return params.size ? `/settings/mcp?${params}` : "/settings/mcp";
+  return params.size ? `/settings/api?${params}` : "/settings/api";
 }
 
 function sameGroups(a: (string | null)[], b: (string | null)[]): boolean {
@@ -330,7 +332,7 @@ function McpAccess({ client }: { client: McpClient }) {
                   hint="List records in DNS-enabled domains through the API or MCP." />
                 <CheckRow control={<Switch checked={dnsWrite} onCheckedChange={setDnsWrite} />} title="Allow DNS writes"
                   hint="Request record changes for a Stackport administrator to review and apply." />
-                <Hint>Review each request in <Link className="ext-link" to="/settings/domains?domainTab=dns">DNS approvals</Link>.</Hint>
+                <Hint>Review each request in <Link className="ext-link" to="/domains/dns">DNS approvals</Link>.</Hint>
               </>}
             </fieldset>
             <Button type="submit" disabled={creating || !!created || !name.trim()}>
@@ -363,7 +365,7 @@ export default function McpSection() {
 
   return (
     <Stack gap={4}>
-      <nav className="form-actions" aria-label="MCP views">
+      <nav className="form-actions" aria-label="API views">
         {VIEWS.map(({ value, label }) => (
           <Button asChild key={value} size="sm" variant={value === view ? "secondary" : "outline"}>
             <Link to={mcpHref(value, client)} aria-current={value === view ? "page" : undefined}>{label}</Link>
@@ -375,6 +377,7 @@ export default function McpSection() {
       </div>
       {view === "access" && <McpAccess client={client} />}
       {view === "tools" && <ToolExplorer />}
+      {view === "live" && <LiveStatusSection />}
     </Stack>
   );
 }

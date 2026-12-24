@@ -3,20 +3,20 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader, Plus, ShieldCheck, Star, Trash2, X } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { Link, useSearchParams } from "react-router-dom";
-import { api } from "../api/client";
-import type { CredentialUse, VaultCredential } from "../api/types";
-import { AppSelect } from "../components/AppSelect";
-import { SecretInput } from "../components/SecretInput";
-import { useConfirm } from "../components/ConfirmDialog";
-import { Alert, AlertDescription } from "../components/ui/alert";
-import { Badge } from "../components/ui/badge";
-import { Button } from "../components/ui/button";
-import { Field } from "../components/ui/field";
-import { Input } from "../components/ui/input";
-import { Hint } from "../components/ui/text";
-import { formatShortDate } from "../lib/format";
-import { notify } from "../lib/notify";
-import { sourceControlPath } from "../lib/sourceControl";
+import { api } from "../../api/client";
+import type { CredentialUse, VaultCredential } from "../../api/types";
+import { AppSelect } from "../../components/AppSelect";
+import { SecretInput } from "../../components/SecretInput";
+import { useConfirm } from "../../components/ConfirmDialog";
+import { Alert, AlertDescription } from "../../components/ui/alert";
+import { Badge } from "../../components/ui/badge";
+import { Button } from "../../components/ui/button";
+import { Field } from "../../components/ui/field";
+import { Input } from "../../components/ui/input";
+import { Hint } from "../../components/ui/text";
+import { formatShortDate } from "../../lib/format";
+import { notify } from "../../lib/notify";
+import { sourceControlPath } from "../../lib/sourceControl";
 import styles from "./Credentials.module.scss";
 
 const CREDENTIAL_TYPES = {
@@ -38,8 +38,8 @@ function credentialUsePath(usage: CredentialUse): string | undefined {
     case "project": return usage.projectId === null ? undefined : "/projects/" + usage.projectId + "/settings";
     case "email": return "/settings/notifications";
     case "poller": return sourceControlPath("triggers");
-    case "hostinger": return "/settings/hostinger";
-    case "backup": return "/settings/backup?backupTab=destinations";
+    case "hostinger": return "/settings/credentials#hostinger";
+    case "backup": return "/server/backups?backupTab=destinations";
     case "webhook": return undefined;
   }
 }
@@ -233,7 +233,7 @@ export default function Credentials() {
             })}
           </>
         )}
-        <Hint>Create Backblaze B2 credentials in <Link className="ext-link" to="/settings/backup?backupTab=destinations">Backup destinations</Link>.</Hint>
+        <Hint>Create Backblaze B2 credentials in <Link className="ext-link" to="/server/backups?backupTab=destinations">Backup destinations</Link>.</Hint>
       </section>
       {initialType && <Dialog.Portal>
         <Dialog.Overlay className="modal-backdrop">

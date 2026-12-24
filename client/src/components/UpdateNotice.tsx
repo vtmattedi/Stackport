@@ -24,14 +24,14 @@ export function UpdateNotice() {
   if (data.installedWithdrawn) {
     return <aside className={`${styles.notice} ${styles.danger}`} role="alert">
       <span><strong>{installed} has been withdrawn and is not suited for use.</strong> You should update{data.latest ? ` to ${data.latest.label}` : ""} now.</span>
-      <Link to="/host/maintenance">Open updates</Link>
+      <Link to="/server/updates">Open updates</Link>
     </aside>;
   }
   if (!data.latest || dismissed === data.latest.label) return null;
   const label = data.latest.label;
   return <aside className={styles.notice} role="status">
     <span>Stackport {label} is available{data.installed ? ` (installed ${data.installed})` : ""}.</span>
-    <Link to="/host/maintenance">Review update</Link>
+    <Link to="/server/updates">Review update</Link>
     <Button variant="outline" type="button" onClick={() => {
       try { localStorage.setItem(DISMISSED_KEY, label); } catch { /* Not being able to remember a dismissal only shows the notice again. */ }
       setDismissed(label);

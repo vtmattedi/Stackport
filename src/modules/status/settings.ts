@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { getDatabase } from "../../config/database";
 
-/** The stream is off until an admin turns it on (Settings > Live status): an endpoint that is not needed should not exist. */
+/** The stream is off until an admin turns it on (Settings > API, MCP and live status): an endpoint that is not needed should not exist. */
 const ENABLED_KEY = "status_stream_enabled";
 
 export function isStatusStreamEnabled(): boolean {

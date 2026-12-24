@@ -33,10 +33,10 @@ function alertHref(alert: HomeIssue): string {
     // Insights may have a persisted scope unrelated to the affected project.
     return `/instances/${alert.projectId}`;
   }
-  if (alert.code === "host_nginx_down") return "/host/nginx";
-  if (alert.code === "host_disk_low") return "/host/docker?view=storage";
-  if (alert.code === "host_docker_down") return "/host/docker";
-  return "/host";
+  if (alert.code === "host_nginx_down") return "/domains/hostnames";
+  if (alert.code === "host_disk_low") return "/server/storage";
+  if (alert.code === "host_docker_down") return "/server/containers";
+  return "/server/health";
 }
 
 function Stat({ label, value, sub, tone }: { label: string; value: number | string; sub: string; tone?: string }) {
@@ -142,7 +142,7 @@ export default function Home() {
         <span className={styles.dim}>This instance</span>
       </div>
       <div className={styles.headerActions}>
-        <Link to="/fleet" className={cn("ext-link", styles.instances)}><Server size={14} />Instances</Link>
+        <Link to="/settings/servers" className={cn("ext-link", styles.instances)}><Server size={14} />Instances</Link>
         <span className={cn(styles.connection, !stale ? styles.good : styles.warn)} role="status">
           <span className={styles.dot} />
           {!connected ? (report ? "Disconnected · reconnecting" : "Connecting") : stale ? (report || unavailable ? "Stale" : "Waiting for status") : "Live"}
@@ -150,7 +150,7 @@ export default function Home() {
       </div>
     </div>
     {!report && !unavailable ? <div className="empty" role="status"><Loader size={18} className="spin" /> {connected ? "Collecting status…" : "Waiting for a connection…"}</div>
-      : !report || !model ? <div className={styles.notice} role="alert">Local status is unavailable. Check <Link to="/host" className="ext-link">Host</Link> for diagnostics.</div>
+      : !report || !model ? <div className={styles.notice} role="alert">Local status is unavailable. Check <Link to="/server/health" className="ext-link">Host</Link> for diagnostics.</div>
       : <div className={styles.dashboard}>
         {stale && <div className={styles.notice} role="status">{age !== null ? `Last confirmed status was about ${Math.round(age)} seconds ago. ` : ""}Counts and alerts below are from the last available snapshot.</div>}
         {!stale && Object.entries(report.telemetry ?? {}).filter(([, source]) => source.error).map(([name, source]) => (
@@ -165,7 +165,7 @@ export default function Home() {
         </div>
         <div className={model.alerts.length === 0 ? styles.overview : undefined}>
           <section className={styles.panel}>
-            <div className={styles.panelHeader}><Cpu size={15} /><h2>Host resources</h2><Link to="/host/hardware" className="ext-link">Host details</Link></div>
+            <div className={styles.panelHeader}><Cpu size={15} /><h2>Host resources</h2><Link to="/server/health" className="ext-link">Host details</Link></div>
             <div className={styles.body}>
               {hostStale && <p className={styles.dim}>{host ? <>Last sample <TimeAgo ts={host.sampledAt} /> — not current.</> : "No host samples yet."}</p>}
               <div className={styles.resources}>
@@ -179,10 +179,10 @@ export default function Home() {
           {model.alerts.length === 0 && <Attention alerts={model.alerts} stale={stale} trafficMissing={trafficMissing} />}
         </div>
         {report.actions.length > 0 && <section className={styles.panel}>
-          <div className={styles.panelHeader}><Activity size={15} /><h2>{stale ? "Last known actions" : "Running actions"}</h2><Link to="/logs" className="ext-link">Logs</Link></div>
+          <div className={styles.panelHeader}><Activity size={15} /><h2>{stale ? "Last known actions" : "Running actions"}</h2><Link to="/activity" className="ext-link">Logs</Link></div>
           <div className={styles.body}>
             <ul className={styles.rows}>{report.actions.map(a => <li key={a.id}>
-              <Link to={a.projectId === null ? "/host" : `/projects/${a.projectId}`} className={styles.line}>
+              <Link to={a.projectId === null ? "/server/health" : `/projects/${a.projectId}`} className={styles.line}>
                 <Activity size={14} /><span>{a.projectName ? `${a.projectName}: ` : ""}{actionLabel(a.kind)}{a.phase ? ` · ${a.phase}` : ""}</span>
                 <span className={styles.dim}><TimeAgo ts={a.startedAt} /></span>
               </Link>

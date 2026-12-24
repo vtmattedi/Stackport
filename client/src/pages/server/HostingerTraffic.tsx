@@ -37,7 +37,7 @@ export function HostingerTraffic({ linked = false }: { linked?: boolean }) {
       <div className="card-title">Monthly VPS traffic</div>
       <Stack gap={3}>
         {!settings.enabled || !settings.hasToken || !settings.vpsId
-          ? <Hint>Enable Hostinger and select a VPS under <Link className="ext-link" to="/settings/hostinger">Hostinger integration</Link>.</Hint>
+          ? <Hint>Enable Hostinger and select a VPS under <Link className="ext-link" to="/settings/credentials#hostinger">Hostinger integration</Link>.</Hint>
           : <>
             {usage && coverage ? <>
               <div className="flex flex-wrap items-baseline justify-between gap-2">

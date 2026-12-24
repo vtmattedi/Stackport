@@ -4,7 +4,7 @@ A WebSocket at `/status/ws` that streams what an adapter needs to know about thi
 project's state and traffic; the actions running now; and alerts. It only ever sends. What the adapter does with it (publish to MQTT, draw a
 dashboard) is the adapter's business and is not in Stackport.
 
-Turn it on in **Settings → Live status**, create a token with the dedicated `status` scope, and connect with it. A normal MCP `read` or `write` token cannot access this stream.
+Turn it on in **Settings → API, MCP and live status**, create a token with the dedicated `status` scope, and connect with it. A normal MCP `read` or `write` token cannot access this stream.
 
 The `hello.instance` value is a randomly generated, persisted **live-status stream identifier** (`status_stream_instance` in `app_meta`). It is useful for adapter topics, but is **not** the immutable `instance_id` plus synchronized friendly name planned for [Stackport Control in 1.4](../roadmap/1.4.md). This stream is read-only telemetry, not a peer management connection.
 
@@ -62,7 +62,7 @@ alerts:   [{ id, severity, code, scope, projectId, subject, message, since, valu
 | `project_deploy_failed` | warning | the project's latest deploy failed, in the last 24 h |
 | `project_error_rate` | warning at 1%, critical at 5% | 5xx share of the last 5 minutes (at least 20 requests) |
 | `project_latency` | warning at 2 s, critical at 5 s | p95 response time over the last 5 minutes (at least 20 requests) |
-| `host_disk_low` | warning or critical | Docker's disk is under the storage thresholds (Host > Docker > Disk and cleanup) |
+| `host_disk_low` | warning or critical | Docker's disk is under the storage thresholds (Server > Storage) |
 | `host_docker_down` | critical | Docker is not reachable |
 | `host_nginx_down` | critical | Docker says the Nginx container is missing or stopped (a check that merely failed, such as a timeout, raises nothing) |
 
@@ -99,7 +99,7 @@ Audit log: `status-stream.enable`, `.disable`, and for each connection `.connect
 ### Behind Nginx
 
 Stackport's own Nginx block already forwards `Upgrade` and `X-Forwarded-Proto` (the web UI's Socket.IO needs the same), and Nginx's default `proxy_read_timeout` of 60 s would drop an idle
-connection: the 30 s heartbeat keeps it open. Serve Stackport over HTTPS (Host > Nginx; Settings > Domains) before pointing an adapter at it from another machine. An adapter on the same machine
+connection: the 30 s heartbeat keeps it open. Serve Stackport over HTTPS (Domains > This console) before pointing an adapter at it from another machine. An adapter on the same machine
 can use `ws://127.0.0.1:3000/status/ws` with no proxy in between.
 
 ## Limits and what is not here

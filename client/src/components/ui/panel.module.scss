@@ -1,0 +1,106 @@
+$phone: 760px;
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: rgba(5, 7, 12, 0.72);
+  animation: fade 0.18s ease-out;
+}
+
+.panel {
+  position: fixed;
+  z-index: 201;
+  inset: 0 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100vw);
+  background: var(--side);
+  border-left: 1px solid var(--border-strong);
+  outline: none;
+  animation: from-right 0.24s cubic-bezier(0.2, 0.9, 0.3, 1);
+
+  &.wide { width: min(860px, 100vw); }
+
+  @media (max-width: $phone) {
+    &, &.wide {
+      inset: auto 0 var(--keyboard, 0px) 0;
+      width: auto;
+      max-height: calc(92dvh - var(--keyboard, 0px));
+      border: 0;
+      border-top: 1px solid var(--border-strong);
+      border-radius: 18px 18px 0 0;
+      animation-name: from-bottom;
+    }
+  }
+}
+
+.grip {
+  display: none;
+  flex: none;
+  width: 36px;
+  height: 4px;
+  margin: 8px auto 0;
+  border-radius: 2px;
+  background: var(--border-strong);
+
+  @media (max-width: $phone) { display: block; }
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 20px 16px 12px 24px;
+
+  @media (max-width: $phone) { padding: 8px 8px 8px 16px; }
+}
+
+.title {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.3;
+  padding-top: 4px;
+  overflow-wrap: anywhere;
+}
+
+.description {
+  margin-top: 4px;
+  color: var(--dim);
+  font-size: 14px;
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 24px 24px;
+
+  @media (max-width: $phone) { padding: 4px 16px 20px; }
+
+  &:last-child { padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 24px;
+  border-top: 1px solid var(--border);
+
+  @media (max-width: $phone) {
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+    > * { flex: 1 1 auto; }
+  }
+}
+
+@keyframes fade { from { opacity: 0; } }
+@keyframes from-right { from { transform: translateX(32px); opacity: 0; } }
+@keyframes from-bottom { from { transform: translateY(40%); opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .overlay, .panel { animation: none; }
+}

@@ -39,7 +39,7 @@ export default function OverviewSection() {
       <StatTile label="P95 latency" value={requestsAvailable ? formatMs(traffic.totals.p95Ms) : "—"} />
     </StatRow>
       <div className={styles.grid2}>
-        <Panel title="Requests" icon={Radar} meta={`last ${periodLabel}`} actions={<Link to="/insights/traffic" className={styles.panelLink}>Traffic →</Link>}>
+        <Panel title="Requests" icon={Radar} meta={`last ${periodLabel}`} actions={<Link to="/traffic/hostnames" className={styles.panelLink}>Traffic →</Link>}>
           <ChartState loading={traffic.loading} empty={!requestsAvailable || series.every((p) => p.ok + p.client + p.server === 0)} emptyText={!requestsAvailable ? "Nginx access log not available." : "No requests in this window."}>
             <ResponsiveContainer width="100%" height={200}>
               <AreaChart data={series} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>

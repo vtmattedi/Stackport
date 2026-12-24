@@ -1,0 +1,74 @@
+$phone: 760px;
+
+.layout {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 36px;
+  align-items: start;
+
+  @media (max-width: 1100px) { grid-template-columns: 190px minmax(0, 1fr); gap: 20px; }
+  @media (max-width: $phone) { display: block; }
+}
+
+.nav {
+  position: sticky;
+  top: 80px;
+  display: grid;
+  gap: 2px;
+
+  a {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-height: 38px;
+    padding: 6px 10px;
+    border-radius: var(--radius);
+    color: var(--dim);
+    font-weight: 500;
+    line-height: 1.3;
+    text-decoration: none;
+
+    > svg { flex: none; }
+    > span { flex: 1; min-width: 0; }
+
+    &:hover { background: var(--surface); color: var(--text); }
+
+    &[aria-current="page"] {
+      background: var(--raised);
+      color: var(--text);
+      > svg { color: var(--link); }
+    }
+  }
+
+  @media (max-width: $phone) {
+    position: static;
+    gap: 0;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface);
+
+    a {
+      padding: 12px 14px;
+      border-radius: 0;
+      color: var(--text);
+      font-size: 15px;
+      + a { border-top: 1px solid var(--border); }
+      small { display: block; margin-top: 2px; color: var(--dim); font-size: 13px; font-weight: 400; line-height: 1.4; }
+      > svg { color: var(--dim); }
+    }
+  }
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  max-width: 1080px;
+
+  > :global(.card) { margin-bottom: 0; }
+
+  // The top bar already says it on a phone.
+  @media (max-width: $phone) { > :first-child h2 { display: none; } }
+}

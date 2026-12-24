@@ -126,6 +126,7 @@
     padding: 0;
   }
 
+  *, ::before, ::after { border-color: var(--border); }
   :focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 
   /* Plain controls look like the shared ones. Base layer, so a component's own classes always win. */
@@ -215,35 +216,17 @@ body {
 }
 
 /* ── Layout ───────────────────────────────────────────────────────────────  */
-.app-shell {
-  display: flex;
-  min-height: 100vh;
-}
-
-.app-content {
-  flex: 1;
-  min-width: 0;
-  overflow-x: hidden;
-}
-
-/* Room for the phone bottom bar (Nav.module.scss .mobile-bar). */
-@media (max-width: 760px) {
-  .app-content { padding-bottom: calc(56px + env(safe-area-inset-bottom)); }
-}
-
 .main {
-  max-width: 960px;
+  max-width: 1040px;
   margin: 0 auto;
-  padding: 32px 24px;
+  padding: 24px 32px 40px;
+
+  @media (max-width: 760px) { padding: 14px 16px 24px; }
 }
 
 /* Pages with a section list beside the content (SubShell, Insights) lose ~220px
    to that list, so they get the room a wide screen has instead of the 960px column. */
-.main-wide { max-width: 1600px; }
-
-@media (min-width: 1200px) {
-  .main-wide { padding-inline: 40px; }
-}
+.main-wide { max-width: 1656px; }
 
 .page-header {
   display: flex;

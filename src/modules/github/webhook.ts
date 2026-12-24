@@ -175,7 +175,7 @@ function handleInstallation(payload: StoredPayload): [DeliveryStatus, string] {
   switch (payload.action) {
     case "created":
       if (!payload.account) return ["ignored", "No account in the event"];
-      // Seen here first, so unlinked: only the owner proving it (Settings > GitHub) makes it usable.
+      // Seen here first, so unlinked: only the owner proving it (Settings > Git) makes it usable.
       upsertInstallation({ installationId: id, accountId: payload.account.id, accountLogin: payload.account.login, accountType: payload.account.type, permissions: payload.permissions ?? {}, suspended: false }, false);
       return ["processed", `Installation on ${payload.account.login} recorded; it stays unlinked until it is connected`];
     case "deleted":

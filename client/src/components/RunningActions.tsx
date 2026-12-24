@@ -26,10 +26,10 @@ export interface RunningItem {
 /** Where a running action is followed: its project, or the System tab it belongs to. */
 function hrefFor(record: ActionSummary): string {
   if (record.projectId !== undefined) return `/instances/${record.projectId}`;
-  if (record.key.startsWith("system:certbot:")) return "/host/certbot";
-  if (record.key.startsWith("system:docker")) return "/host/docker";
-  if (record.key.startsWith("system:nginx")) return "/host/nginx";
-  return "/host";
+  if (record.key.startsWith("system:certbot:")) return "/domains/hostnames";
+  if (record.key.startsWith("system:docker")) return "/server/containers";
+  if (record.key.startsWith("system:nginx")) return "/domains/hostnames";
+  return "/server/health";
 }
 
 /** Every action running on the server right now (project builds, deploys and SSL, plus

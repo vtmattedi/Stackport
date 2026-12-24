@@ -53,7 +53,7 @@ export function trafficDetailsHref(section: "requests" | "anomalies", filters: {
   const params = new URLSearchParams();
   if (filters.rule) params.set("rule", filters.rule);
   if (filters.host) params.set("host", filters.host);
-  return params.size ? `/insights/${section}?${params}` : `/insights/${section}`;
+  return params.size ? `/traffic/${section}?${params}` : `/traffic/${section}`;
 }
 
 export function severityVariant(sev: Severity): "destructive" | "secondary" | "outline" {

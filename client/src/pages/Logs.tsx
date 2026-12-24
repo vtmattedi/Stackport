@@ -58,13 +58,13 @@ function targetOf(entry: AuditEntry, projects: Instance[]): { href: string; labe
       : action === "project.deploy" || action === "project.rollback" ? "/deploys" : "";
     return link("/instances/" + project.id + tab, target === String(project.id) ? project.name : target);
   }
-  if (action.startsWith("host.reboot-")) return link("/host/power", "Host power");
-  if (action.startsWith("system.nginx-")) return link(action === "system.nginx-app-config" ? "/settings/access" : "/host/nginx?view=config");
-  if (action.startsWith("system.certbot-")) return link(action === "system.certbot-email" ? "/host/certbot" : "/host/certbot?q=" + encodeURIComponent(target));
-  if (action.startsWith("docker.network-")) return link("/host/networks");
-  if (action === "system.docker-prune" || action === "system.docker-storage-thresholds" || action.startsWith("repo-folder.")) return link("/host/docker?view=storage");
-  if (action.startsWith("credential.")) return link("/credentials");
-  if (action.startsWith("domain.")) return link("/settings/domains");
+  if (action.startsWith("host.reboot-")) return link("/server/updates#power", "Host power");
+  if (action.startsWith("system.nginx-")) return link(action === "system.nginx-app-config" ? "/domains/console" : "/domains/proxy");
+  if (action.startsWith("system.certbot-")) return link(action === "system.certbot-email" ? "/domains/hostnames" : "/domains/hostnames?q=" + encodeURIComponent(target));
+  if (action.startsWith("docker.network-")) return link("/server/network");
+  if (action === "system.docker-prune" || action === "system.docker-storage-thresholds" || action.startsWith("repo-folder.")) return link("/server/storage");
+  if (action.startsWith("credential.")) return link("/settings/credentials");
+  if (action.startsWith("domain.")) return link("/domains/hostnames");
   return undefined;
 }
 

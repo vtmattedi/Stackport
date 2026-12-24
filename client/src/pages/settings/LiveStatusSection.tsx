@@ -41,7 +41,7 @@ ws.on("message", (raw) => {
   // heartbeat  includes the age of the current data
 });`;
 
-/** Settings > Live status: turn the secured status WebSocket on, make tokens for the adapters that read it, and see who is connected. */
+/** Settings > API, MCP and live status: turn the secured status WebSocket on, make tokens for the adapters that read it, and see who is connected. */
 export default function LiveStatusSection() {
   const confirm = useConfirm();
   const [info, setInfo] = useState<StatusStreamInfo | null>(null);

@@ -16,7 +16,7 @@ Promotion checks the version against the changes included in the actual release 
 
 ## Choose or withdraw a version
 
-In **Host → Maintenance**, review a published forward update and select its version before installing. The host verifies the current catalog and exact tag commit before staging, and checks availability again before the swap. Command-line operators can run `sudo stackport update --version v1.8.0`. Hosts configured to follow a custom branch keep their branch update workflow.
+In **Server → Updates and power**, review a published forward update and select its version before installing. The host verifies the current catalog and exact tag commit before staging, and checks availability again before the swap. Command-line operators can run `sudo stackport update --version v1.8.0`. Hosts configured to follow a custom branch keep their branch update workflow.
 
 A fresh install on the official stable channel selects the newest available release from the catalog. If every release is withdrawn, the installer stops before checking out a version. Rerunning the installer on an existing host requires an available release in its forward Git history.
 
@@ -24,13 +24,13 @@ To remove a dangerous release from the picker and automatic target selection, ru
 
 ## Update notices
 
-Stackport checks the release catalog about a minute after it starts and every two hours after that. When a newer release exists, every page shows a notice that links to **Host → Maintenance**, where you can install it or pick another version. You can dismiss it for that version. If the installed release is withdrawn, the notice turns red, says the version is not suited for use and asks you to update; it stays until you move off that release. A failed check keeps the last good result, so a network error does not hide a withdrawal.
+Stackport checks the release catalog about a minute after it starts and every two hours after that. When a newer release exists, every page shows a notice that links to **Server → Updates and power**, where you can install it or pick another version. You can dismiss it for that version. If the installed release is withdrawn, the notice turns red, says the version is not suited for use and asks you to update; it stays until you move off that release. A failed check keeps the last good result, so a network error does not hide a withdrawal.
 
 ## Install an older version
 
 Releases from **v1.12.0** on can be installed over a newer one. Migration 046 (v1.12.0) is the last that rewrote the database schema, and every later migration only adds, so any release from v1.12.0 on can read a database a newer one migrated. Older releases cannot, so they are never offered.
 
-In **Host → Maintenance**, open **Install an older version**, choose a published, non-withdrawn release older than the installed one, and review the downgrade. Command-line operators run `sudo stackport update --version v1.12.0 --allow-downgrade`. The flag is required, a version is required with it, and the target must be an ancestor of the installed commit. The host takes the usual database backup first, stages and verifies the target, and restores the installed version if the older one fails its health checks. Settings that only a newer version understands are ignored until you update again.
+In **Server → Updates and power**, open **Install an older version**, choose a published, non-withdrawn release older than the installed one, and review the downgrade. Command-line operators run `sudo stackport update --version v1.12.0 --allow-downgrade`. The flag is required, a version is required with it, and the target must be an ancestor of the installed commit. The host takes the usual database backup first, stages and verifies the target, and restores the installed version if the older one fails its health checks. Settings that only a newer version understands are ignored until you update again.
 
 If the installed release is withdrawn, update to a newer release or go back to an older one.
 

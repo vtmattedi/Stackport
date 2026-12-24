@@ -7,7 +7,7 @@ import { actionRegistry } from "../actions/registry";
 import { dockerRun, type DockerRun } from "../ingress/networks";
 
 /**
- * Rebooting the host from Host > Power.
+ * Rebooting the host from Server > Updates and power.
  *
  * Stackport runs in a container with no way to reboot the machine, and is not given one. It writes a signed request file into its
  * data directory (`power/reboot-request`); a systemd path unit that `stackport install` or `repair` sets up on the host notices it
@@ -169,7 +169,7 @@ export function requestReboot(user: string | undefined, delayMinutes: unknown, n
     throw new PowerError(400, `delayMinutes must be a whole number from 0 to ${MAX_DELAY_MINUTES}`);
   }
   const state = readPowerState(now, dirs);
-  if (!state.available) throw new PowerError(409, state.unavailableReason ?? "Host > Power is not available.");
+  if (!state.available) throw new PowerError(409, state.unavailableReason ?? "Server > Updates and power is not available.");
   if (state.requestPending) throw new PowerError(409, "A request is already waiting for the host.");
   if (state.rebootScheduled) throw new PowerError(409, "A reboot is already scheduled. Cancel it first.");
   writeRequest("reboot", powerRequester(user), delayMinutes, now, dirs);
@@ -178,7 +178,7 @@ export function requestReboot(user: string | undefined, delayMinutes: unknown, n
 
 export function requestCancel(user: string | undefined, now: number = Date.now(), dirs: PowerDirs = defaultPowerDirs()): PowerState {
   const state = readPowerState(now, dirs);
-  if (!state.available) throw new PowerError(409, state.unavailableReason ?? "Host > Power is not available.");
+  if (!state.available) throw new PowerError(409, state.unavailableReason ?? "Server > Updates and power is not available.");
   if (!state.rebootScheduled) throw new PowerError(409, "No reboot is scheduled.");
   writeRequest("cancel", powerRequester(user), 0, now, dirs);
   return readPowerState(now, dirs);

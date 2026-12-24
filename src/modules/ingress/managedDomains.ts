@@ -199,7 +199,7 @@ export function addManagedProjectDomain(projectId: number, managedDomainId: unkn
 export function resolveBaseHostname(input: unknown): { managedDomainId: number; label: string; hostname: string } {
   const host = typeof input === "string" ? input.trim().toLowerCase() : "";
   const bases = listManagedDomains();
-  if (bases.length === 0) throw new ProjectDomainError(400, "Add a base domain in Settings > Domains first: a new project can only be routed to a base domain or a subdomain of one.");
+  if (bases.length === 0) throw new ProjectDomainError(400, "Add a base domain in Domains first: a new project can only be routed to a base domain or a subdomain of one.");
   const split = splitOnBase(host, bases);
   if (!split) throw new ProjectDomainError(400, `"${host}" is not on a base domain. A new project can only be routed to a base domain or a subdomain of one (${bases.map((b) => b.name).join(", ")}).`);
   const { base, label } = split;

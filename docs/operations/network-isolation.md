@@ -55,7 +55,7 @@ switch nginx's config, then remove `stackport-iso-<id>`.
   until an admin switches it.
 - **One /27 per project.** 30 addresses for nginx and the routed services; the range is configurable because it must not overlap anything else on the host.
   Docker refuses an overlapping subnet; the error is shown with the variable to change.
-- **Not listed as a missing protection** in Settings > Project protections: it is off everywhere by default, so
+- **Not listed as a missing protection** in Settings > Project defaults: it is off everywhere by default, so
   listing it would flag every project.
 
 ## Before `stackport rollback`

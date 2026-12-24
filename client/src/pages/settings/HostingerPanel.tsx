@@ -121,7 +121,7 @@ function HostingerPanel({ settings, reload, onSaved }: {
           <Button type="submit" disabled={busy || stale || !draft || (enabled && credentialId === null)}>Save integration</Button>
           {stale && <Button type="button" variant="outline" onClick={() => setDraft(null)}>Load current settings</Button>}
           {settings.enabled && settings.vpsId !== null && (
-            <Button asChild variant="outline"><Link to="/host/hardware?view=vps-traffic">View VPS traffic quota</Link></Button>
+            <Button asChild variant="outline"><Link to="/server/health?view=vps-traffic">View VPS traffic quota</Link></Button>
           )}
         </div>
       </Stack>

@@ -1,20 +1,20 @@
 import { useEffect, useState } from "react";
-import { Cpu, Loader, RefreshCw } from "lucide-react";
+import { Loader, RefreshCw } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
-import { api } from "../api/client";
-import type { HardwareData, HardwareHistoryPoint } from "../api/types";
-import { AppSelect } from "../components/AppSelect";
-import { ResourceHistoryChart, type ResourceSeries } from "../components/ResourceHistoryChart";
-import { SubShellSectionHeader } from "../components/SubShell";
-import { TimeAgo } from "../components/TimeAgo";
-import { Button } from "../components/ui/button";
-import { Hint } from "../components/ui/text";
-import { useChannelData } from "../context/SocketContext";
-import { formatMemory, formatPercentTick } from "../lib/charts";
-import { formatBytes, formatRate, formatUptime } from "../lib/format";
-import { sampleIsStale } from "../lib/homeStatus";
+import { api } from "../../api/client";
+import type { HardwareData, HardwareHistoryPoint } from "../../api/types";
+import { AppSelect } from "../../components/AppSelect";
+import { ResourceHistoryChart, type ResourceSeries } from "../../components/ResourceHistoryChart";
+import { SubShellSectionHeader } from "../../components/SubShell";
+import { TimeAgo } from "../../components/TimeAgo";
+import { Button } from "../../components/ui/button";
+import { Hint } from "../../components/ui/text";
+import { useChannelData } from "../../context/SocketContext";
+import { formatMemory, formatPercentTick } from "../../lib/charts";
+import { formatBytes, formatRate, formatUptime } from "../../lib/format";
+import { sampleIsStale } from "../../lib/homeStatus";
 import styles from "./Hardware.module.scss";
-import { HostingerTraffic } from "./system/HostingerTraffic";
+import { HostingerTraffic } from "./HostingerTraffic";
 
 type Metric = "cpu" | "memory" | "disk" | "network";
 
@@ -75,7 +75,7 @@ export function HardwareSection() {
 
   return (
     <>
-      <SubShellSectionHeader title="Hardware" icon={Cpu}
+      <SubShellSectionHeader title="Health"
         description={data ? <>{data.hostname} · {data.cpuCount} cores · up {formatUptime(data.uptimeS)}</> : undefined}
         actions={<Button type="button" variant="outline" size="sm" onClick={refresh} disabled={fetching}>
           {fetching ? <Loader size={13} className="spin" /> : <RefreshCw size={13} />} Refresh

@@ -13,7 +13,7 @@ Run the host commands as root (`sudo`). Container names are fixed: `stackport` (
 |---|---|---|
 | Warnings and errors | `docker logs stackport` | Since 1.3.7 the app repeats warnings and errors on the console, so this is the first place to look. Lines are JSON; the `msg` field says what happened. |
 | Everything the app logs | `/var/lib/stackport/logs/app.log` on the host (`/app/logs/app.log` in the container) | Info level and above (`LOG_LEVEL`). A line that is only here is routine. |
-| Who did what | `/var/lib/stackport/logs/audit.log` | Also shown in the app under Audit log. |
+| Who did what | `/var/lib/stackport/logs/audit.log` | Also shown in the app under Activity. |
 | nginx | `docker logs stackport-nginx` and `/var/lib/stackport/nginx/` | `failed.conf` is the last generated config nginx refused. |
 | One deploy | The project's Deploys tab | Build and `compose` output for that action. |
 
@@ -24,7 +24,7 @@ docker logs --since 1h stackport 2>&1 | grep -E '"level":(40|50)'    # warnings 
 
 ## Administrator passkeys
 
-Sign in with your administrator password and open **Settings → Account → Passkeys**. Select **Add passkey**, enter a name and your current password, then follow the browser prompt to use your device or a FIDO2 security key that supports discoverable credentials and user verification. You can enroll multiple passkeys. **Sign in with passkey** appears at the configured origin once a passkey has been registered.
+Sign in with your administrator password and open **Settings → Account and security → Passkeys**. Select **Add passkey**, enter a name and your current password, then follow the browser prompt to use your device or a FIDO2 security key that supports discoverable credentials and user verification. You can enroll multiple passkeys. **Sign in with passkey** appears at the configured origin once a passkey has been registered.
 
 Stackport defaults to the saved HTTPS dashboard address managed by its Nginx integration. The origin includes the scheme, hostname and any non-default port. The relying party ID (RP ID) defaults to the hostname alone.
 
@@ -152,10 +152,10 @@ sudo stackport network-pool set --base 10.20.0.0/14 --size 24    # room for 1024
 `set` checks the range against this host's routes and interfaces (it refuses one that clashes with a VPN or a private
 network), backs up `/etc/docker/daemon.json`, lists the containers that will not restart by themselves, and asks before
 restarting Docker, which stops every container until it starts again (unless `live-restore` is on). If Docker does not come back it puts the old
-file back. Networks that exist keep their ranges. `--no-restart` writes the file and leaves the restart to you. Host > Networks in the UI shows
+file back. Networks that exist keep their ranges. `--no-restart` writes the file and leaves the restart to you. Server > Network in the UI shows
 the same numbers and which networks use them, and can remove the ones nothing is attached to.
 
-To reboot the machine: `sudo stackport reboot [--in <minutes>]`, or Host → Power. On older installations upgraded from before 1.3.9, `sudo stackport repair` reconciles the host power units. **A Stackport image rollback does not replay all Docker network, generated Nginx or workload state.** Operator-controlled update infrastructure restore points are a separate, [planned 1.5 feature](../roadmap/1.5.md).
+To reboot the machine: `sudo stackport reboot [--in <minutes>]`, or Server → Updates and power. On older installations upgraded from before 1.3.9, `sudo stackport repair` reconciles the host power units. **A Stackport image rollback does not replay all Docker network, generated Nginx or workload state.** Operator-controlled update infrastructure restore points are a separate, [planned 1.5 feature](../roadmap/1.5.md).
 
 ## Backup and restore (levels 1 and 2)
 
@@ -193,15 +193,15 @@ replaced directories and `secrets.env` are kept under `/var/lib/stackport/data/b
 
 ## Hostinger domains and traffic
 
-Save the API token as a **Hostinger** credential in **Settings → Credentials**, then select it in **Settings → Hostinger** and enable the integration. With Hostinger enabled, **Settings → Domains** shows **Check availability**. Add the base domains you want Stackport to manage, then enable Hostinger DNS on each zone where Stackport may read or change records. A DNS change replaces or deletes one complete set of values for a name and type. Review the preview before applying it. Use **Verify** to check Hostinger access and get the TXT value when proof is required.
+Save the API token as a **Hostinger** credential in **Settings → Credentials and providers**, then select it under Hostinger on the same page and enable the integration. With Hostinger enabled, **Domains** shows **Check availability**. Add the base domains you want Stackport to manage, then enable Hostinger DNS on each zone where Stackport may read or change records. A DNS change replaces or deletes one complete set of values for a name and type. Review the preview before applying it. Use **Verify** to check Hostinger access and get the TXT value when proof is required.
 
-In **Settings → MCP**, grant DNS read and DNS write independently when creating an instance-wide API token. DNS write tokens submit change requests. A signed-in administrator reviews the current and proposed values in **Settings → Domains → DNS requests awaiting approval** and applies or rejects the change there. Requests expire after five minutes. After a write, Stackport reads the provider's record set to verify the result. If the outcome is uncertain, review the current records before submitting another change.
+In **Settings → API, MCP and live status**, grant DNS read and DNS write independently when creating an instance-wide API token. DNS write tokens submit change requests. A signed-in administrator reviews the current and proposed values in **Domains → DNS requests awaiting approval** and applies or rejects the change there. Requests expire after five minutes. After a write, Stackport reads the provider's record set to verify the result. If the outcome is uncertain, review the current records before submitting another change.
 
 To monitor a VPS, select your token, click **Fetch VPS list**, and choose a VPS from the list. Stackport estimates usage by summing incoming and outgoing sample bytes for the UTC calendar month and comparing them with the VPS bandwidth allowance. Hostinger's billing totals may differ. Configured notifications fire once per VPS and month at 50%, 75%, and 90%. When coverage is incomplete, the Hostinger tab shows the collection error and keeps the last complete estimate from the current month. Quota checks resume when samples cover the month to date.
 
 ## Scheduled backups and Backblaze B2
 
-In **Settings → Backup → Automatic backup**, save an archive passphrase and schedule configuration backups, full backups, or both. Choose a daily or weekly UTC start time. Scheduled full backups keep containers running, verify staged volume copies, and flag online volume copies for review before a restored project starts. A database may require its own backup for an application-consistent recovery. The start window controls when new project copies may begin. A copy already in progress can finish after the window closes. Scheduled copies check available space against the 1 GiB reserve. Keep each `.spkey` with a record of the archives it protects. Replacing the passphrase only affects subsequent archives.
+In **Server → Backups → Automatic backup**, save an archive passphrase and schedule configuration backups, full backups, or both. Choose a daily or weekly UTC start time. Scheduled full backups keep containers running, verify staged volume copies, and flag online volume copies for review before a restored project starts. A database may require its own backup for an application-consistent recovery. The start window controls when new project copies may begin. A copy already in progress can finish after the window closes. Scheduled copies check available space against the 1 GiB reserve. Keep each `.spkey` with a record of the archives it protects. Replacing the passphrase only affects subsequent archives.
 
 You can generate a passphrase and save it as a `.spkey` file. This file contains the passphrase in plain text. Keep it in a password manager or another secure location separate from the archive and available after losing the host. Keep older passphrases for archives created before a change. Stackport encrypts the automatic passphrase and stores Backblaze keys in Credentials. Portable restores start with both schedules disabled and without the B2 credentials.
 
@@ -211,13 +211,13 @@ Set local retention for each schedule. Stackport keeps that many completed archi
 
 Create a private Backblaze B2 bucket. Issue an application key scoped to that bucket and, optionally, to the prefix you enter in Stackport. Give it permission to list, read, and write files. Stackport does not delete remote copies. Use a prefix-scoped [B2 lifecycle rule](https://www.backblaze.com/docs/en/cloud-storage-lifecycle-rules) for remote expiration and cleanup of unfinished uploads.
 
-In **Settings → Backup → External providers**, create or select a Backblaze B2 credential, enter the bucket and optional prefix, and enter the region or paste its standard Backblaze S3 endpoint. Use **Test connection** before or after saving. With automatic uploads enabled, the test checks listing and opens and cancels an empty multipart upload. With uploads disabled, it checks listing only. After saving, use **List backups** to browse and download archives from that destination. Run a backup once and check **Uploaded to B2** before relying on the destination. Retain a separate read key or access to the B2 account to retrieve files after losing Stackport.
+In **Server → Backups → External providers**, create or select a Backblaze B2 credential, enter the bucket and optional prefix, and enter the region or paste its standard Backblaze S3 endpoint. Use **Test connection** before or after saving. With automatic uploads enabled, the test checks listing and opens and cancels an empty multipart upload. With uploads disabled, it checks listing only. After saving, use **List backups** to browse and download archives from that destination. Run a backup once and check **Uploaded to B2** before relying on the destination. Retain a separate read key or access to the B2 account to retrieve files after losing Stackport.
 
 Disconnecting B2 or changing its connection settings cancels the active transfer and keeps the local archive. To retry that archive, use working credentials for its original bucket and prefix.
 
 ### Recover after losing the host
 
-1. On a fresh Stackport, connect Backblaze with credentials that list and read the original bucket and prefix. Automatic uploads can stay off during recovery. In **Settings → Backup → Restore**, choose **External provider** and list the available backups. A saved `.spbackup` file can also be restored from the same screen. Object paths are `<prefix>/<instance-id>/<scope>/<archive-name>`.
+1. On a fresh Stackport, connect Backblaze with credentials that list and read the original bucket and prefix. Automatic uploads can stay off during recovery. In **Server → Backups → Restore**, choose **External provider** and list the available backups. A saved `.spbackup` file can also be restored from the same screen. Object paths are `<prefix>/<instance-id>/<scope>/<archive-name>`.
 2. If you download through the S3 API, compare the file's SHA-256 to its `sha256` object metadata. Use the archive passphrase to verify and open the archive.
 3. Install Stackport at least as new as the release that wrote the archive. Enter the passphrase or load its `.spkey`, inspect the archive, and confirm the replacement. After a full restore, sign in again to bring the projects and their data back. A configuration restore completes after the host restarts.
 4. Check the restored routes and application data. Enable schedules and add a B2 key on the recovered host once it owns future backups.

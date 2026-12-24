@@ -23,7 +23,7 @@ export default function PeerLayout() {
   if (!peer) {
     return (
       <main className="main">
-        <div className="empty">This instance is not registered here. <Link to="/settings/peers" className="underline">Open Peers settings</Link>.</div>
+        <div className="empty">This instance is not registered here. <Link to="/settings/servers" className="underline">Open Peers settings</Link>.</div>
       </main>
     );
   }

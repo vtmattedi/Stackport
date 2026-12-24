@@ -4,7 +4,7 @@ import type { ApiToken } from "../../modules/identity/apiTokens";
 import { buildMcpServer } from "./http";
 
 /**
- * The tools the MCP endpoint offers, for the Settings > MCP page. They are read back from a real server over an in-memory
+ * The tools the MCP endpoint offers, for the Settings > API, MCP and live status page. They are read back from a real server over an in-memory
  * connection, not written out by hand, so the list can never differ from what a client sees: a tool added to the server
  * appears here, and a tool a read token cannot see is marked as needing a write token.
  */

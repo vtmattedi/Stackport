@@ -32,7 +32,7 @@ export function registerDnsTools(server: McpServer, token: ApiToken): void {
     const actor = `token:${token.name}#${token.id}`;
     server.registerTool("stackport_dns_change", {
       title: "Change a DNS record set",
-      description: `DESTRUCTIVE: ${DNS_WRITE_WARNING} Request a DNS change for a signed-in administrator to review and apply in Settings → Domains.`,
+      description: `DESTRUCTIVE: ${DNS_WRITE_WARNING} Request a DNS change for a signed-in administrator to review and apply in Domains.`,
       inputSchema: { zoneId, change: dnsChangeSchema },
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     }, ({ zoneId, change }) => result(() => dnsManager.preview(zoneId, actor, change, token.scopes.includes("dns_read"), token.id)));

@@ -185,7 +185,7 @@ router.put("/:projectId/github-auth", requireAuth, async (req: Request<{ project
     let repositoryId: unknown = req.body?.repositoryId;
     if (installationId === undefined || repositoryId === undefined) {
       const matches = candidatesForRepo(project.githubRepo);
-      if (matches.length === 0) { res.status(404).json({ error: `No connected installation can use ${project.githubRepo}. Install the App on its owner and connect the account in Settings > Source control.` }); return; }
+      if (matches.length === 0) { res.status(404).json({ error: `No connected installation can use ${project.githubRepo}. Install the App on its owner and connect the account in Settings > Git.` }); return; }
       if (matches.length > 1) { res.status(409).json({ error: `More than one installation can use ${project.githubRepo}. Choose one.`, candidates: matches.map((m) => ({ installationId: m.installationId, repositoryId: m.repositoryId })) }); return; }
       installationId = matches[0].installationId;
       repositoryId = matches[0].repositoryId;

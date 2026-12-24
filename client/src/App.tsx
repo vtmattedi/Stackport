@@ -1,9 +1,11 @@
 import { CommandPalette } from "./components/CommandPalette";
 import { lazy, Suspense } from "react";
-import { createBrowserRouter, RouterProvider, Routes, Route, Navigate, Outlet, useLocation, useParams } from "react-router-dom";
+import { createBrowserRouter, RouterProvider, Routes, Route, Navigate, Outlet, useLocation } from "react-router-dom";
 import { Loader } from "lucide-react";
 import { isAuthenticated } from "./api/client";
-import Nav from "./components/Nav";
+import { Shell } from "./components/shell/Shell";
+import { usePhone } from "./hooks/useMediaQuery";
+import { legacyTarget } from "./lib/legacyRoutes";
 import Login from "./pages/Login";
 import { Toaster } from "./components/ui/sonner";
 import { ConfirmProvider } from "./components/ConfirmDialog";
@@ -16,44 +18,57 @@ import { SystemProvider } from "./context/SystemContext";
 
 // Each page is its own chunk, so the login screen and first page don't download
 // every other page (and their charting/terminal libraries) up front.
-const Logs = lazy(() => import("./pages/Logs"));
-const Home = lazy(() => import("./pages/Home"));
+const Activity = lazy(() => import("./pages/Logs"));
+const Overview = lazy(() => import("./pages/Home"));
 const Projects = lazy(() => import("./pages/Projects"));
 const ProjectPage = lazy(() => import("./pages/ProjectPage"));
 const ProjectDetails = lazy(() => import("./pages/ProjectDetails"));
-const Credentials = lazy(() => import("./pages/Credentials"));
-const System = lazy(() => import("./pages/System"));
+const OAuthConsent = lazy(() => import("./pages/OAuthConsent"));
+
+const DomainsLayout = lazy(() => import("./pages/domains/DomainsLayout"));
+const HostnamesPage = lazy(() => import("./pages/domains/HostnamesPage"));
+const BaseDomains = lazy(() => import("./pages/domains/BaseDomains").then((module) => ({ default: module.BaseDomains })));
+const DnsPage = lazy(() => import("./pages/domains/DnsPage"));
+const StackportAddress = lazy(() => import("./pages/domains/StackportAddress").then((module) => ({ default: module.StackportAddress })));
+const ProxySection = lazy(() => import("./pages/domains/ProxySection").then((module) => ({ default: module.ProxySection })));
+
+const TrafficLayout = lazy(() => import("./pages/insights/TrafficLayout"));
+const TrafficOverview = lazy(() => import("./pages/insights/OverviewSection"));
+const TrafficHostnames = lazy(() => import("./pages/insights/TrafficSection"));
+const TrafficRequests = lazy(() => import("./pages/insights/RequestsSection"));
+const TrafficAnomalies = lazy(() => import("./pages/insights/AnomaliesSection"));
+
+const ServerLayout = lazy(() => import("./pages/server/ServerLayout"));
+const HealthPage = lazy(() => import("./pages/server/HealthPage"));
+const DockerSection = lazy(() => import("./pages/server/DockerSection").then((module) => ({ default: module.DockerSection })));
+const NetworksSection = lazy(() => import("./pages/server/NetworksSection").then((module) => ({ default: module.NetworksSection })));
+const BackupSection = lazy(() => import("./pages/server/BackupSection"));
+const UpdatesPage = lazy(() => import("./pages/server/UpdatesPage"));
+
 const SettingsLayout = lazy(() => import("./pages/settings/SettingsLayout"));
-const GeneralSection = lazy(() => import("./pages/settings/GeneralSection"));
+const NotificationsSection = lazy(() => import("./pages/settings/NotificationsSection"));
 const AccountSection = lazy(() => import("./pages/settings/AccountSection"));
 const SourceControlSection = lazy(() => import("./pages/settings/SourceControlSection"));
-const NotificationsSection = lazy(() => import("./pages/settings/NotificationsSection"));
 const ProtectionsSection = lazy(() => import("./pages/settings/ProtectionsSection"));
-const DomainsSection = lazy(() => import("./pages/settings/DomainsSection"));
-const HostingerSection = lazy(() => import("./pages/settings/HostingerPanel"));
-const InstanceAccessSection = lazy(() => import("./pages/system/StackportAddress").then((module) => ({ default: module.StackportAddress })));
-const OAuthConsent = lazy(() => import("./pages/OAuthConsent"));
+const CredentialsPage = lazy(() => import("./pages/settings/CredentialsPage"));
 const McpSection = lazy(() => import("./pages/settings/McpSection"));
-const PeersSection = lazy(() => import("./pages/settings/PeersSection"));
-const BackupSection = lazy(() => import("./pages/settings/BackupSection"));
-const FleetPage = lazy(() => import("./pages/peers/FleetPage"));
+const ServersPage = lazy(() => import("./pages/settings/ServersPage"));
+
 const PeerLayout = lazy(() => import("./pages/peers/PeerLayout"));
 const PeerProjects = lazy(() => import("./pages/peers/PeerProjects"));
 const NewPeerProject = lazy(() => import("./pages/peers/NewPeerProject"));
 const PeerProject = lazy(() => import("./pages/peers/PeerProject"));
-const LiveStatusSection = lazy(() => import("./pages/settings/LiveStatusSection"));
-const InsightsLayout = lazy(() => import("./pages/insights/InsightsLayout"));
-const InsightsOverview = lazy(() => import("./pages/insights/OverviewSection"));
-const InsightsResources = lazy(() => import("./pages/insights/ResourcesSection"));
-const InsightsTraffic = lazy(() => import("./pages/insights/TrafficSection"));
-const InsightsRequests = lazy(() => import("./pages/insights/RequestsSection"));
-const InsightsAnomalies = lazy(() => import("./pages/insights/AnomaliesSection"));
 
-/** /system was renamed Host; keeps old links (section and ?tab=) working. */
-function LegacySystemRedirect() {
-  const { section } = useParams();
-  const { search } = useLocation();
-  return <Navigate to={`/host${section ? `/${section}` : ""}${search}`} replace />;
+/** Pages that moved keep answering at their old address; anything unknown goes to the overview. */
+function MovedPage() {
+  const { pathname, search, hash } = useLocation();
+  return <Navigate to={legacyTarget(pathname, search, hash) ?? "/overview"} replace />;
+}
+
+/** Settings had more sections; an unknown one shows the list instead of leaving Settings. */
+function MovedSetting() {
+  const { pathname, search, hash } = useLocation();
+  return <Navigate to={legacyTarget(pathname, search, hash) ?? "/settings"} replace />;
 }
 
 /** Shared shell for every signed-in page. Mounted once as a layout route, so
@@ -65,30 +80,22 @@ function PrivateLayout() {
   if (!isAuthenticated()) return <Navigate to={`/?next=${encodeURIComponent(location.pathname + location.search)}`} replace />;
   return (
     <SystemProvider>
-      <div className="app-shell">
-        <Nav />
-        <GlobalRealtime />
-        <GlobalActionToasts />
-        <CommandPalette />
-        <div className="app-content">
-          <UpdateNotice />
-          <BrowserPushRecoveryNotice />
-          <Suspense
-            fallback={(
-              <main className="main">
-                <div className="empty" style={{ padding: 48 }}><Loader size={22} className="spin" /></div>
-              </main>
-            )}
-          >
-            <Outlet />
-          </Suspense>
-        </div>
-      </div>
+      <GlobalRealtime />
+      <GlobalActionToasts />
+      <CommandPalette />
+      <Shell>
+        <UpdateNotice />
+        <BrowserPushRecoveryNotice />
+        <Suspense fallback={<main className="main"><div className="empty" style={{ padding: 48 }}><Loader size={22} className="spin" /></div></main>}>
+          <Outlet />
+        </Suspense>
+      </Shell>
     </SystemProvider>
   );
 }
 
 function AppRoutes() {
+  const phone = usePhone();
   return (
     <ConfirmProvider>
       <UnsavedChangesProvider>
@@ -96,64 +103,57 @@ function AppRoutes() {
           <Route path="/" element={<Login />} />
           <Route element={<PrivateLayout />}>
             <Route path="/oauth/consent" element={<OAuthConsent />} />
-            <Route path="/logs" element={<Logs />} />
-            <Route path="/home" element={<Home />} />
+            <Route path="/overview" element={<Overview />} />
             <Route path="/projects" element={<Projects />} />
             <Route path="/projects/:id/:tab?" element={<ProjectPage />} />
             <Route path="/instances/:id/:tab?" element={<ProjectDetails />} />
-            <Route path="/fleet" element={<FleetPage />} />
             <Route path="/peers/:peerId" element={<PeerLayout />}>
               <Route index element={<PeerProjects />} />
               <Route path="new" element={<NewPeerProject />} />
               <Route path="projects/:projectId" element={<PeerProject />} />
             </Route>
-            <Route path="/credentials" element={<Navigate to="/settings/credentials" replace />} />
-            <Route path="/host/:section?" element={<System />} />
-            <Route path="/system/:section?" element={<LegacySystemRedirect />} />
-            <Route path="/infrastructure/*" element={<Navigate to="/host/hardware" replace />} />
+            <Route path="/domains" element={<DomainsLayout />}>
+              <Route path="hostnames" element={<HostnamesPage />} />
+              <Route path="base" element={<BaseDomains />} />
+              <Route path="dns" element={<DnsPage />} />
+              <Route path="console" element={<StackportAddress />} />
+              <Route path="proxy" element={<ProxySection />} />
+              <Route path="*" element={<Navigate to="/domains/hostnames" replace />} />
+              <Route index element={<Navigate to="/domains/hostnames" replace />} />
+            </Route>
+            <Route path="/traffic" element={<TrafficLayout />}>
+              <Route path="overview" element={<TrafficOverview />} />
+              <Route path="hostnames" element={<TrafficHostnames />} />
+              <Route path="requests" element={<TrafficRequests />} />
+              <Route path="anomalies" element={<TrafficAnomalies />} />
+              <Route path="*" element={<Navigate to="/traffic/overview" replace />} />
+              <Route index element={<Navigate to="/traffic/overview" replace />} />
+            </Route>
+            <Route path="/activity" element={<Activity />} />
+            <Route path="/server" element={<ServerLayout />}>
+              <Route path="health" element={<HealthPage />} />
+              <Route path="containers" element={<DockerSection view="containers" />} />
+              <Route path="network" element={<NetworksSection />} />
+              <Route path="storage" element={<DockerSection view="storage" />} />
+              <Route path="backups" element={<BackupSection />} />
+              <Route path="updates" element={<UpdatesPage />} />
+              <Route path="*" element={<Navigate to="/server/health" replace />} />
+              <Route index element={<Navigate to="/server/health" replace />} />
+            </Route>
             <Route path="/settings" element={<SettingsLayout />}>
-              <Route index element={<Navigate to="general" replace />} />
-              <Route path="general" element={<GeneralSection />} />
-              <Route path="account" element={<AccountSection />} />
-              <Route path="deploy-triggers" element={<Navigate to="/settings/github?view=triggers" replace />} />
-              <Route path="infrastructure" element={<Navigate to="/settings/general" replace />} />
               <Route path="notifications" element={<NotificationsSection />} />
-              <Route path="credentials" element={<Credentials />} />
-              <Route path="mcp" element={<McpSection />} />
-              <Route path="peers" element={<PeersSection />} />
-              <Route path="backup" element={<BackupSection />} />
-              <Route path="live-status" element={<LiveStatusSection />} />
-              <Route path="protections" element={<ProtectionsSection />} />
-              {/* Pages that moved: Container defaults and Project protections became Protections; Storage and Maintenance went to Host. */}
-              <Route path="hardening" element={<Navigate to="/settings/protections" replace />} />
-              <Route path="enforcement" element={<Navigate to="/settings/protections" replace />} />
-              <Route path="storage" element={<Navigate to="/host/docker?view=storage" replace />} />
-              <Route path="maintenance" element={<Navigate to="/host/docker?view=storage" replace />} />
-              <Route path="domains" element={<DomainsSection />} />
-              <Route path="hostinger" element={<HostingerSection />} />
-              <Route path="access" element={<InstanceAccessSection />} />
-              <Route path="github" element={<SourceControlSection />} />
-              <Route path="encryption" element={<Navigate to="/settings/account?view=encryption" replace />} />
-              <Route path="*" element={<Navigate to="general" replace />} />
+              <Route path="account" element={<AccountSection />} />
+              <Route path="git" element={<SourceControlSection />} />
+              <Route path="defaults" element={<ProtectionsSection />} />
+              <Route path="credentials" element={<CredentialsPage />} />
+              <Route path="api" element={<McpSection />} />
+              <Route path="servers" element={<ServersPage />} />
+              <Route path="*" element={<MovedSetting />} />
             </Route>
-            <Route path="/insights" element={<InsightsLayout />}>
-              <Route index element={<Navigate to="overview" replace />} />
-              <Route path="overview" element={<InsightsOverview />} />
-              <Route path="resources" element={<InsightsResources />} />
-              <Route path="traffic" element={<InsightsTraffic />} />
-              <Route path="requests" element={<InsightsRequests />} />
-              <Route path="anomalies" element={<InsightsAnomalies />} />
-              <Route path="*" element={<Navigate to="overview" replace />} />
-            </Route>
-            <Route path="/metrics" element={<Navigate to="/insights/overview" replace />} />
-            <Route path="/traffic" element={<Navigate to="/insights/traffic" replace />} />
+            <Route path="*" element={<MovedPage />} />
           </Route>
-          <Route path="/integrations" element={<Navigate to="/settings/general" replace />} />
-          <Route path="/vps" element={<Navigate to="/host/hardware" replace />} />
-          <Route path="/hardware" element={<Navigate to="/host/hardware" replace />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
-        <Toaster position="top-right" />
+        <Toaster position={phone ? "top-center" : "bottom-right"} />
       </UnsavedChangesProvider>
     </ConfirmProvider>
   );

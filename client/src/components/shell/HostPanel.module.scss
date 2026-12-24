@@ -1,0 +1,117 @@
+.warning { color: var(--warning); }
+.critical { color: var(--danger); }
+
+.host-panel {
+  display: grid;
+  gap: 12px;
+  padding: 8px;
+}
+
+.gauges {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.gauge {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+}
+
+.gauge-track {
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 6;
+}
+
+.gauge-fill {
+  fill: none;
+  stroke: #7d80ff;
+  stroke-width: 6;
+  stroke-linecap: round;
+  transition: stroke-dasharray 0.4s ease;
+
+  &.warning { stroke: var(--warning); color: inherit; }
+  &.critical { stroke: var(--danger); color: inherit; }
+}
+
+.gauge-value {
+  fill: var(--text);
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.gauge-label {
+  font-size: 12px;
+  color: var(--text);
+}
+
+.gauge-sub {
+  font-size: 12px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+  font-size: 13px;
+
+  dt { color: var(--dim); }
+
+  dd {
+    margin: 0;
+    text-align: right;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+.spark {
+  display: grid;
+  gap: 4px;
+
+  svg { display: block; }
+}
+
+.spark-cpu,
+.spark-mem {
+  fill: none;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.spark-cpu { stroke: #7d80ff; }
+.spark-mem { stroke: #5fb7e8; }
+
+.spark-legend {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--dim);
+
+  i {
+    display: inline-block;
+    width: 8px;
+    height: 2px;
+    margin-left: 4px;
+  }
+}
+
+.spark-cpu-key { background: #7d80ff; }
+.spark-mem-key { background: #5fb7e8; }
+
+.more {
+  justify-self: end;
+  font-size: 12px;
+  color: var(--link);
+  text-decoration: none;
+
+  &:hover { text-decoration: underline; }
+}

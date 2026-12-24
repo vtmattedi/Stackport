@@ -1,6 +1,6 @@
 # Full backup and restore from the dashboard
 
-Settings > Backup. One encrypted file holds an instance's settings and secrets (level 1) and **every project with its data** (level 3); another Stackport restores it, becoming a copy of the first. (For one project moved while the source is stopped, see [peer-control.md](peer-control.md).)
+Server > Backups. One encrypted file holds an instance's settings and secrets (level 1) and **every project with its data** (level 3); another Stackport restores it, becoming a copy of the first. (For one project moved while the source is stopped, see [peer-control.md](peer-control.md).)
 
 ## The file
 
@@ -10,7 +10,7 @@ An `.spbackup` (the same sealed container as every other archive) whose first en
 
 A job on the instance being copied. Projects are copied **one at a time** under their project action slots. Manual, scheduled and per-project runs copy a running project the same way, by its copy mode; none stops a project unless its owner chose `stop`. Before a project is paused or stopped, Stackport records its state in `full_backups.quiesced_json`, and `reconcileFullBackups` gives it back after a restart. A project that fails to copy is skipped and named in the run's warning and the archive's `skippedProjects`, so one project does not cost the others their backup; a per-project run still fails. The manual archive stays in `data/backups/` for 24 hours. After local archive verification, the scheduled worker can upload the encrypted archive to B2.
 
-Each project chooses how a running project is copied (Settings > Backup > Schedules > Project copy modes, stored in `project_backup_copy_modes`; no row means `snapshot`). A project that is not running is always copied as it is.
+Each project chooses how a running project is copied (Server > Backups > Schedules > Project copy modes, stored in `project_backup_copy_modes`; no row means `snapshot`). A project that is not running is always copied as it is.
 
 - `snapshot` (default): a point-in-time copy that never stops the project. Each volume (the managed directory, Compose volumes and attached volumes) is copied twice while the project runs, as a GNU tar incremental chain (`--listed-incremental`): a full level, then the files changed during it. Then Stackport pauses the project's running containers (`docker pause`, which freezes their processes without stopping them), copies a last level with only what changed since, and resumes them. The pause lasts as long as that last level, at most 60 seconds (`SNAPSHOT_MAX_FREEZE_MS`); past that the project is resumed and the copy fails. The levels are replayed (deletions included) in a staging directory on the backup filesystem, which is archived and digested, so the archive verifies on restore. Every volume is as it was at one moment, which is crash-consistent: a database starts from it as after a power cut. The paused container IDs are recorded first, so a restart resumes them; containers that were already paused are left alone. The run's log says how long each project was paused. The manifest sets `snapshotCopy`.
 - `dump`: runs the project's dump command with `sh -c` in the running container of the chosen Compose service (`docker exec`), writes its standard output to `.stackport-dumps/<service>.dump` in the project's managed data directory, then takes a snapshot. For Postgres the suggested command is `pg_dump --format=custom`; restore it with `pg_restore`.
@@ -18,7 +18,7 @@ Each project chooses how a running project is copied (Settings > Backup > Schedu
 - `verified`: the same staged extraction, but the tree must match the source digests taken before and after capture: any change fails the copy.
 - `stop`: stops the project's containers for the copy and starts them again.
 
-Full backups copy instance and project data and seal the archive in a subprocess. The server records progress, owns project locks, and returns stopped projects to their prior state after cancellation or a restart. Cancel a running manual backup from Settings → Backup. The Docker volume helpers are named and labeled so cancellation can remove the helpers for one operation, and startup removes abandoned helpers for the installation.
+Full backups copy instance and project data and seal the archive in a subprocess. The server records progress, owns project locks, and returns stopped projects to their prior state after cancellation or a restart. Cancel a running manual backup from Server → Backups. The Docker volume helpers are named and labeled so cancellation can remove the helpers for one operation, and startup removes abandoned helpers for the installation.
 
 Stackport records the IDs of the running containers and restarts those same containers after copying. Their existing images and environment are preserved, and services that were already stopped stay stopped. The project's original pause flag is restored even when a container fails to restart. A failed recovery stops the backup and keeps its recovery record for the monitor to retry under the project's action slot. A new backup and deletion of that record are refused until recovery succeeds.
 
