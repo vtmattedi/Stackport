@@ -1,5 +1,5 @@
 .overlay {
-  --stackport-loading-brand: var(--brand, #6366f1);
+  --stackport-loading-brand: var(--brand, #5558e8);
   --stackport-loading-port: var(--stackport-port-color, #ffffff);
   --stackport-loading-copy: rgba(248, 250, 252, 0.74);
   position: fixed;
@@ -10,7 +10,7 @@
   padding: 28px;
   color: var(--stackport-loading-copy);
   background:
-    radial-gradient(circle at 50% 38%, rgba(99, 102, 241, 0.2), transparent 28%),
+    radial-gradient(circle at 50% 38%, rgba(125, 128, 255, 0.2), transparent 28%),
     rgba(10, 12, 15, 0.74);
   opacity: 0;
   pointer-events: none;
@@ -75,7 +75,7 @@
   --stackport-loading-port: #ffffff;
   --stackport-loading-copy: rgba(248, 250, 252, 0.72);
   background:
-    radial-gradient(circle at 50% 38%, rgba(99, 102, 241, 0.22), transparent 28%),
+    radial-gradient(circle at 50% 38%, rgba(125, 128, 255, 0.22), transparent 28%),
     rgba(0, 0, 0, 0.82);
 }
 
@@ -84,7 +84,7 @@
   --stackport-loading-port: #090909;
 }
 
-@media (max-width: 620px) {
+@media (max-width: 760px) {
   .content {
     gap: 24px;
   }

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { Button } from "../../components/ui/button";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Dialog } from "radix-ui";
 import { Clock, Copy, Eye, EyeOff, Filter, Search, X } from "lucide-react";
@@ -28,10 +29,10 @@ export function HealthCheckToggle() {
 export function MaskIpsButton() {
   const { maskIps, setMaskIps } = useInsights();
   return (
-    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setMaskIps(!maskIps)} aria-pressed={maskIps} title="Hide the last part of client IPs">
+    <Button variant="outline" size="sm" type="button" onClick={() => setMaskIps(!maskIps)} aria-pressed={maskIps} title="Hide the last part of client IPs">
       {maskIps ? <EyeOff size={13} /> : <Eye size={13} />}
       {maskIps ? "IPs masked" : "Mask IPs"}
-    </button>
+    </Button>
   );
 }
 
@@ -95,17 +96,17 @@ export function RequestDetail({ entry, onClose }: { entry: NginxLogEntry; onClos
             {masked && <p className="muted-text mt-3">Reveal the full address to filter by it.</p>}
             <div className={styles.modalActions}>
               {maskIps && (
-                <button type="button" className="btn btn-ghost" onClick={() => setRevealed(value => !value)}>
+                <Button variant="outline" type="button" onClick={() => setRevealed(value => !value)}>
                   {masked ? "Reveal full IP" : "Hide full IP"}
-                </button>
+                </Button>
               )}
-              <button type="button" className="btn btn-ghost" disabled={masked}
+              <Button variant="outline" type="button" disabled={masked}
                 onClick={() => { setRequestedClientIp(entry.ip); onClose(); navigate("/insights/requests"); }}>
                 <Search size={13} />Filter by full IP
-              </button>
-              <button type="button" className="btn btn-ghost" onClick={() => void copyIp()}>
+              </Button>
+              <Button variant="outline" type="button" onClick={() => void copyIp()}>
                 <Copy size={13} />{masked ? "Copy masked IP" : "Copy IP"}
-              </button>
+              </Button>
             </div>
           </Dialog.Content>
         </Dialog.Overlay>
@@ -198,18 +199,18 @@ export default function RequestsSection() {
         </div>
         <Field label="Method" htmlFor="requests-method"><AppSelect id="requests-method" value={method} onValueChange={setMethod} options={methodOptions} triggerClassName={styles.filterSelect} size="sm" /></Field>
         <Field label="Status" htmlFor="requests-status"><AppSelect id="requests-status" value={statusClass} onValueChange={setStatusClass} options={STATUS_FILTERS} triggerClassName={styles.filterSelect} size="sm" /></Field>
-        <button type="button" className={cn("btn btn-sm", slowOnly ? "btn-primary" : "btn-ghost")} onClick={() => setSlowOnly((v) => !v)} aria-pressed={slowOnly}>
+        <Button variant={slowOnly ? "default" : "outline"} size="sm" type="button" onClick={() => setSlowOnly((v) => !v)} aria-pressed={slowOnly}>
           <Clock size={12} />Slow ≥ 1 s
-        </button>
-        <button type="button" className={cn("btn btn-sm", flaggedOnly ? "btn-primary" : "btn-ghost")} onClick={() => setFlaggedOnly((v) => !v)} aria-pressed={flaggedOnly}>
+        </Button>
+        <Button variant={flaggedOnly ? "default" : "outline"} size="sm" type="button" onClick={() => setFlaggedOnly((v) => !v)} aria-pressed={flaggedOnly}>
           <Filter size={12} />Flagged only
-        </button>
+        </Button>
       </div>
 
       {(clientIp || rule || host) && <div className="form-actions">
-        {clientIp && <button type="button" className="btn btn-ghost btn-sm" aria-label="Clear client IP filter" onClick={() => setClientIp("")}>Client IP {maskIp(clientIp, maskIps)} <X size={12} /></button>}
-        {rule && <button type="button" className="btn btn-ghost btn-sm" aria-label="Clear rule filter" onClick={() => clearFilter("rule")}>{rule.label} <X size={12} /></button>}
-        {host && <button type="button" className="btn btn-ghost btn-sm max-w-full wrap-anywhere" aria-label="Clear host filter" onClick={() => clearFilter("host")}>{maskIps && (/^[\d.]+$/.test(host) || host.includes(":")) ? maskIp(host.replace(/^\[|\]$/g, ""), true) : host} <X size={12} /></button>}
+        {clientIp && <Button variant="outline" size="sm" type="button" aria-label="Clear client IP filter" onClick={() => setClientIp("")}>Client IP {maskIp(clientIp, maskIps)} <X size={12} /></Button>}
+        {rule && <Button variant="outline" size="sm" type="button" aria-label="Clear rule filter" onClick={() => clearFilter("rule")}>{rule.label} <X size={12} /></Button>}
+        {host && <Button variant="outline" size="sm" className="max-w-full wrap-anywhere" type="button" aria-label="Clear host filter" onClick={() => clearFilter("host")}>{maskIps && (/^[\d.]+$/.test(host) || host.includes(":")) ? maskIp(host.replace(/^\[|\]$/g, ""), true) : host} <X size={12} /></Button>}
       </div>}
       {rule && !rules[rule.id] && <Notice>This rule is off. Enable it in Anomalies or clear the rule filter.</Notice>}
       <div className={styles.metaLine}>

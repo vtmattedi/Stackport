@@ -75,9 +75,9 @@ export function ChangePasswordDialog({ onClose }: { onClose: () => void }) {
                 autoFocus
                 autoComplete="current-password"
               />
-              <button type="button" className={cn("btn-icon", styles.inputIconBtn)} onClick={() => setShowCurrent(!showCurrent)} aria-label={showCurrent ? "Hide password" : "Show password"}>
+              <Button variant="ghost" size="icon-sm" className={styles.inputIconBtn} type="button" onClick={() => setShowCurrent(!showCurrent)} aria-label={showCurrent ? "Hide password" : "Show password"}>
                 {showCurrent ? <EyeOff size={14} /> : <Eye size={14} />}
-              </button>
+              </Button>
             </div>
           </div>
 
@@ -92,9 +92,9 @@ export function ChangePasswordDialog({ onClose }: { onClose: () => void }) {
                 required
                 autoComplete="new-password"
               />
-              <button type="button" className={cn("btn-icon", styles.inputIconBtn)} onClick={() => setShowNext(!showNext)} aria-label={showNext ? "Hide password" : "Show password"}>
+              <Button variant="ghost" size="icon-sm" className={styles.inputIconBtn} type="button" onClick={() => setShowNext(!showNext)} aria-label={showNext ? "Hide password" : "Show password"}>
                 {showNext ? <EyeOff size={14} /> : <Eye size={14} />}
-              </button>
+              </Button>
             </div>
           </div>
 

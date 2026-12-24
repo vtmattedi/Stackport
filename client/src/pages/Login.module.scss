@@ -6,7 +6,7 @@
   min-height: 100vh;
   padding: 32px;
   background:
-    radial-gradient(circle at 18% 20%, rgba(99, 102, 241, 0.18), transparent 28%),
+    radial-gradient(circle at 18% 20%, rgba(125, 128, 255, 0.18), transparent 28%),
     linear-gradient(135deg, rgba(255, 255, 255, 0.03), transparent 45%),
     var(--bg);
 }
@@ -34,7 +34,7 @@
 }
 
 .kicker {
-  color: var(--brand-hover);
+  color: var(--link);
   font-family: "Sansation", var(--font);
   font-size: 15px;
   font-weight: 700;
@@ -80,7 +80,7 @@
     white-space: nowrap;
 
     svg {
-      color: var(--brand-hover);
+      color: var(--link);
       flex-shrink: 0;
     }
   }
@@ -125,7 +125,7 @@
   strong { overflow-wrap: anywhere; }
 }
 
-@media (max-width: 880px) {
+@media (max-width: 960px) {
   .login-wrap {
     align-items: stretch;
     flex-direction: column;
@@ -144,7 +144,7 @@
   }
 }
 
-@media (max-width: 520px) {
+@media (max-width: 760px) {
   .login-wrap {
     padding: 22px;
   }

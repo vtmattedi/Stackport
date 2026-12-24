@@ -849,22 +849,21 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
                               disabled={sourceFilesLocked}
                               onChange={(e) => set((s) => ({ supportFiles: s.supportFiles.map((f, i) => i === index ? { ...f, path: e.target.value } : f) }))}
                             />
-                            <button
+                            <Button variant="ghost" size="icon-sm"
                               type="button"
-                              className="btn-icon"
                               onClick={() => set((s) => ({ supportFiles: s.supportFiles.filter((_, i) => i !== index) }))}
                               disabled={sourceFilesLocked}
                               aria-label="Remove file"
                             >
                               <X size={14} />
-                            </button>
+                            </Button>
                           </div>
                         ))}
                         <div>
-                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => set((s) => ({ supportFiles: [...s.supportFiles, { file: null, path: "" }] }))} disabled={sourceFilesLocked}>
+                          <Button variant="outline" size="sm" type="button" onClick={() => set((s) => ({ supportFiles: [...s.supportFiles, { file: null, path: "" }] }))} disabled={sourceFilesLocked}>
                             <Plus size={13} />
                             Add support file
-                          </button>
+                          </Button>
                         </div>
                       </div>
                     </Field>
@@ -925,9 +924,9 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
                           placeholder="Select a branch"
                           options={state.branches.map((branch) => ({ value: branch.name, label: branch.name }))}
                           action={(
-                            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void refreshBranches()} disabled={busy} title="Refresh branches">
+                            <Button variant="outline" size="sm" type="button" onClick={() => void refreshBranches()} disabled={busy} title="Refresh branches">
                               {state.loadingBranches ? <Loader size={13} className="spin" /> : <RefreshCw size={13} />}
-                            </button>
+                            </Button>
                           )}
                         />
                       )}
@@ -989,10 +988,10 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
                 title="Environment"
                 icon={<FileText size={12} />}
                 aside={(
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => set({ envEditorPath: undefined })} disabled={busy}>
+                  <Button variant="outline" size="sm" type="button" onClick={() => set({ envEditorPath: undefined })} disabled={busy}>
                     <Settings2 size={13} />
                     Open env editor
-                  </button>
+                  </Button>
                 )}
               >
                 {state.envFiles.length === 0 && missingEnvRefs.length === 0 && (
@@ -1033,7 +1032,7 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
                   <div className="field field-wide">
                     <label>Hostname</label>
                     {baseDomainsFailed ? (
-                      <p className="muted-text">The base domains could not be loaded. <button type="button" className="btn btn-ghost" onClick={() => setBaseDomainsTry((n) => n + 1)}>Retry</button></p>
+                      <p className="muted-text">The base domains could not be loaded. <Button variant="outline" type="button" onClick={() => setBaseDomainsTry((n) => n + 1)}>Retry</Button></p>
                     ) : baseDomains !== null && baseDomains.length === 0 ? (
                       <p className="muted-text">Add a base domain in Settings &gt; Domains to route this project: it can only be routed to a base domain or a subdomain of one.</p>
                     ) : (
@@ -1072,13 +1071,13 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
               </Section>
 
               <div className="wizard-actions">
-                <button type="button" className="btn btn-ghost" onClick={() => void requestClose()} disabled={busy}>
+                <Button variant="outline" type="button" onClick={() => void requestClose()} disabled={busy}>
                   {resumeProject ? "Close" : "Cancel"}
-                </button>
-                <button type="button" className="btn btn-primary" onClick={startDeploy} disabled={busy || routingIncomplete || !state.composeFile || (isGithub && !state.branch)} title={labelInvalid ? "The hostname label is not valid" : routingIncomplete ? "Pick the service and port the domain should reach" : undefined}>
+                </Button>
+                <Button type="button" onClick={startDeploy} disabled={busy || routingIncomplete || !state.composeFile || (isGithub && !state.branch)} title={labelInvalid ? "The hostname label is not valid" : routingIncomplete ? "Pick the service and port the domain should reach" : undefined}>
                   <Rocket size={14} />
                   Deploy
-                </button>
+                </Button>
               </div>
             </WizardScreen>
           )}
@@ -1105,26 +1104,26 @@ export function NewProjectWizard({ projects, credentials, resumeProject, onClose
               <div className="wizard-actions">
                 {state.finished ? (
                   <>
-                    <button type="button" className="btn btn-ghost" onClick={onClose}>Close</button>
+                    <Button variant="outline" type="button" onClick={onClose}>Close</Button>
                     {!resumeProject && (
-                      <button type="button" className="btn btn-secondary" onClick={addAnother}>
+                      <Button variant="outline" type="button" onClick={addAnother}>
                         <Plus size={14} />
                         Add another
-                      </button>
+                      </Button>
                     )}
-                    <button type="button" className="btn btn-primary" onClick={openProject}>
+                    <Button type="button" onClick={openProject}>
                       <FolderDot size={14} />
                       Open project
-                    </button>
+                    </Button>
                   </>
                 ) : (
                   <>
-                    <button type="button" className="btn btn-ghost" onClick={() => set({ stage: "configure", error: "" })} disabled={busy}>Back to configure</button>
+                    <Button variant="outline" type="button" onClick={() => set({ stage: "configure", error: "" })} disabled={busy}>Back to configure</Button>
                     {failedStep && (
-                      <button type="button" className="btn btn-primary" onClick={() => void runDeploy(failedStep.id)} disabled={busy}>
+                      <Button type="button" onClick={() => void runDeploy(failedStep.id)} disabled={busy}>
                         <RefreshCw size={14} />
                         Retry {failedStep.label.toLowerCase()}
-                      </button>
+                      </Button>
                     )}
                   </>
                 )}

@@ -66,7 +66,7 @@ export function MoveProgress({ moveId, sourceName, targetName, targetPeerId }: {
         {run.steps.map((step, index) => (
           <li key={`${step.name}:${index}`} className="flex gap-2 text-[13px]">
             <span className="mt-0.5 shrink-0">
-              {step.status === "ok" ? <Check size={14} className="text-[var(--ok,#22c55e)]" /> : step.status === "failed" ? <X size={14} className="text-destructive" /> : ended ? <CircleDashed size={14} className="text-[var(--dim)]" /> : <Loader size={14} className="spin" />}
+              {step.status === "ok" ? <Check size={14} className="text-[var(--success)]" /> : step.status === "failed" ? <X size={14} className="text-destructive" /> : ended ? <CircleDashed size={14} className="text-[var(--dim)]" /> : <Loader size={14} className="spin" />}
             </span>
             <span className="min-w-0">
               <span className="font-medium">{step.name}</span>
@@ -88,7 +88,7 @@ export function MoveProgress({ moveId, sourceName, targetName, targetPeerId }: {
       {run.transfer && (run.transfer.notCarried.length > 0 || run.transfer.warnings.length > 0 || run.transfer.hostnames.length > 0) && (
         <div className="rounded-md border border-border p-3 text-xs">
           {run.transfer.hostnames.length > 0 && <div className="mb-2">Hostname on {targetName}: <span className="mono">{run.transfer.hostnames.join(", ")}</span>. It starts without TLS: point its DNS here, then turn TLS on from the project's Hostnames tab.</div>}
-          {run.transfer.warnings.map((warning) => <div key={warning} className="mb-1 text-[var(--warn,#d97706)]">{warning}</div>)}
+          {run.transfer.warnings.map((warning) => <div key={warning} className="mb-1 text-[var(--warning)]">{warning}</div>)}
           {run.transfer.notCarried.length > 0 && (
             <details>
               <summary className="cursor-pointer text-[var(--dim)]">Not carried over ({run.transfer.notCarried.length})</summary>

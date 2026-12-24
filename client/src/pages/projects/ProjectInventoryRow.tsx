@@ -87,7 +87,7 @@ export function ProjectInventoryRow({ project: item, observed, groupBy, githubCr
             <Star
               size={14}
               fill={item.favorite ? "currentColor" : "none"}
-              style={item.favorite ? { color: "var(--brand)" } : undefined}
+              style={item.favorite ? { color: "var(--link)" } : undefined}
             />
           </Button>
           <div className={styles.nameStack}>

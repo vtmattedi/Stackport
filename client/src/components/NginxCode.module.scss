@@ -9,14 +9,14 @@
   font-size: 12px;
   line-height: 1.55;
   tab-size: 4;
-  scrollbar-color: #6366f1 rgba(13, 17, 23, 0.65);
+  scrollbar-color: #5558e8 rgba(11, 13, 20, 0.65);
 
   *::-webkit-scrollbar-thumb,
   &::-webkit-scrollbar-thumb {
     background: linear-gradient(180deg, #7c3aed, #06b6d4);
   }
 
-  &:focus-within { border-color: var(--brand); }
+  &:focus-within { border-color: var(--link); }
 }
 
 .nginx-code-view {
@@ -61,14 +61,14 @@
   caret-color: var(--text);
   -webkit-text-fill-color: transparent;
 
-  &::selection { background: rgba(99, 102, 241, 0.35); }
+  &::selection { background: rgba(125, 128, 255, 0.35); }
 }
 
 .nginx-code-line { min-height: 1.55em; }
 
 // Token colours
 .nginx-token-plain    { color: var(--text); }
-.nginx-token-comment  { color: #7d8590; }
+.nginx-token-comment  { color: #9aa3b8; }
 .nginx-token-directive { color: #79c0ff; }
 .nginx-token-variable { color: #ffa657; }
 .nginx-token-string   { color: #a5d6ff; }

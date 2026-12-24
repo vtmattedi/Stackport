@@ -106,7 +106,7 @@ export function Combobox({ value, onValueChange, options, placeholder = "Select"
           {rows.map((option, index) => (
             <div key={option.value}>
               {(index === 0 || (rows[index - 1].group ?? "") !== (option.group ?? "")) && option.group && (
-                <div className="px-2 pt-2 pb-1 text-[11px] font-semibold tracking-wide text-[var(--dim)] uppercase">{option.group}</div>
+                <div className="px-2 pt-2 pb-1 text-xs font-semibold text-[var(--dim)]">{option.group}</div>
               )}
               <div
                 role="option"

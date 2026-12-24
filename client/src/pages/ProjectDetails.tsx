@@ -619,10 +619,10 @@ export default function ProjectDetails() {
           )}
           {project && <SectionPicker label="Project sections" sections={PROJECT_TABS.map(({ id, label }) => ({ label, href: `/instances/${project.id}/${id}` }))} />}
           <div className={styles.titleActions}>
-            <Link className="btn btn-ghost btn-sm" to={project ? `/projects/${project.projectId}/instances` : "/projects"}>
+            <Button asChild variant="outline" size="sm"><Link to={project ? `/projects/${project.projectId}/instances` : "/projects"}>
               <ArrowLeft size={13} />
               {project ? "Project" : "Projects"}
-            </Link>
+            </Link></Button>
           </div>
         </header>
 
@@ -809,22 +809,22 @@ export default function ProjectDetails() {
                             disabled={uploadingFiles}
                             onChange={(e) => updateReuploadSupportFile(index, { path: e.target.value })}
                           />
-                          <button type="button" className="btn-icon" onClick={() => removeReuploadSupportFile(index)} disabled={uploadingFiles} aria-label="Remove file">
+                          <Button variant="ghost" size="icon-sm" type="button" onClick={() => removeReuploadSupportFile(index)} disabled={uploadingFiles} aria-label="Remove file">
                             <X size={14} />
-                          </button>
+                          </Button>
                         </div>
                       ))}
-                      <button type="button" className="btn btn-ghost btn-sm" onClick={addReuploadSupportFile} disabled={uploadingFiles}>
+                      <Button variant="outline" size="sm" type="button" onClick={addReuploadSupportFile} disabled={uploadingFiles}>
                         <Plus size={13} />
                         Add support file
-                      </button>
+                      </Button>
                     </div>
                     <div className="wizard-actions">
-                      <button type="button" className="btn btn-ghost" onClick={() => setReuploadOpen(false)} disabled={uploadingFiles}>Cancel</button>
-                      <button type="button" className="btn btn-primary" onClick={() => void runReupload()} disabled={uploadingFiles || !reuploadComposeFile}>
+                      <Button variant="outline" type="button" onClick={() => setReuploadOpen(false)} disabled={uploadingFiles}>Cancel</Button>
+                      <Button type="button" onClick={() => void runReupload()} disabled={uploadingFiles || !reuploadComposeFile}>
                         {uploadingFiles ? <Loader size={14} className="spin" /> : <Upload size={14} />}
                         Upload &amp; deploy
-                      </button>
+                      </Button>
                     </div>
                   </div>
                 )}

@@ -48,7 +48,7 @@ export default function ProjectPage() {
         <h1 className={styles.titleName}><FolderDot size={20} /><span>{project?.name ?? "Project"}</span></h1>
         {project && <SectionPicker label="Project sections" sections={TABS.map(({ id: tabId, label }) => ({ label, href: `/projects/${project.id}/${tabId}` }))} />}
         <div className={styles.titleActions}>
-          <Link className="btn btn-ghost btn-sm" to="/projects"><ArrowLeft size={13} />Projects</Link>
+          <Button asChild variant="outline" size="sm"><Link to="/projects"><ArrowLeft size={13} />Projects</Link></Button>
         </div>
       </header>
       {projects === null ? <div className="empty" style={{ padding: 48 }}><Loader size={22} className="spin" /></div>

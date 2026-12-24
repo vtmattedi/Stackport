@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { Button } from "../../components/ui/button";
 import { Link } from "react-router-dom";
 import { ChevronRight, Globe, Radar, Route, ScrollText, ShieldAlert } from "lucide-react";
 import { AreaChart, Area, CartesianGrid, XAxis, YAxis, Tooltip, Legend, ResponsiveContainer } from "recharts";
@@ -211,9 +212,9 @@ export default function TrafficSection() {
                                 <span className={styles.dim}>{(d.uniqueIps ?? 0).toLocaleString()} visitors · {formatPct(r.rate4xx)} client errors</span>
                                 <span className={styles.dim}>{r.count5xx.toLocaleString()} server errors · {formatBytes(d.bytes)} sent</span>
                                 <span className={styles.dim}>{hostSample?.flagged ?? 0} flagged in sample</span>
-                                <Link to={trafficDetailsHref("requests", { host })} className="btn btn-ghost btn-sm"><ScrollText size={12} />Requests</Link>
-                                <Link to={trafficDetailsHref("anomalies", { host })} className="btn btn-ghost btn-sm"><ShieldAlert size={12} />Anomalies</Link>
-                                {owner && <Link to={`/instances/${owner.id}`} className="btn btn-ghost btn-sm"><Globe size={12} />Instance</Link>}
+                                <Button asChild variant="outline" size="sm"><Link to={trafficDetailsHref("requests", { host })}><ScrollText size={12} />Requests</Link></Button>
+                                <Button asChild variant="outline" size="sm"><Link to={trafficDetailsHref("anomalies", { host })}><ShieldAlert size={12} />Anomalies</Link></Button>
+                                {owner && <Button asChild variant="outline" size="sm"><Link to={`/instances/${owner.id}`}><Globe size={12} />Instance</Link></Button>}
                               </div>
                             </div>
                           </td>

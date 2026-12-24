@@ -65,7 +65,7 @@ export function severityVariant(sev: Severity): "destructive" | "secondary" | "o
 // ── Status helpers ───────────────────────────────────────────────────────
 export function statusColor(status: number): string {
   if (status >= 500) return "var(--danger)";
-  if (status >= 400) return "#f0b429";
+  if (status >= 400) return "#e9b44c";
   if (status >= 300) return "var(--brand)";
   return "var(--success)";
 }

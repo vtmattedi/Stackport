@@ -13,7 +13,7 @@ export type StackPortLoadingProps = {
   label?: string
 }
 
-const brandFallback = '#6366f1'
+const brandFallback = '#5558e8'
 const exitDelayMs = 240
 
 function getPathFinalColor(path: SVGPathElement, brandColor: string, portColor: string) {

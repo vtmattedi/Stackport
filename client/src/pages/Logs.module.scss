@@ -93,6 +93,6 @@
   .record-details summary { min-height: 44px; }
 }
 
-@media (max-width: 480px) {
+@media (max-width: 760px) {
   .search-fields { grid-template-columns: minmax(0, 1fr); }
 }

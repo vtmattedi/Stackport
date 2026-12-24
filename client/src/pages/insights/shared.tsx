@@ -24,9 +24,10 @@ export function periodInfo(period: PeriodId) {
 }
 
 // ── Colors ───────────────────────────────────────────────────────────────
-export const SERIES_COLORS = ["#6366f1", "#3fb950", "#f0b429", "#f85149", "#22d3ee", "#c084fc", "#818cf8", "#fb923c"];
-export const STATUS_COLORS = { "2xx": "#3fb950", "3xx": "#6366f1", "4xx": "#f0b429", "5xx": "#f85149" } as const;
-export const CURSOR_FILL = "rgba(255,255,255,0.05)";
+/** Colours that only tell series apart. None of them is a status colour. */
+export const SERIES_COLORS = ["#7d80ff", "#5fb7e8", "#c28cf0", "#e58fb8", "#4fbfb3", "#b7a878", "#9aa3b8", "#5f7fe0"];
+export const STATUS_COLORS = { "2xx": "#45c487", "3xx": "#7d80ff", "4xx": "#e9b44c", "5xx": "#ff7a70" } as const;
+export const CURSOR_FILL = "rgba(255, 255, 255, 0.05)";
 
 // ── Formatters ───────────────────────────────────────────────────────────
 export function formatBytes(bytes: number): string {
@@ -89,11 +90,11 @@ export function SeriesTooltip({ active, payload, label, labelFormatter, valueFor
   if (!active || !payload?.length) return null;
   return (
     <div style={CHART_TOOLTIP_STYLE}>
-      {label && <div style={{ color: "#7d8590", marginBottom: 4 }}>{labelFormatter ? labelFormatter(label) : label}</div>}
+      {label && <div style={{ color: "#9aa3b8", marginBottom: 4 }}>{labelFormatter ? labelFormatter(label) : label}</div>}
       {payload.map((entry) => (
         <div key={entry.name} style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 2 }}>
           <Squircle size={10} fill={entry.color} color="none" strokeWidth={0} style={{ flexShrink: 0 }} />
-          <span style={{ color: "#7d8590" }}>{entry.name}:</span>
+          <span style={{ color: "#9aa3b8" }}>{entry.name}:</span>
           <span>{valueFormatter ? valueFormatter(entry.value) : entry.value.toLocaleString()}</span>
         </div>
       ))}

@@ -6,7 +6,7 @@
 
 .row {
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: 12px;
 }
 
 // The connection row isn't interactive: no hover sweep.
@@ -44,7 +44,7 @@
   border: 1px solid var(--border);
   color: var(--dim);
   font-family: var(--mono);
-  font-size: 9px;
+  font-size: 12px;
   line-height: 12px;
   text-align: center;
   z-index: 2;
@@ -52,18 +52,18 @@
 
 .badge-on {
   background: var(--brand);
-  border-color: var(--brand);
+  border-color: var(--link);
   color: #fff;
 }
 
-.busy { color: var(--brand); }
+.busy { color: var(--link); }
 
 .value {
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.warning { color: var(--warning, #d29922); }
+.warning { color: var(--warning); }
 .critical { color: var(--danger); }
 
 // Connection dot.
@@ -73,9 +73,9 @@
   border-radius: 50%;
 }
 
-.dot-up { background: var(--success); box-shadow: 0 0 0 3px rgba(63, 185, 80, 0.15); }
-.dot-warn { background: var(--warning, #d29922); box-shadow: 0 0 0 3px rgba(210, 153, 34, 0.18); }
-.dot-down { background: var(--danger); box-shadow: 0 0 0 3px rgba(248, 81, 73, 0.15); }
+.dot-up { background: var(--success); box-shadow: 0 0 0 3px rgba(69, 196, 135, 0.15); }
+.dot-warn { background: var(--warning); box-shadow: 0 0 0 3px rgba(233, 180, 76, 0.18); }
+.dot-down { background: var(--danger); box-shadow: 0 0 0 3px rgba(255, 122, 112, 0.15); }
 
 .popover {
   width: 300px !important;
@@ -116,7 +116,7 @@
   stroke-linecap: round;
   transition: stroke-dasharray 0.4s ease;
 
-  &.warning { stroke: var(--warning, #d29922); color: inherit; }
+  &.warning { stroke: var(--warning); color: inherit; }
   &.critical { stroke: var(--danger); color: inherit; }
 }
 
@@ -133,7 +133,7 @@
 }
 
 .gauge-sub {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--dim);
   white-space: nowrap;
 }
@@ -177,7 +177,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--dim);
 
   i {
@@ -194,7 +194,7 @@
 .more {
   justify-self: end;
   font-size: 12px;
-  color: var(--brand-hover);
+  color: var(--link);
   text-decoration: none;
 
   &:hover { text-decoration: underline; }

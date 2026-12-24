@@ -18,7 +18,7 @@ function Field({ label, hint, error, htmlFor, optional, className, children }: {
 }) {
   return (
     <div data-slot="field" className={cn("grid min-w-0 content-start gap-1.5", className)}>
-      <label htmlFor={htmlFor} className="flex flex-wrap items-baseline gap-x-1.5 text-xs font-medium text-[var(--dim)]">
+      <label htmlFor={htmlFor} className="flex flex-wrap items-baseline gap-x-1.5 text-[13px] font-medium text-[var(--dim)]">
         {label}
         {optional && <span className="font-normal opacity-80">(optional)</span>}
       </label>
@@ -38,11 +38,11 @@ function CheckRow({ control, title, hint, htmlFor, className }: {
   className?: string
 }) {
   return (
-    <label htmlFor={htmlFor} className={cn("flex min-h-11 cursor-pointer items-start gap-2.5 text-[13px] leading-snug md:min-h-0", className)}>
+    <label htmlFor={htmlFor} className={cn("flex min-h-11 cursor-pointer items-start gap-2.5 text-sm leading-snug md:min-h-0", className)}>
       <span className="mt-0.5 flex shrink-0">{control}</span>
       <span className="grid gap-0.5">
         <span>{title}</span>
-        {hint && <span className="text-xs leading-relaxed text-[var(--dim)]">{hint}</span>}
+        {hint && <span className="text-[13px] leading-relaxed text-[var(--dim)]">{hint}</span>}
       </span>
     </label>
   )

@@ -16,7 +16,7 @@
   cursor: pointer;
 
   &:hover { border-color: var(--dim); }
-  &:focus-visible { outline: none; border-color: var(--brand); }
+  &:focus-visible { outline: none; border-color: var(--link); }
 
   > .trunc { flex: 1; text-align: left; }
 }
@@ -24,7 +24,7 @@
 .trigger-scoped {
   border-color: color-mix(in srgb, var(--brand) 55%, var(--border));
 
-  .trigger-icon { color: var(--brand); }
+  .trigger-icon { color: var(--link); }
 }
 
 .trigger-icon { flex-shrink: 0; color: var(--dim); }
@@ -33,9 +33,9 @@
   flex-shrink: 0;
   padding: 1px 6px;
   border-radius: 999px;
-  font-size: 10px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
-  color: var(--brand-hover);
+  color: var(--link);
   background: color-mix(in srgb, var(--brand) 18%, transparent);
 }
 
@@ -75,7 +75,7 @@
   background: var(--bg);
   color: var(--dim);
 
-  &:focus-within { border-color: var(--brand); }
+  &:focus-within { border-color: var(--link); }
 
   input {
     flex: 1;
@@ -118,7 +118,7 @@
   border: 0;
   background: transparent;
   color: var(--dim);
-  font-size: 11px;
+  font-size: 12px;
   font-family: inherit;
   cursor: pointer;
 
@@ -128,7 +128,7 @@
 }
 
 .quick-btn-active {
-  color: var(--brand-hover);
+  color: var(--link);
   background: color-mix(in srgb, var(--brand) 14%, transparent);
 }
 
@@ -171,10 +171,8 @@
   background: transparent;
   color: var(--dim);
   font-family: inherit;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
   cursor: pointer;
   text-align: left;
 
@@ -187,7 +185,7 @@
 
 .group-count {
   flex-shrink: 0;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 500;
   letter-spacing: 0;
   font-variant-numeric: tabular-nums;
@@ -262,13 +260,13 @@
   background: var(--surface);
   color: var(--dim);
   font-family: inherit;
-  font-size: 10px;
+  font-size: 12px;
   cursor: pointer;
   opacity: 0;
   transition: opacity 120ms ease;
 
   &:hover { color: var(--text); border-color: var(--dim); }
-  &:focus-visible { opacity: 1; outline: none; border-color: var(--brand); }
+  &:focus-visible { opacity: 1; outline: none; border-color: var(--link); }
 
   // Touch has no hover, so keep it visible there.
   @media (hover: none) { opacity: 1; }
@@ -277,7 +275,7 @@
 .foot {
   padding: 6px 10px;
   border-top: 1px solid var(--border);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--dim);
   font-variant-numeric: tabular-nums;
 }

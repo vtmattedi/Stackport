@@ -24,7 +24,7 @@ export function StackPortWordmark({
   return (
     <span className={cn("stackport-wordmark", className)} aria-label="STACKPORT">
       <span aria-hidden="true" className={cn("stackport-wordmark__stack", stackClassName)}
-        style={{ color: "var(--brand)" }}
+        style={{ color: "var(--link)" }}
       >
         STACK
       </span>

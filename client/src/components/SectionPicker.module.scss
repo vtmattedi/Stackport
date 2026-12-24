@@ -3,7 +3,7 @@
   min-width: 0;
   max-width: min(52vw, 260px);
   justify-self: end;
-  @media (max-width: 900px) { display: block; }
+  @media (max-width: 960px) { display: block; }
 }
 
 .trigger,
@@ -24,7 +24,7 @@
   svg[data-status="ok"] { color: var(--success); }
   svg[data-status="fail"] { color: var(--danger); }
   &:hover { background: var(--surface); }
-  &:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+  &:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
 }
 
 .trigger {
@@ -44,15 +44,14 @@
   overscroll-behavior: contain;
   padding: 4px;
   z-index: 120;
-  @media (min-width: 901px) { display: none; }
+  @media (min-width: 961px) { display: none; }
 }
 
 .group {
   padding: 8px 12px 4px;
   color: var(--dim);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  text-transform: uppercase;
 }
 
 .link {

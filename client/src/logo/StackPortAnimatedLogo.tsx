@@ -7,7 +7,7 @@ type StackPortAnimatedLogoProps = {
   animated?: boolean;
 };
 
-const brand = "#6366f1";
+const brand = "#5558e8";
 const snapEase = [0.22, 1, 0.36, 1] as const;
 
 const layerVariants: Variants = {

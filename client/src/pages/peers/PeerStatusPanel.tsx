@@ -11,7 +11,7 @@ import { queryKeys } from "../../lib/queryKeys";
 function Metric({ label, value, detail }: { label: string; value: string; detail?: string }) {
   return (
     <div className="min-w-[8rem] flex-1">
-      <div className="text-[11px] uppercase tracking-wide text-[var(--dim)]">{label}</div>
+      <div className="text-xs text-[var(--dim)]">{label}</div>
       <div className="text-lg font-semibold">{value}</div>
       {detail && <div className="text-xs text-[var(--dim)]">{detail}</div>}
     </div>
