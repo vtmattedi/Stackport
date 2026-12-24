@@ -38,6 +38,7 @@ import { getHardeningDefaults, setHardeningDefaults } from "../../modules/deploy
 import { listProjectEnforcement } from "../../modules/deployments/compose/enforcement";
 import { getNetworkHeadroom } from "../../modules/maintenance/networkHeadroom";
 import { getNetworkOverview, MAX_REMOVALS, removeNetworks } from "../../modules/maintenance/networks";
+import { getTopology } from "../../modules/maintenance/topology";
 import { PowerError, readPowerPreflight, readPowerState, requestCancel, requestReboot } from "../../modules/maintenance/power";
 import { getStorageThresholds, setStorageThresholds, type StorageThresholds } from "../../modules/maintenance/storage/operations";
 
@@ -232,6 +233,12 @@ router.get("/network-headroom", requireAuth, async (_req: Request, res: Response
 /** Every Docker network with its owner and the address space it takes, and the pool headroom (Server > Network). */
 router.get("/networks", requireAuth, async (_req: Request, res: Response): Promise<void> => {
   try { res.json(await getNetworkOverview()); }
+  catch (err) { res.status(503).json({ error: err instanceof Error ? err.message : "Docker could not be read" }); }
+});
+
+/** Containers, their addresses, and the ways in from outside (Server > Network). */
+router.get("/topology", requireAuth, async (_req: Request, res: Response): Promise<void> => {
+  try { res.json(await getTopology()); }
   catch (err) { res.status(503).json({ error: err instanceof Error ? err.message : "Docker could not be read" }); }
 });
 

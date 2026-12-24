@@ -34,6 +34,7 @@ export interface DockerNetworkInfo {
   scope: string;
   internal: boolean;
   subnets: string[];
+  gateways: string[];
   /** Slices of the daemon's address pools this network takes: 0 when its subnet lies outside them. */
   slices: number;
   containers: { id: string; name: string }[];
@@ -52,7 +53,7 @@ export interface NetworkOverview {
 
 export interface RawNetwork {
   Id?: string; Name?: string; Driver?: string; Scope?: string; Internal?: boolean; Created?: string;
-  IPAM?: { Config?: { Subnet?: string }[] | null } | null;
+  IPAM?: { Config?: { Subnet?: string; Gateway?: string }[] | null } | null;
   Containers?: Record<string, { Name?: string }> | null;
   Labels?: Record<string, string> | null;
 }
@@ -95,6 +96,7 @@ export function describeNetwork(raw: RawNetwork, projects: ProjectRef[], pools: 
     scope: raw.Scope ?? "",
     internal: raw.Internal === true,
     subnets,
+    gateways: (raw.IPAM?.Config ?? []).map((c) => c.Gateway ?? "").filter(Boolean),
     slices: subnets.reduce((sum, subnet) => sum + slotsTaken(subnet, pools), 0),
     containers: Object.entries(raw.Containers ?? {}).map(([id, c]) => ({ id: id.slice(0, 12), name: c.Name ?? id.slice(0, 12) })).sort((a, b) => a.name.localeCompare(b.name)),
     owner: classifyNetwork(raw, projects),
@@ -103,7 +105,7 @@ export function describeNetwork(raw: RawNetwork, projects: ProjectRef[], pools: 
   return { ...info, removalBlocker: removalBlocker(info) };
 }
 
-function listProjectRefs(): ProjectRef[] {
+export function listProjectRefs(): ProjectRef[] {
   return getDatabase().prepare("SELECT i.id, CASE WHEN p.primary_instance_id = i.id THEN p.name ELSE p.name || ' · ' || i.name END AS name, i.compose_name FROM project_instances i JOIN projects p ON p.id = i.project_id").all() as ProjectRef[];
 }
 

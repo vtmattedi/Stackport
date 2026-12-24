@@ -854,6 +854,7 @@ export interface DockerNetworkInfo {
   scope: string;
   internal: boolean;
   subnets: string[];
+  gateways: string[];
   slices: number;
   containers: { id: string; name: string }[];
   owner: { kind: NetworkOwnerKind; label: string; projectId: number | null };
@@ -1707,4 +1708,66 @@ export interface RestoreStatus {
   host: { state: "none" | "running" | "done" | "failed"; output: string };
   finish: { running: boolean; finished: boolean; mode: "recover" | "clone"; outcomes: RestoreProjectOutcome[] } | null;
   preview: boolean;
+}
+
+/** Server > Network: containers, their addresses, and the ways in from outside. */
+export interface PublishedPort { hostIp: string; hostPort: number; containerPort: number; protocol: string; public: boolean }
+
+export interface TopologyContainer {
+  id: string;
+  name: string;
+  image: string;
+  state: string;
+  health: string | null;
+  role: "nginx" | "tcp-proxy" | "stackport" | "project" | "other";
+  projectId: number | null;
+  group: string;
+  service: string | null;
+  networks: { name: string; ip: string | null; aliases: string[] }[];
+  exposedPorts: string[];
+  published: PublishedPort[];
+  hostNetwork: boolean;
+}
+
+export interface TopologyRoute {
+  id: string;
+  hostname: string;
+  projectId: number | null;
+  group: string;
+  service: string;
+  containerPort: number | null;
+  useSsl: boolean;
+  certificate: { status: "valid" | "expiring" | "expired" | "missing" | "unknown"; expiresAt: string | null } | null;
+  addresses: string[];
+  containerId: string | null;
+}
+
+export interface TopologyForward {
+  id: number;
+  publicPort: number;
+  projectId: number;
+  group: string;
+  service: string;
+  containerPort: number;
+  proxyProtocol: ProxyProtocol;
+  lastError: string | null;
+  listening: boolean;
+  proxyContainerId: string | null;
+  containerId: string | null;
+}
+
+export interface TopologyWarning {
+  id: string;
+  severity: "info" | "warning" | "error";
+  target: { type: "route" | "forward" | "container"; id: string };
+  message: string;
+}
+
+export interface Topology {
+  generatedAt: string;
+  networks: DockerNetworkInfo[];
+  containers: TopologyContainer[];
+  routes: TopologyRoute[];
+  forwards: TopologyForward[];
+  warnings: TopologyWarning[];
 }
