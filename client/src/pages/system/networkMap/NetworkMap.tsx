@@ -30,7 +30,7 @@ function Canvas() {
   const local = useQuery({ queryKey: queryKeys.localSummary, queryFn: () => api.getLocalSummary(), refetchInterval: 30_000, retry: false });
   const flow = useReactFlow<CardNode>();
 
-  const [level, setLevel] = useState<Level>("server");
+  const [chosenLevel, setLevel] = useState<Level>("server");
   const [selection, setSelection] = useState<Selection | null>(null);
   const [focus, setFocus] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -40,6 +40,9 @@ function Canvas() {
 
   const topology = topologyQuery.data;
   const controlled = peers?.controlling ?? [];
+  // A server on its own is not a cluster: that level exists only once another server is paired.
+  const paired = controlled.length > 0;
+  const level: Level = paired ? chosenLevel : "server";
   const serverName = peers?.self.name ?? "This server";
   const network = selection?.type === "network" ? selection.name : null;
 
@@ -73,7 +76,7 @@ function Canvas() {
   /** `event` is null for moves the code made (fitting, flying into a box): only a person's zoom changes level. */
   function onMoveEnd(event: unknown, viewport: Viewport) {
     if (!event || fitZoom.current === null) return;
-    if (level === "server" && viewport.zoom < fitZoom.current * OUT_TO_CLUSTER) goTo("cluster");
+    if (paired && level === "server" && viewport.zoom < fitZoom.current * OUT_TO_CLUSTER) goTo("cluster");
     else if (level === "cluster" && viewport.zoom > fitZoom.current * INTO_SERVER) goTo("server");
   }
 
@@ -94,9 +97,9 @@ function Canvas() {
     <div className={styles.map}>
       <div className={styles.toolbar}>
         <nav className={styles.crumbs} aria-label="Map level">
-          <button type="button" className={styles.link} aria-current={level === "cluster" ? "page" : undefined} onClick={() => goTo("cluster")}>Cluster</button>
+          {paired && <button type="button" className={styles.link} aria-current={level === "cluster" ? "page" : undefined} onClick={() => goTo("cluster")}>Cluster</button>}
           {level === "server" && <>
-            <ChevronRight size={12} aria-hidden />
+            {paired && <ChevronRight size={12} aria-hidden />}
             <button type="button" className={styles.link} aria-current={focus ? undefined : "page"} onClick={() => { setFocus(null); setSelection(null); void fitAll(); }}>{serverName}</button>
           </>}
           {level === "server" && focus && <><ChevronRight size={12} aria-hidden /><span aria-current="page">{focus}</span></>}
@@ -138,10 +141,10 @@ function Canvas() {
           <span className={styles.keyHttps}>HTTPS</span>
           <span className={styles.keyWarn}>Plain HTTP, public TCP or published port</span>
           <span className={styles.keyDown}>Down</span>
-          <Hint>Click a box to zoom in; zoom out past the whole server to see the cluster.</Hint>
+          <Hint>{paired ? "Click a box to zoom in; zoom out past the whole server to see the cluster." : "Click a box to zoom in."}</Hint>
         </div>
       ) : (
-        <Hint className="mt-2">{controlled.length ? "Zoom in, or click this server, to go back to its map." : "No paired servers yet. Pair one in Settings to see it here."}</Hint>
+        <Hint className="mt-2">Zoom in, or click this server, to go back to its map.</Hint>
       )}
     </div>
   );
