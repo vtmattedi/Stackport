@@ -23,6 +23,9 @@ export default function HardeningSection() {
       .catch((err) => setError(err instanceof ApiError ? err.message : "Failed to load the defaults"));
   }, []);
 
+  const dirty = !!draft && !!saved && (draft.pidsLimit !== saved.pidsLimit || draft.memoryMb !== saved.memoryMb);
+  useUnsavedChanges(dirty);
+
   async function save() {
     if (!draft || saving) return;
     setSaving(true);
@@ -41,8 +44,6 @@ export default function HardeningSection() {
   if (error) return <Alert variant="destructive"><AlertCircle size={14} /><AlertDescription>{error}</AlertDescription></Alert>;
   if (!draft || !saved) return <Loader size={14} className="spin" />;
 
-  const dirty = draft.pidsLimit !== saved.pidsLimit || draft.memoryMb !== saved.memoryMb;
-  useUnsavedChanges(dirty);
   return (
     <section className="card" aria-labelledby="container-defaults-heading">
       <h3 className="card-title" id="container-defaults-heading"><Container size={13} />Container defaults</h3>
