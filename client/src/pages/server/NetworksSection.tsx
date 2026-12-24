@@ -9,8 +9,10 @@ import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { Segmented } from "../../components/ui/segmented";
+import { useLocalStorageState } from "../../hooks/useLocalStorageState";
 import { notify } from "../../lib/notify";
 import listStyles from "../projects/ProjectList.module.scss";
+import { NetworkMap } from "./networkMap/NetworkMap";
 import styles from "./Server.module.scss";
 
 const OWNER: Record<NetworkOwnerKind, string> = {
@@ -27,16 +29,33 @@ function inFilter(network: DockerNetworkInfo, filter: Filter): boolean {
   return true;
 }
 
-/** Server > Network: how many more networks fit, and the ones there are. */
+const VIEWS = [{ value: "map", label: "Map" }, { value: "list", label: "Networks" }] as const;
+
+/** Server > Network: what is connected to what, or Docker's networks one by one. The last view chosen stays. */
 export function NetworksSection() {
+  const [stored, setView] = useLocalStorageState<string>("stackport.server.network", "map");
+  const view = stored === "list" ? "list" : "map";
+  const toggle = <Segmented label="View" value={view} onChange={setView} options={VIEWS} />;
+  return view === "map" ? <><HeadroomWarning /><NetworkMap actions={toggle} /></> : <NetworkList toggle={toggle} />;
+}
+
+/** The map leaves the count of free networks to the list, unless they are running out. */
+function HeadroomWarning() {
+  const { data } = useQuery({ queryKey: ["system", "network-headroom"], queryFn: () => api.getNetworkHeadroom(), refetchInterval: 60_000, retry: false });
+  return data && data.level !== "ok" ? <Headroom headroom={data} /> : null;
+}
+
+/** How many more networks fit, and the ones there are. */
+function NetworkList({ toggle }: { toggle: React.ReactNode }) {
   const { data, error, refetch } = useQuery({ queryKey: ["system", "networks"], queryFn: () => api.getNetworks(), refetchInterval: 30_000, retry: false });
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
   const [removing, setRemoving] = useState(false);
   const confirm = useConfirm();
 
-  if (error && !data) return <Alert variant="destructive"><AlertDescription>The networks could not be read: {error.message}</AlertDescription></Alert>;
-  if (!data) return <p className={styles.empty}>Loading…</p>;
+  if (!data) return <><div className={listStyles.toolbar}>{toggle}</div>{error
+    ? <Alert variant="destructive"><AlertDescription>The networks could not be read: {error.message}</AlertDescription></Alert>
+    : <p className={styles.empty}>Loading…</p>}</>;
   const { networks, headroom } = data;
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
   const shown = networks.filter((network) => inFilter(network, filter) && words.every((word) => `${network.name} ${network.owner.label} ${network.subnets.join(" ")} ${network.containers.map(({ name }) => name).join(" ")}`.toLowerCase().includes(word)));
@@ -75,6 +94,7 @@ export function NetworksSection() {
       <Headroom headroom={headroom} />
       <div>
         <div className={listStyles.toolbar}>
+          {toggle}
           <div className={listStyles.search}><Search size={15} aria-hidden="true" /><Input type="search" value={search} onChange={(event) => setSearch(event.target.value)} aria-label="Search networks" placeholder="Search network, project or address" /></div>
           <Segmented label="Show" value={filter} onChange={setFilter} options={FILTERS.map((option) => ({ ...option, count: networks.filter((network) => inFilter(network, option.value)).length }))} />
           {filter === "unused" && removable.length > 1 && <div className={listStyles.more}><Button type="button" variant="outline-destructive" disabled={removing} onClick={() => void remove(removable)}>

@@ -1,0 +1,271 @@
+$phone: 760px;
+
+@mixin button { border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+@mixin tones { &[data-tone="warning"] { --tone: var(--warning); } &[data-tone="error"] { --tone: var(--danger); } }
+
+.empty { padding: 18px 0; color: var(--dim); }
+
+.map {
+  // Each step in from the left is one step further from the internet.
+  --step: 36px;
+  --ways: 350px;
+  --gap: 72px;
+  --row: 46px;
+  --head: 38px;
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  gap: 12px;
+  padding: 22px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: radial-gradient(900px 480px at 0 0, #1a1d3d 0, var(--surface) 62%);
+
+  @media (max-width: 1300px) { --ways: 290px; --gap: 48px; }
+  @media (max-width: $phone) { --step: 22px; --row: 48px; --head: 44px; gap: 16px; margin-inline: -6px; padding: 12px; }
+}
+
+// Over the boxes' backgrounds and under everything that can be read or pressed.
+.wires {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+
+  path { fill: none; stroke: var(--brand); stroke-width: 1.5; transition: opacity 0.15s; }
+  .trunk { stroke: var(--border-strong); }
+  path[data-tone="warning"] { stroke: var(--warning); stroke-dasharray: 5 4; }
+  path[data-tone="error"] { stroke: var(--danger); stroke-dasharray: 2 5; }
+  .map[data-lit] & > path { opacity: 0.35; }
+  .lit path { stroke: #b9bbff; stroke-width: 2; }
+  circle { fill: #b9bbff; }
+}
+
+.top {
+  display: grid;
+  grid-template-columns: calc(var(--step) * 2 + var(--ways)) minmax(0, 1fr);
+  gap: var(--gap);
+  @media (max-width: $phone) { display: contents; }
+}
+
+.gates { display: grid; align-content: start; gap: 18px; > :last-child { margin-left: var(--step); } @media (max-width: $phone) { gap: 14px; } }
+
+.gate, .way {
+  @include button;
+  @include tones;
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--raised);
+
+  > span { min-width: 0; }
+  strong { display: block; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+  small { display: block; overflow: hidden; color: var(--dim); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+  svg { flex: none; color: var(--tone, var(--link)); }
+  &:hover, &[data-on] { border-color: var(--link); }
+}
+.gate { padding: 11px 16px; strong { font-size: 16px; } }
+
+.summary {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+
+  h2 { font-size: 15px; font-weight: 600; }
+  p { color: var(--dim); font-size: 14px; }
+  ul { list-style: none; }
+  li button {
+    @include button;
+    @include tones;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 34px;
+    padding: 5px 8px;
+    border-radius: 8px;
+    font-size: 14px;
+    span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    svg { flex: none; color: var(--dim); }
+    svg:first-child { color: var(--tone); }
+    small { color: var(--dim); font-size: inherit; }
+    &:hover { background: var(--raised); }
+    @media (max-width: $phone) { min-height: 44px; }
+  }
+  // Under the gates on a phone, clear of the trunks that pass beside it.
+  @media (max-width: $phone) { margin-left: calc(var(--step) * 2); }
+}
+.text { @include button; justify-self: start; min-height: 24px; color: var(--link); font-size: 14px; &:hover { text-decoration: underline; } @media (max-width: $phone) { min-height: 40px; } }
+
+.project {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+
+  &[data-reached] {
+    grid-template-columns: var(--ways) minmax(0, 1fr);
+    align-items: start;
+    gap: var(--gap);
+    padding-left: calc(var(--step) * 2);
+    @media (max-width: $phone) { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  }
+}
+
+.ways {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+  padding-top: calc(var(--head) + 1px);
+  list-style: none;
+  @media (max-width: $phone) { padding-top: 0; }
+}
+.way { width: 100%; height: var(--row); padding: 0 12px; font-size: 14px; line-height: 1.35; }
+
+.box {
+  min-width: 0;
+  overflow: clip;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #10131e;
+
+  > header { display: flex; align-items: center; gap: 8px; height: var(--head); padding: 0 12px 0 8px; }
+  > p { padding: 0 16px 14px; color: var(--dim); font-size: 14px; }
+  > ul { padding: 0 6px 6px; list-style: none; }
+  // On a phone the subnet is in the project's details.
+  @media (max-width: $phone) { .chip { display: none; } }
+}
+.name { @include button; flex: 1; min-width: 0; overflow: hidden; height: 30px; padding: 0 8px; border-radius: 6px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; &:hover { background: var(--raised); } @media (max-width: $phone) { height: 40px; } }
+
+.chip {
+  @include button;
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--dim);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  &:hover { border-color: var(--link); color: var(--text); }
+  @media (max-width: $phone) { min-height: 40px; }
+}
+
+.container {
+  @include button;
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 0.8fr);
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: var(--row);
+  padding: 4px 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 14px;
+
+  li + li > & { margin-top: 4px; }
+  > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  > :global(.mono) { color: var(--dim); font-size: 13px; }
+  em { margin-left: 10px; font-size: 13px; font-style: normal; }
+  i { width: 8px; height: 8px; border-radius: 2px; background: var(--success); }
+  &[data-state="bad"] { i { background: var(--warning); } em { color: var(--warning); } }
+  &[data-state="stopped"] { i { border: 1.5px solid var(--danger); background: none; } em { color: var(--danger); } }
+  &:hover { background: var(--raised); }
+  &[data-on] { border-color: var(--link); background: var(--raised); }
+  @media (max-width: $phone) { grid-template-columns: 8px minmax(0, 1fr) auto; > :nth-child(4) { display: none; } }
+}
+
+.cluster {
+  position: relative;
+  display: grid;
+  gap: 12px;
+  padding-block: 0 14px;
+
+  > header {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    margin-left: calc(var(--step) * 2 + var(--ways) + var(--gap));
+    color: var(--dim);
+    font-size: 13px;
+    svg { color: var(--link); }
+    @media (max-width: $phone) { margin-left: calc(var(--step) * 2); }
+  }
+  .project { padding-right: 14px; }
+  .project:not([data-reached]) { margin-left: calc(var(--step) * 2 + var(--ways) + var(--gap)); }
+  @media (max-width: $phone) { padding-block: 4px 12px; .project { padding-right: 0; } .project:not([data-reached]) { margin-left: calc(var(--step) * 2); } }
+}
+.frame {
+  position: absolute;
+  inset: 0 0 0 calc(var(--step) * 2 + var(--ways) + var(--gap) - 14px);
+  border: 1px solid color-mix(in srgb, var(--brand) 55%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--brand) 9%, transparent);
+  &[data-on] { border-color: var(--link); }
+  @media (max-width: $phone) { inset: 0 -8px 0 calc(var(--step) * 2 - 8px); }
+}
+
+.inside {
+  position: relative;
+  z-index: 2;
+  margin-top: 6px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+  h2 { margin-bottom: 12px; color: var(--dim); font-size: 13px; font-weight: 600; }
+  > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); align-items: start; gap: 14px; }
+  .cluster { grid-column: 1 / -1; padding: 0 14px 14px; > header, .project:not([data-reached]) { margin-left: 0; } .project { padding-right: 0; } }
+  .frame { inset: 0; }
+}
+
+.peers {
+  margin-top: 20px;
+  h2 { margin-bottom: 10px; font-size: 15px; font-weight: 600; }
+  p { margin-top: 8px; color: var(--dim); font-size: 13px; }
+  ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 10px; list-style: none; }
+  a { @include tones; display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 8px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); &:hover { border-color: var(--link); } }
+  a > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  svg:first-child { color: var(--tone, var(--link)); }
+  strong, small { display: block; }
+  strong { font-weight: 600; }
+  small { color: var(--dim); font-size: 13px; }
+}
+
+.details {
+  display: grid;
+  gap: 18px;
+  h3 { margin-bottom: 6px; font-size: 14px; font-weight: 600; }
+  p { color: var(--dim); font-size: 14px; }
+}
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.notes { display: grid; gap: 6px; list-style: none; li { @include tones; padding: 9px 12px; border-left: 3px solid var(--tone, var(--border-strong)); border-radius: 4px; background: var(--raised); font-size: 14px; overflow-wrap: anywhere; } }
+.facts { font-size: 14px; > div { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 14px; padding: 8px 0; + div { border-top: 1px solid var(--border); } } dt { color: var(--dim); } dd { min-width: 0; overflow-wrap: anywhere; } @media (max-width: $phone) { > div { grid-template-columns: 120px minmax(0, 1fr); } } }
+.links {
+  overflow: clip;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  list-style: none;
+  li + li { border-top: 1px solid var(--border); }
+  button { @include button; @include tones; display: block; width: 100%; min-height: 44px; padding: 8px 14px; font-size: 14px; &:hover { background: var(--raised); } &:focus-visible { outline-offset: -2px; } &[data-tone] { border-left: 3px solid var(--tone); } }
+  span { overflow-wrap: anywhere; }
+  small { display: block; color: var(--dim); font-size: 13px; overflow-wrap: anywhere; }
+}
