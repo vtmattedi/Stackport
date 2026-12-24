@@ -1,7 +1,7 @@
 import type { ComposeStack, Instance } from "../api/types";
-import type { HomeProject } from "./homeStatus";
+import { sentence, type HomeProject } from "./homeStatus";
 
-export type ProjectStatusKind = "not-deployed" | "down" | "problem" | "ready" | "paused" | "unknown";
+export type ProjectStatusKind = "not-deployed" | "down" | "problem" | "starting" | "ready" | "paused" | "unknown";
 
 /** The Compose project name is stored with the instance and never recomputed from a name. */
 export function expectedComposeProjectName(project: Pick<Instance, "composeName">): string {
@@ -28,21 +28,24 @@ export function healthMonitoredContainers(dockerStack: ComposeStack | null) {
   return dockerStack?.containers.filter((container) => !container.healthCheckIgnored) ?? [];
 }
 
-export function explainProjectStatus(project: HomeProject | undefined): string {
-  if (!project || project.displayState === "unknown") return "Current project status is unavailable.";
-  if (project.displayState === "paused") return "Paused by an operator. Health checks and automatic deploys are suspended.";
-  if (project.alerts.length > 0) return project.alerts.map((alert) => alert.message).join(" ");
-  if (project.displayState === "not-deployed") return "Docker reports no health-monitored containers for this project.";
-  const { running, total } = project.containers;
-  const health = project.health === "ok" ? "Health check passed." : "No health check configured.";
-  return running + " of " + total + " monitored containers running. " + health;
+/** What stands behind the state, for the line beside it: why it is not live, or what else is wrong. Null when the label says it all. */
+export function explainProjectStatus(project: HomeProject | undefined): string | null {
+  if (!project || project.displayState === "unknown") return null;
+  // The state's own alerts repeat its reason.
+  const others = project.alerts.filter(({ code }) => !["project_down", "project_unhealthy", "home_project_state"].includes(code)).map(({ message }) => message);
+  const own = project.displayState === "ready" || !project.reason ? [] : [sentence(project.reason)];
+  return [...own, ...others].join(" ") || null;
 }
+
+/** Live, but only as far as its containers and the proxy tell: nothing asks the app itself. */
+export const isUnchecked = (project: HomeProject | undefined): boolean => project?.displayState === "ready" && project.health === "none";
 
 export function projectStatusLabel(status: ProjectStatusKind): string {
   switch (status) {
     case "not-deployed": return "Not deployed";
     case "down": return "Down";
-    case "problem": return "Problem";
+    case "problem": return "Unstable";
+    case "starting": return "Starting";
     case "ready": return "Live";
     case "paused": return "Paused";
     case "unknown": return "Unconfirmed";

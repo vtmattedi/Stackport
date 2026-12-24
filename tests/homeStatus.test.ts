@@ -19,7 +19,7 @@ test("projects are counted by their state", () => {
     project(1, null, "paused"), project(2, "A", "ready"), project(3, "B", "ready"),
     project(4, "Ungrouped", "not-deployed"), project(5, "A", "down"),
   ], [alert(5, "project_down", "critical")]), false);
-  assert.deepEqual(m.counts, { ready: 2, down: 1, problem: 0, paused: 1, "not-deployed": 1, unknown: 0 });
+  assert.deepEqual(m.counts, { ready: 2, starting: 0, down: 1, problem: 0, paused: 1, "not-deployed": 1, unknown: 0 });
 });
 test("alerts sort critical first; paused and not-deployed are not counted as runtime problems", () => {
   const m = buildHomeModel(report([project(1, "A", "ready"), project(2, "B", "paused"), project(3, null, "not-deployed")], [
@@ -51,14 +51,20 @@ test("host-only incident counts as attention and preserves explicitly paused pro
   assert.equal(m.counts.paused, 1);
   assert.equal(m.dockerUnavailable, true);
 });
-test("pending health is visible without fabricating a failure time; real alerts are not duplicated", () => {
-  const p = { ...project(1, "A", "problem"), health: "unknown" as const };
+test("a problem without an alert yet is explained, without a made-up time; real alerts are not duplicated", () => {
+  const p = { ...project(1, "A", "problem"), health: "failing" as const, reason: "the last health check failed; checking again" };
   const m = buildHomeModel(report([p, project(2, "B", "down")], [alert(2, "project_down", "critical")]), false);
   assert.equal(m.alerts.length, 2);
   assert.equal(m.alerts[0]?.code, "project_down");
-  assert.match(m.alerts[1]!.message, /Awaiting/);
+  assert.equal(m.alerts[1]!.message, "The last health check failed; checking again.");
   assert.equal(m.alerts[1]!.since, null);
   assert.equal(buildHomeModel(report([p]), true).alerts.length, 0);
+});
+test("a report that is old but recent shows the last known states", () => {
+  const r = report([project(1, "A", "ready"), project(2, "B", "starting")]);
+  assert.deepEqual([buildHomeModel(r, true, true).counts.ready, buildHomeModel(r, true, true).counts.starting], [1, 1]);
+  assert.equal(buildHomeModel(r, true, true).uncertain, true);
+  assert.equal(buildHomeModel({ ...r, alerts: [alert(null, "host_docker_down", "critical")] }, true, true).counts.unknown, 2);
 });
 test("explicit failed collection, elapsed refresh age, and browser clock skew are distinguished", () => {
   const r = report([]);

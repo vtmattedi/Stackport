@@ -20,7 +20,7 @@ test("Home status requires a session, works with external streaming disabled, an
   const longGroup = "x".repeat(90);
   const snapshot: StatusSnapshot = {
     host: null, actions: [], alerts: [],
-    projects: [{ id: 1, name: "sample", group: "x".repeat(79) + "…", state: "ready", containers: { running: 1, total: 1 }, health: "none", lastCheckedAt: null, traffic: null }],
+    projects: [{ id: 1, name: "sample", group: "x".repeat(79) + "…", state: "ready", reason: null, containers: { running: 1, total: 1 }, health: "none", lastCheckedAt: null, traffic: null }],
   };
   const current = t.mock.method(statusHub, "current", async () => snapshot);
   t.mock.method(statusHub, "rawGroups", () => new Map([[1, longGroup]]));

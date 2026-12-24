@@ -3,7 +3,8 @@ import { Badge } from "../../components/ui/badge";
 
 const STATE: Record<RemoteProjectState, { label: string; variant: "default" | "secondary" | "destructive" | "outline" }> = {
   ready: { label: "Live", variant: "default" },
-  problem: { label: "Problem", variant: "destructive" },
+  starting: { label: "Starting", variant: "secondary" },
+  problem: { label: "Unstable", variant: "destructive" },
   down: { label: "Down", variant: "destructive" },
   "not-deployed": { label: "Not deployed", variant: "outline" },
   paused: { label: "Paused", variant: "secondary" },

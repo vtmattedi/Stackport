@@ -7,10 +7,14 @@ import { getStorageState } from "../maintenance/storage/operations";
 import { labelIsTrue, parseLabels, parseNdjson } from "../observability/snapshots/system";
 import { expectedComposeProjectName } from "../projects/workspace";
 import { rowToInstance, type InstanceRow, INSTANCE_SELECT } from "../projects/types";
-import { evaluateAlerts } from "./alerts";
+import { evaluateAlerts, type AlertInput } from "./alerts";
+import { isHealthChecked } from "../deployments/health";
+import { containerAction, isSettling } from "../deployments/settling";
 import { containerCounts, deriveProjectState, healthOf, type ContainerFacts } from "./projectState";
+import { proxyWatcher } from "./proxyWatch";
+import { restartWatcher } from "./restarts";
 import { projectTraffic } from "./requestStats";
-import type { ActionStatus, Alert, HostStatus, ProjectStatus, StatusSnapshot } from "./types";
+import type { ActionStatus, Alert, HostStatus, StatusSnapshot } from "./types";
 import { clean, finite } from "./types";
 import { recordTelemetry } from "../observability/telemetryHealth";
 
@@ -47,7 +51,7 @@ function readHost(): HostStatus | null {
   };
 }
 
-interface ContainerRow extends ContainerFacts { name: string; composeProject: string | null }
+interface ContainerRow extends ContainerFacts { id: string; name: string; status: string; composeProject: string | null }
 
 /**
  * Whether the Nginx container is running, from the result of `docker inspect`. A container that does not exist makes inspect fail, and that
@@ -69,8 +73,14 @@ export function containerRowsFrom(result: { ok: boolean; stdout: string }): Cont
     typeof entry["State"] !== "string" || !entry["State"])) return null;
   return entries.map((entry): ContainerRow => {
     const labels = parseLabels(String(entry["Labels"] ?? ""));
+    const status = String(entry["Status"] ?? "");
     return {
+      id: String(entry["ID"] ?? ""),
       name: String(entry["Names"]),
+      status,
+      service: labels["com.docker.compose.service"] ?? String(entry["Names"]),
+      health: /\(unhealthy\)/.test(status) ? "unhealthy" : /\(health: starting\)/.test(status) ? "starting" : /\(healthy\)/.test(status) ? "healthy" : null,
+      restarts: null,
       state: String(entry["State"]),
       healthCheckIgnored: labelIsTrue(labels["com.stackport.health.ignore"]),
       composeProject: labels["com.docker.compose.project"] ?? null,
@@ -83,6 +93,10 @@ async function readContainers(): Promise<{ available: boolean; containers: Conta
   // results reveal daemon failure and recovery without restarting Stackport.
   const [list, nginx] = await Promise.all([getContainerListCached(), getNginxActiveStatusCached()]);
   const containers = containerRowsFrom(list);
+  if (containers) {
+    const loops = await restartWatcher.loops(containers.filter((container) => container.composeProject !== null && !container.healthCheckIgnored));
+    for (const container of containers) container.restarts = loops.get(container.id) ?? null;
+  }
   recordTelemetry("docker", containers === null ? "Docker inventory could not be collected." : null);
   return containers === null
     ? { available: false, containers: [], nginxRunning: null }
@@ -120,21 +134,35 @@ export async function collectStatus(now: number = Date.now()): Promise<Collected
   const [docker, traffic, storage] = await Promise.all([readContainers(), projectTraffic(), getStorageState()]);
   const deploys = latestDeploys();
 
-  const projects: (ProjectStatus & { latestDeployFailedAt: string | null })[] = projectRows.map((project) => {
+  const reachable = new Set<number>();
+  const projects: AlertInput["projects"] = rows.map((row) => {
+    const project = rowToInstance(row);
     const containers = docker.available ? containersOf(project, docker.containers) : null;
     const latest = deploys.get(project.id);
+    const facts = { paused: project.paused, lastStatus: project.lastStatus, healthFailures: row.health_failures, checked: isHealthChecked(row) };
+    const counts = containerCounts(containers);
+    if (!project.paused && counts.total > 0 && counts.running === counts.total) reachable.add(project.id);
+    const { state, reason, unconfirmed } = deriveProjectState(facts, containers, {
+      dockerAvailable: docker.available,
+      action: containerAction(project.id),
+      settling: isSettling(project.id, project.deployHealthGraceS),
+      routes: proxyWatcher.routes(project.id),
+    });
     return {
       id: project.id,
       name: clean(project.name),
       group: project.groupName ? clean(project.groupName) : null,
-      state: deriveProjectState(project, containers, docker.available),
-      containers: containerCounts(containers),
-      health: healthOf(project),
+      state,
+      reason: reason === null ? null : clean(reason, 160),
+      containers: counts,
+      health: healthOf(facts, containers),
       lastCheckedAt: project.lastCheckedAt,
       traffic: traffic?.get(project.id) ?? null,
       latestDeployFailedAt: latest?.status === "failed" ? latest.startedAt : null,
+      unconfirmed: unconfirmed === true,
     };
   });
+  if (docker.available) proxyWatcher.watch(reachable);
 
   const names = new Map(projects.map((project) => [project.id, project.name]));
   const running = actionRegistry.running();
@@ -163,8 +191,8 @@ export async function collectStatus(now: number = Date.now()): Promise<Collected
   return {
     snapshot: {
       host: readHost(),
-      // The deploy-failure date was needed for the alerts only; it is not part of a project's status.
-      projects: projects.map(({ latestDeployFailedAt: _unused, ...project }) => project),
+      // These two were needed for the alerts only; they are not part of a project's status.
+      projects: projects.map(({ latestDeployFailedAt: _failedAt, unconfirmed: _unconfirmed, ...project }) => project),
       actions,
       alerts: [],
     },

@@ -1,7 +1,7 @@
 import type { AppUpdateSummary, BackupSchedule, CertbotEntry, ComposeStack, Instance } from "../api/types";
 import { daysLeft } from "./ingress";
-import { projectNeedsAttention, type HomeIssue, type HomeProject } from "./homeStatus";
-import { findProjectStack, projectStatus, projectStatusLabel, type ProjectStatusKind } from "./projectStatus";
+import { projectNeedsAttention, sentence, type HomeIssue, type HomeProject } from "./homeStatus";
+import { findProjectStack, isUnchecked, projectStatus, projectStatusLabel, type ProjectStatusKind } from "./projectStatus";
 
 /** What the overview says about the projects, worked out here so it can be tested without a browser. */
 
@@ -13,6 +13,10 @@ export interface ProjectSummary {
   label: string;
   /** The second half of the label. */
   note: string | null;
+  /** Why the main instance is not live, as a sentence. */
+  reason: string | null;
+  /** Live, but it has no health check. */
+  unchecked: boolean;
   /** Containers of the main instance, for its glyph. */
   plates: number;
 }
@@ -30,11 +34,13 @@ export function summarizeProject(instances: OwnInstance[], observed: ReadonlyMap
   const label = projectStatusLabel(status);
   const other = instances.find((instance) => instance !== primary && ["down", "problem"].includes(observed.get(instance.id)?.displayState ?? ""));
   const note = main?.alerts.map(({ code }) => ISSUE_NOTE[code]).find(Boolean)
-    ?? (other ? `${other.instanceName} is ${observed.get(other.id)?.displayState === "down" ? "down" : "in trouble"}` : null);
+    ?? (other ? `${other.instanceName} is ${observed.get(other.id)?.displayState === "down" ? "down" : "unstable"}` : null);
+  const unchecked = isUnchecked(main);
   return {
-    status, note,
+    status, note, unchecked,
+    reason: status !== "ready" && main?.reason && main.displayState !== "unknown" ? sentence(main.reason) : null,
     needs: instances.some((instance) => { const state = observed.get(instance.id); return state !== undefined && projectNeedsAttention(state); }),
-    label: note ? `${label}, ${note}` : label,
+    label: note ? `${label}, ${note}` : unchecked ? `${label}, not checked` : label,
     plates: main?.containers.total || 1,
   };
 }
@@ -42,8 +48,8 @@ export function summarizeProject(instances: OwnInstance[], observed: ReadonlyMap
 const list = (parts: string[]): string => parts.length < 3 ? parts.join(" and ") : `${parts.slice(0, -1).join(", ")}, and ${parts[parts.length - 1]}`;
 const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
-/** The page's title: how many projects are up, then what the others are. */
-export function headline(projects: Pick<ProjectSummary, "status" | "needs">[]): { title: string; detail: string } {
+/** The page's title: how many projects are up, then what the others are. `past` when the state is only the last known one. */
+export function headline(projects: Pick<ProjectSummary, "status" | "needs">[], past = false): { title: string; detail: string } {
   const total = projects.length;
   if (total === 0) return { title: "No projects yet", detail: "" };
   const of = (status: ProjectStatusKind) => projects.filter((project) => project.status === status).length;
@@ -51,15 +57,16 @@ export function headline(projects: Pick<ProjectSummary, "status" | "needs">[]): 
   if (of("unknown") === total) return { title: "The state of your projects is not confirmed", detail: "" };
   const parts = [
     of("down") && count(of("down"), "is down", "are down"),
-    of("problem") && count(of("problem"), "has a problem", "have a problem"),
+    of("problem") && count(of("problem"), "is unstable", "are unstable"),
+    of("starting") && count(of("starting"), "is starting", "are starting"),
     of("paused") && count(of("paused"), "is paused", "are paused"),
     of("not-deployed") && count(of("not-deployed"), "is not deployed", "are not deployed"),
     of("unknown") && count(of("unknown"), "is not confirmed", "are not confirmed"),
     projects.some(({ status, needs }) => status === "ready" && needs)
       && count(projects.filter(({ status, needs }) => status === "ready" && needs).length, "live project needs a look", "live projects need a look"),
   ].filter((part): part is string => !!part);
-  const title = live === total ? total === 1 ? "Your project is live" : total === 2 ? "Both projects are live" : `All ${total} projects are live`
-    : `${live} of ${total} projects ${live === 1 ? "is" : "are"} live`;
+  const title = live === total ? total === 1 ? `Your project ${past ? "was" : "is"} live` : `${total === 2 ? "Both" : `All ${total}`} projects ${past ? "were" : "are"} live`
+    : `${live} of ${total} projects ${live === 1 ? (past ? "was" : "is") : past ? "were" : "are"} live`;
   return { title, detail: list(parts) };
 }
 
@@ -98,7 +105,10 @@ function projectWording(alert: HomeIssue, id: number, state: HomeProject | undef
       // With no containers at all there is nothing to restart.
       actions: stack ? [restart, logs] : [{ label: "Deploy", run: "deploy" }, logs],
     };
-    case "project_unhealthy": return { title: `${alert.subject} is not answering`, detail: "It is running, but its health check fails.", actions: [logs, restart] };
+    case "project_unhealthy": case "home_project_state": return {
+      title: `${alert.subject} is ${alert.severity === "critical" ? "down" : "unstable"}`,
+      detail: state?.reason && state.displayState !== "unknown" ? sentence(state.reason) : alert.message, actions: [logs, restart],
+    };
     case "project_deploy_failed": return {
       title: `${alert.subject} failed to deploy`,
       detail: state?.displayState === "ready" ? "The previous version is still live." : "The new version did not start.",

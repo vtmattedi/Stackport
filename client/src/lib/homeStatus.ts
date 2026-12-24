@@ -4,12 +4,20 @@ export type HomeState = LocalStatusProject["state"] | "unknown";
 export type HomeIssue = Omit<PeerAlert, "since"> & { since: string | null };
 export type HomeProject = LocalStatusProject & { displayState: HomeState; alerts: HomeIssue[] };
 const emptyCounts = (): Record<HomeState, number> => ({
-  ready: 0, down: 0, problem: 0, paused: 0, "not-deployed": 0, unknown: 0,
+  ready: 0, starting: 0, down: 0, problem: 0, paused: 0, "not-deployed": 0, unknown: 0,
 });
+
+/** A reason from the server as a sentence of its own. One that opens with a service's name keeps it as it is written. */
+export function sentence(reason: string): string {
+  const text = /^(the|a|its|all|waiting|checking) /.test(reason) ? reason[0]!.toUpperCase() + reason.slice(1) : reason;
+  return `${text}.`;
+}
 
 export const projectNeedsAttention = (p: HomeProject) => p.displayState === "down" || p.displayState === "problem" || p.alerts.length > 0;
 
-export function buildHomeModel(report: LocalStatusReport, stale: boolean) {
+/** A stale report confirms nothing, but while it is `recent` it still says what the state last was; the page says that it is old. */
+export function buildHomeModel(report: LocalStatusReport, stale: boolean, recent = false) {
+  const lost = stale && !recent;
   // Docker down means the server's status is a last-known health fallback, not
   // a confirmed container state. Do not turn it into a green count.
   const dockerUnavailable = report.alerts.some(a => a.code === "host_docker_down");
@@ -25,12 +33,12 @@ export function buildHomeModel(report: LocalStatusReport, stale: boolean) {
   const projects: HomeProject[] = [];
   const counts = emptyCounts();
   for (const p of report.projects) {
-    // Paused is an operator choice, even if Docker is unavailable. A stale
-    // snapshot cannot confirm even that choice.
-    const displayState = stale || (dockerUnavailable && p.state !== "paused") ? "unknown" : p.state;
+    // Paused is an operator choice, even if Docker is unavailable. A report
+    // that is too old cannot confirm even that choice.
+    const displayState = lost || (dockerUnavailable && p.state !== "paused") ? "unknown" : p.state;
     const projectAlerts = byProject.get(p.id) ?? [];
-    // Pending health checks are not failures in the shared alert engine.
-    // Explain a non-ready project on Home without inventing a failure time.
+    // One failed check raises no alert until a second one agrees. Home still
+    // explains the project, without inventing a failure time.
     if ((displayState === "problem" || displayState === "down") &&
         !projectAlerts.some(a => a.code === "project_down" || a.code === "project_unhealthy")) {
       const issue: HomeIssue = {
@@ -38,9 +46,7 @@ export function buildHomeModel(report: LocalStatusReport, stale: boolean) {
         severity: displayState === "down" ? "critical" : "warning",
         code: "home_project_state", scope: "project", projectId: p.id,
         subject: p.name,
-        message: p.health === "unknown" && displayState === "problem"
-          ? "Awaiting a successful health check; readiness has not been confirmed."
-          : "Project state requires attention; check the project details.",
+        message: p.reason ? sentence(p.reason) : "Check the project's containers and logs.",
         since: null,
       };
       alerts.push(issue);

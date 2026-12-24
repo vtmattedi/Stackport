@@ -76,7 +76,7 @@ export function LiveMap(props: Props) {
                 const summary = summaries.get(project.id);
                 const status = summary?.status ?? "unknown";
                 return <li key={project.id}>
-                  <Link to={`/projects/${project.id}`} title={`${project.name}: ${summary?.label ?? "Unconfirmed"}`} data-status={summary?.needs && status === "ready" ? "problem" : status}>
+                  <Link to={`/projects/${project.id}`} title={`${project.name}: ${summary?.label ?? "Unconfirmed"}${summary?.reason ? `. ${summary.reason}` : ""}`} data-status={summary?.needs && status === "ready" ? "problem" : status}>
                     <ProjectGlyph status={summary?.needs && status === "ready" ? "problem" : status} plates={summary?.plates} size={34} />
                     <span>{project.name}</span>
                     <span className="sr-only">, {summary?.label ?? "Unconfirmed"}</span>

@@ -45,10 +45,11 @@ export function ProjectRow({ project, summary, usage, selection, onPin, onOpen, 
         {project.favorite && <Pin size={12} aria-label="Pinned" />}
         <small>{others > 0 ? `${primary?.instanceName ?? ""} +${others}` : primary?.desiredBranch ?? (project.sourceType === "upload" ? "files" : "")}</small>
       </span>
-      <span className={styles.status} data-status={tone} title={summary?.label}><span>{projectStatusLabel(status)}{summary?.note && <i>, {summary.note}</i>}</span></span>
+      <span className={styles.status} data-status={tone} title={summary?.label}><span>{projectStatusLabel(status)}{summary?.note ? <i>, {summary.note}</i> : summary?.unchecked && <i className={styles.unchecked}>, not checked</i>}</span></span>
       <span className={styles.site}>{site && <a href={`${site.useSsl ? "https" : "http"}://${site.domain}`} target="_blank" rel="noreferrer" className="mono">{site.domain}</a>}{project.domains.length > 1 && <small> +{project.domains.length - 1}</small>}</span>
-      <span className={styles.commit} title={primary?.lastCommitMessage ?? undefined}>
-        {summary?.note && <em>{summary.note[0]!.toUpperCase() + summary.note.slice(1)}. </em>}
+      <span className={styles.commit} title={summary?.reason ?? primary?.lastCommitMessage ?? undefined}>
+        {summary?.reason && <em data-status={status}>{summary.reason} </em>}
+        {summary?.note && <em data-note>{summary.note[0]!.toUpperCase() + summary.note.slice(1)}. </em>}
         {primary?.lastCommitMessage ?? (project.sourceType === "upload" ? "Uploaded files" : status === "not-deployed" ? "Never deployed" : primary?.lastCommitSha?.slice(0, 7) ?? "Commit not recorded")}
         {primary?.lastCommitAt && <>, <TimeAgo ts={primary.lastCommitAt} /></>}
       </span>

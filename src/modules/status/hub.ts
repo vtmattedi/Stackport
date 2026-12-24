@@ -13,6 +13,8 @@ import { clean, STATUS_SECTIONS, type Alert, type StatusSection, type StatusSnap
  */
 
 const INTERVAL_MS = 10_000;
+/** How long `refreshSoon` waits for more of the same. */
+const SOON_MS = 250;
 /** A snapshot older than this is collected again for a new subscriber instead of being sent as it is. */
 const FRESH_MS = 12_000;
 /** A collection that has not finished by now is given up on, so one stalled Docker call cannot freeze every later one. */
@@ -36,6 +38,7 @@ export class StatusHub {
   private inFlight: Promise<void> | null = null;
   private groupChangesDuringCollection: Map<number, string | null> | null = null;
   private alwaysOn = false;
+  private soon: NodeJS.Timeout | null = null;
 
   constructor(
     private readonly collector: () => Promise<CollectedState> = collectStatus,
@@ -109,6 +112,7 @@ export class StatusHub {
     this.alwaysOn = false;
     this.generation++;
     if (this.timer) { clearInterval(this.timer); this.timer = null; }
+    if (this.soon) { clearTimeout(this.soon); this.soon = null; }
     this.latest = null;
     this.collectionFailed = false;
     this.lastAttemptAt = 0;
@@ -121,6 +125,18 @@ export class StatusHub {
   refresh(): Promise<void> {
     this.inFlight ??= this.collect().then(() => this.publishReport()).finally(() => { this.inFlight = null; });
     return this.inFlight;
+  }
+
+  /** Something happened that the next round would only show in a few seconds. Several calls in a row make one collection, and it starts after they did. */
+  refreshSoon(): void {
+    if (this.soon || !this.timer) return;
+    this.soon = setTimeout(() => {
+      const running = this.inFlight;
+      const next = (): void => { this.soon = null; if (this.timer) void this.refresh(); };
+      if (running) void running.then(next, next);
+      else next();
+    }, SOON_MS);
+    this.soon.unref();
   }
 
   /** Metadata can change between samples. Apply committed membership immediately and keep sample age intact. */

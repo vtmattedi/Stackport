@@ -20,7 +20,7 @@ export const DEPLOY_FAILURE_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export interface AlertInput {
   now: number;
-  projects: (ProjectStatus & { latestDeployFailedAt: string | null })[];
+  projects: (ProjectStatus & { latestDeployFailedAt: string | null; /** The state rests on one failed check. */ unconfirmed?: boolean })[];
   host: {
     dockerAvailable: boolean;
     /** null when Nginx's state is not known (Docker is down). */
@@ -54,9 +54,13 @@ export function evaluateAlerts(input: AlertInput): Condition[] {
       // The state came from the last health check, not from containers: say that, and do not claim a count that was never read.
       out.push(projectAlert(project, "project_unhealthy", "critical", `${name}'s last health check failed (Docker container state could not be read).`));
     } else if (project.state === "down") {
-      out.push(projectAlert(project, "project_down", "critical", `${name} is down: ${project.containers.running} of ${project.containers.total} containers are running.`));
-    } else if (project.state === "problem" && project.health === "failing") {
-      out.push(projectAlert(project, "project_unhealthy", "critical", `${name} is running but its health check is failing.`));
+      const stopped = project.containers.running < project.containers.total;
+      const count = `${project.containers.running} of ${project.containers.total} containers are running`;
+      out.push(stopped
+        ? projectAlert(project, "project_down", "critical", `${name} is down: ${project.reason ? `${project.reason} (${count})` : count}.`)
+        : projectAlert(project, "project_unhealthy", "critical", `${name} is down: ${project.reason ?? "its containers run, but it does not answer"}.`));
+    } else if (project.state === "problem" && !project.unconfirmed) {
+      out.push(projectAlert(project, "project_unhealthy", "warning", `${name} is unstable${project.reason ? `: ${project.reason}` : ""}.`));
     }
 
     if (project.latestDeployFailedAt && input.now - Date.parse(project.latestDeployFailedAt) >= 0 && input.now - Date.parse(project.latestDeployFailedAt) < DEPLOY_FAILURE_WINDOW_MS) {

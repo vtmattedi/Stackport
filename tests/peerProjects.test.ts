@@ -179,7 +179,7 @@ test("the status snapshot is cut to the grants: host:read gets the machine, proj
 test("summarize counts projects by state, running actions and alerts", () => {
   const project = (state: string) => ({ state }) as never;
   const summary = summarize({ host: null, projects: [project("ready"), project("ready"), project("down"), project("paused")], actions: [{}] as never, alerts: [{ severity: "critical" }, { severity: "warning" }] as never });
-  assert.deepEqual(summary.projects, { total: 4, ready: 2, problem: 0, down: 1, notDeployed: 0, paused: 1 });
+  assert.deepEqual(summary.projects, { total: 4, ready: 2, starting: 0, problem: 0, down: 1, notDeployed: 0, paused: 1 });
   assert.equal(summary.runningActions, 1);
   assert.deepEqual(summary.alerts, { total: 2, critical: 1 });
 });

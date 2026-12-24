@@ -83,6 +83,7 @@ $phone: 760px;
     &:hover { background: var(--raised); color: var(--text); }
     &:focus-visible { outline-offset: -2px; }
     &[data-status="down"] { color: var(--danger); }
+    &[data-status="starting"] { color: var(--link); }
     &[data-status="problem"] { color: var(--warning); }
   }
 

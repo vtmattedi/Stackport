@@ -6,5 +6,8 @@
 
 .ready { --plate: var(--success); }
 .problem { --plate: var(--warning); }
+.starting { --plate: var(--brand-hover); @media (prefers-reduced-motion: no-preference) { animation: starting 1.6s ease-in-out infinite alternate; } }
 .down { --plate: var(--danger); }
 .idle { --plate: #69728a; }
+
+@keyframes starting { from { opacity: 1; } to { opacity: 0.45; } }

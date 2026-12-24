@@ -18,8 +18,8 @@ before(() => { initializeDatabase(); });
 const baseSnapshot = (): StatusSnapshot => ({
   host: { cpuPercent: 10, memPercent: 20, memUsedMb: 100, memTotalMb: 500, load1: 0.1, diskUsedPct: 30, netRxBps: 1, netTxBps: 2, sampledAt: "t" },
   projects: [
-    { id: 1, name: "shop", group: "production", state: "ready", containers: { running: 1, total: 1 }, health: "ok", lastCheckedAt: null, traffic: null },
-    { id: 2, name: "shop-staging", group: "staging", state: "down", containers: { running: 0, total: 1 }, health: "failing", lastCheckedAt: null, traffic: null },
+    { id: 1, name: "shop", group: "production", state: "ready", reason: null, containers: { running: 1, total: 1 }, health: "ok", lastCheckedAt: null, traffic: null },
+    { id: 2, name: "shop-staging", group: "staging", state: "down", reason: "web is stopped", containers: { running: 0, total: 1 }, health: "failing", lastCheckedAt: null, traffic: null },
   ],
   actions: [{ id: "a1", kind: "deploy", projectId: 2, projectName: "shop-staging", startedAt: "t", phase: "building", percent: 40, etaSeconds: 12, basis: "steps" }],
   alerts: [{ id: "project_down:2", severity: "critical", code: "project_down", scope: "project", projectId: 2, subject: "shop-staging", message: "shop-staging is down: 0 of 1 containers are running.", since: "t", value: null, unit: null }],
@@ -322,7 +322,7 @@ test("a snapshot is built field by field: a project's secrets and paths are not 
   legacyUpdate(getDatabase(), "UPDATE projects SET github_repo = ?, nginx_extra_config = ?, nginx_extra_blocks = ?, health_check_endpoint = ? WHERE id = ?", "owner/very-secret-repo", "proxy_pass http://internal-secret-host", "location /secret-block {}", "/internal-health-secret", project.id);
   const { snapshot } = await collectStatus();
   const mine = snapshot.projects.find((p) => p.id === project.id)!;
-  assert.deepEqual(Object.keys(mine).sort(), ["containers", "group", "health", "id", "lastCheckedAt", "name", "state", "traffic"]);
+  assert.deepEqual(Object.keys(mine).sort(), ["containers", "group", "health", "id", "lastCheckedAt", "name", "reason", "state", "traffic"]);
   assert.equal(mine.name, "bad name [31m");
   const wire = JSON.stringify(snapshot);
   for (const secret of ["very-secret-repo", "internal-secret-host", "secret-block", "internal-health-secret"]) {

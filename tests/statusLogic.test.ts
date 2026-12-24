@@ -1,8 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "child_process";
+import fs from "fs";
+import os from "os";
+import path from "path";
 import { evaluateAlerts, type AlertInput } from "../src/modules/status/alerts";
 import { containerRowsFrom, nginxRunningFrom } from "../src/modules/status/collect";
-import { deriveProjectState, healthOf, containerCounts } from "../src/modules/status/projectState";
+import { deriveProjectState, healthOf, containerCounts, type ContainerFacts, type ProjectFacts, type RouteFacts, type Surroundings } from "../src/modules/status/projectState";
+import { probeTargets, ProxyWatcher, type Target } from "../src/modules/status/proxyWatch";
+import { cameUpLately, RestartWatcher } from "../src/modules/status/restarts";
 import { normalizeHost, percentile, summarizeRequests, type LoggedRequest } from "../src/modules/status/requestStats";
 import { scopeSnapshot } from "../src/modules/status/scope";
 import { clean, finite, type ProjectStatus, type StatusSnapshot } from "../src/modules/status/types";
@@ -10,39 +16,152 @@ import { HEALTH_CHECK_USER_AGENT } from "../src/modules/deployments/health";
 import { StatusHub, type SectionUpdate } from "../src/modules/status/hub";
 import type { CollectedState } from "../src/modules/status/collect";
 
-// ---- project state: the same decision the web UI makes
+// ---- project state: the one decision the web UI and the stream share
 
-const running = { state: "running", healthCheckIgnored: false };
-const exited = { state: "exited", healthCheckIgnored: false };
-const helperExited = { state: "exited", healthCheckIgnored: true };
+const box = (over: Partial<ContainerFacts> = {}): ContainerFacts => ({ state: "running", healthCheckIgnored: false, service: "web", health: null, restarts: null, ...over });
+const running = box();
+const exited = box({ state: "exited", service: "db" });
+const helperExited = box({ state: "exited", healthCheckIgnored: true, service: "migrate" });
+const loop = { count: 4, minutes: 5 };
+const passing: ProjectFacts = { paused: false, lastStatus: "up", healthFailures: 0, checked: true };
+const unchecked: ProjectFacts = { ...passing, lastStatus: "unknown", checked: false };
+const failedOnce: ProjectFacts = { ...passing, lastStatus: "down", healthFailures: 1 };
+const failedTwice: ProjectFacts = { ...failedOnce, healthFailures: 2 };
+const calm: Surroundings = { dockerAvailable: true, action: null, settling: false, routes: null };
+const reached: RouteFacts = { service: "web", port: 3000, failure: null };
+const refused: RouteFacts = { ...reached, failure: "connection refused" };
 
-const CASES: { name: string; project: { paused: boolean; lastStatus: "up" | "down" | "unknown"; healthCheckIntervalS: number }; containers: typeof running[] | null; docker: boolean; state: string }[] = [
-  { name: "paused wins over everything", project: { paused: true, lastStatus: "down", healthCheckIntervalS: 60 }, containers: [exited], docker: true, state: "paused" },
-  { name: "no stack at all", project: { paused: false, lastStatus: "up", healthCheckIntervalS: 60 }, containers: null, docker: true, state: "not-deployed" },
-  { name: "only an ignored helper", project: { paused: false, lastStatus: "up", healthCheckIntervalS: 60 }, containers: [helperExited], docker: true, state: "not-deployed" },
-  { name: "a counted container is stopped", project: { paused: false, lastStatus: "up", healthCheckIntervalS: 60 }, containers: [running, exited], docker: true, state: "down" },
-  { name: "a stopped helper does not count", project: { paused: false, lastStatus: "up", healthCheckIntervalS: 60 }, containers: [running, helperExited], docker: true, state: "ready" },
-  { name: "running, health check failing", project: { paused: false, lastStatus: "down", healthCheckIntervalS: 60 }, containers: [running], docker: true, state: "problem" },
-  { name: "running, health check not yet run", project: { paused: false, lastStatus: "unknown", healthCheckIntervalS: 60 }, containers: [running], docker: true, state: "problem" },
-  { name: "running, no health check", project: { paused: false, lastStatus: "unknown", healthCheckIntervalS: 0 }, containers: [running], docker: true, state: "ready" },
-  { name: "docker unavailable, last check up", project: { paused: false, lastStatus: "up", healthCheckIntervalS: 60 }, containers: null, docker: false, state: "ready" },
-  { name: "docker unavailable, last check down", project: { paused: false, lastStatus: "down", healthCheckIntervalS: 60 }, containers: null, docker: false, state: "down" },
-  { name: "docker unavailable, never checked", project: { paused: false, lastStatus: "unknown", healthCheckIntervalS: 60 }, containers: null, docker: false, state: "not-deployed" },
+const CASES: [string, ProjectFacts, ContainerFacts[] | null, Partial<Surroundings>, string, RegExp | null][] = [
+  ["paused wins over everything", { ...failedTwice, paused: true }, [exited], {}, "paused", null],
+  ["no stack at all", passing, null, {}, "not-deployed", null],
+  ["only an ignored helper", passing, [helperExited], {}, "not-deployed", null],
+  ["everything runs and the check passes", passing, [running], { routes: [reached] }, "ready", null],
+  ["no health check", unchecked, [running], {}, "ready", null],
+  ["a stopped helper does not count", passing, [running, helperExited], {}, "ready", null],
+  ["a counted container is stopped", passing, [running, exited], {}, "down", /^db is stopped$/],
+  ["all of several are stopped", passing, [exited, box({ state: "exited" })], {}, "down", /^all its containers are stopped$/],
+  ["stopped while a deploy replaces it", passing, [exited], { action: "deploy" }, "starting", /deploy/],
+  ["stopped for a backup's copy", passing, [exited], { action: "backup" }, "starting", /backup/],
+  ["the check has not run yet", { ...passing, lastStatus: "unknown" }, [running], {}, "starting", /first health check/],
+  ["one failed check", failedOnce, [running], {}, "problem", /checking again/],
+  ["two failed checks in a row", failedTwice, [running], {}, "down", /failed twice in a row/],
+  ["a failed check right after a deploy", failedOnce, [running], { settling: true }, "starting", /health check/],
+  ["it was down, and a deploy just replaced it", failedTwice, [running], { settling: true }, "starting", /health check to pass/],
+  ["a crash loop between two crashes", passing, [box({ restarts: loop })], {}, "problem", /^web restarted 4 times in 5 minutes$/],
+  ["a crash loop is not excused by a fresh deploy", passing, [box({ restarts: loop })], { settling: true }, "problem", /restarted/],
+  ["a crash loop that answers nothing", passing, [box({ restarts: loop })], { routes: [refused], settling: true }, "down", /restarted/],
+  ["Docker restarting it now", passing, [box({ state: "restarting" })], {}, "problem", /^web is restarting$/],
+  ["Docker's own check fails", unchecked, [box({ health: "unhealthy" })], {}, "problem", /^Docker reports web as unhealthy$/],
+  ["Docker's own check has not finished", unchecked, [box({ health: "starting" })], {}, "starting", /Docker's health check of web/],
+  ["the proxy reaches nothing", passing, [running], { routes: [refused] }, "down", /^the proxy can't reach web \(connection refused, port 3000\)$/],
+  ["the proxy misses one of two", passing, [running], { routes: [reached, { ...refused, service: "api" }] }, "problem", /can't reach api/],
+  ["the proxy reaches nothing yet", unchecked, [running], { routes: [refused], settling: true }, "starting", /accept connections/],
+  ["a deploy builds while the old version answers", passing, [running], { action: "deploy", routes: [reached] }, "ready", null],
+  ["Docker unavailable, last check up", passing, null, { dockerAvailable: false }, "ready", null],
+  ["Docker unavailable, down by its checks", failedTwice, null, { dockerAvailable: false }, "down", /twice/],
+  ["Docker unavailable, never checked", unchecked, null, { dockerAvailable: false }, "not-deployed", null],
 ];
 
-for (const c of CASES) {
-  test(`project state: ${c.name}`, () => {
-    assert.equal(deriveProjectState(c.project, c.containers, c.docker), c.state);
+for (const [name, project, containers, around, state, reason] of CASES) {
+  test(`project state: ${name}`, () => {
+    const derived = deriveProjectState(project, containers, { ...calm, ...around });
+    assert.equal(derived.state, state);
+    if (reason) assert.match(derived.reason ?? "", reason); else assert.equal(derived.reason, null);
   });
 }
 
 test("health and container counts", () => {
-  assert.equal(healthOf({ paused: false, lastStatus: "up", healthCheckIntervalS: 60 }), "ok");
-  assert.equal(healthOf({ paused: false, lastStatus: "down", healthCheckIntervalS: 60 }), "failing");
-  assert.equal(healthOf({ paused: false, lastStatus: "unknown", healthCheckIntervalS: 60 }), "unknown");
-  assert.equal(healthOf({ paused: false, lastStatus: "up", healthCheckIntervalS: 0 }), "none");
+  assert.equal(healthOf(passing), "ok");
+  assert.equal(healthOf(failedOnce), "failing");
+  assert.equal(healthOf({ ...passing, lastStatus: "unknown" }), "unknown");
+  assert.equal(healthOf({ ...unchecked, lastStatus: "up" }), "none", "a result left from a check that was removed says nothing");
+  assert.equal(healthOf(unchecked, [box({ health: "healthy" })]), "ok");
+  assert.equal(healthOf(unchecked, [running, box({ health: "healthy", service: "db" })]), "none", "a healthy database says nothing about the app");
   assert.deepEqual(containerCounts([running, exited, helperExited]), { running: 1, total: 2 });
   assert.deepEqual(containerCounts(null), { running: 0, total: 0 });
+});
+
+test("docker ps gives each container's service and Docker's own health", () => {
+  const line = (Status: string): string => JSON.stringify({ ID: "abcdef123456", Names: "1-shop-web-1", State: "running", Status, Labels: "com.docker.compose.project=1-shop,com.docker.compose.service=web" });
+  const health = (status: string) => containerRowsFrom({ ok: true, stdout: line(status) })![0]!.health;
+  assert.deepEqual(["Up 2 days", "Up 2 days (healthy)", "Up 2 days (unhealthy)", "Up 3 seconds (health: starting)"].map(health), [null, "healthy", "unhealthy", "starting"]);
+  assert.equal(containerRowsFrom({ ok: true, stdout: line("Up 2 days") })![0]!.service, "web");
+});
+
+// ---- restart loops
+
+test("only containers that came up lately are asked about", () => {
+  const at = (status: string, state = "running") => cameUpLately({ id: "a", state, status });
+  assert.deepEqual(["Up Less than a second", "Up 12 seconds", "Up About a minute", "Up 9 minutes (healthy)"].map((status) => at(status)), [true, true, true, true]);
+  assert.deepEqual(["Up 11 minutes", "Up About an hour", "Up 3 days"].map((status) => at(status)), [false, false, false]);
+  assert.equal(at("Restarting (1) 3 seconds ago", "restarting"), true);
+  assert.equal(at("Exited (1) 3 seconds ago", "exited"), false);
+});
+
+test("three restarts within ten minutes are a loop, and old ones are not counted", async () => {
+  const id = "a".repeat(12);
+  const minute = 60_000;
+  let count = 40;
+  let created = NOW - 60 * minute;
+  const asked: string[][] = [];
+  const watcher = new RestartWatcher(async (ids) => { asked.push(ids); return `${"a".repeat(64)} ${count} ${new Date(created).toISOString()}\n`; });
+  const look = async (at: number, status = "Up 3 seconds") => (await watcher.loops([{ id, state: "running", status }], at)).get(id);
+  assert.equal(await look(NOW), undefined, "forty restarts of an old container may be last month's");
+  count = 42; assert.equal(await look(NOW + minute), undefined);
+  count = 44; assert.deepEqual(await look(NOW + 5 * minute), { count: 4, minutes: 5 });
+  assert.equal(await look(NOW + 16 * minute), undefined, "it has been quiet since");
+  count = 0; assert.equal(await look(NOW + 17 * minute), undefined, "started again by hand");
+  const before = asked.length;
+  await look(NOW + 18 * minute, "Up 2 hours");
+  assert.equal(asked.length, before, "a container that has been up for long costs no command");
+  created = NOW + 19 * minute; count = 3;
+  assert.deepEqual(await look(NOW + 20 * minute), { count: 3, minutes: 1 }, "a new container's restarts are all recent");
+});
+
+// ---- the proxy's view
+
+const targets: Target[] = [{ instanceId: 1, service: "web", port: 3000, alias: "sp1-web" }, { instanceId: 2, service: "api", port: 8080, alias: "sp2-api" }];
+
+test("every route is tried in one command, with names as arguments", async () => {
+  const calls: string[][] = [];
+  const outcomes = await probeTargets(targets, async (args) => { calls.push(args); return { code: 0, stdout: "1 11\n0 0\n", stderr: "" }; });
+  assert.deepEqual(outcomes?.map(({ failure }) => failure), [null, "connection-refused"]);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0]!.slice(-6), ["0", "sp1-web", "3000", "1", "sp2-api", "8080"]);
+  assert.ok(!calls[0]![4]!.includes("sp1-web"));
+  assert.equal(await probeTargets(targets, async () => ({ code: 1, stdout: "", stderr: "is not running" })), null);
+  assert.equal(await probeTargets(targets, async () => ({ code: 0, stdout: "0 0\n", stderr: "" })), null, "a missing answer is not a failure");
+});
+
+test("the proxy script tells the routes apart in a real shell", { skip: process.platform === "win32" }, async (t) => {
+  // Stand-ins for the two commands the script uses inside the Nginx container.
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "proxy-script-"));
+  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(bin, "nslookup"), '#!/bin/sh\ncase "$1" in *gone*) exit 1;; esac\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, "nc"), '#!/bin/sh\nfor a; do last=$a; done\n[ "$last" = 3000 ] && exit 0\n[ "$last" = 99 ] && sleep 3\nexit 1\n', { mode: 0o755 });
+  const at = (alias: string, port: number): Target => ({ instanceId: 1, service: alias, port, alias });
+  const started = Date.now();
+  const outcomes = await probeTargets([at("web", 3000), at("gone", 3000), at("web", 1), at("slow; echo 0 0", 99), at("slow", 99)], (args) => new Promise((resolve) => {
+    execFile("sh", args.slice(3), { env: { ...process.env, PATH: `${bin}:${process.env["PATH"]}` } }, (err, stdout, stderr) => resolve({ code: err ? 1 : 0, stdout, stderr }));
+  }));
+  assert.deepEqual(outcomes?.map(({ failure }) => failure), [null, "name-does-not-resolve", "connection-refused", "timed-out", "timed-out"]);
+  assert.ok(Date.now() - started < 5_500, "the routes are tried at the same time");
+});
+
+test("a route counts as unreachable once a second look agrees, and a failed look claims nothing", async () => {
+  let stdout = "0 0\n1 11\n";
+  let code = 0;
+  const watcher = new ProxyWatcher(async () => ({ code, stdout, stderr: "" }), () => targets);
+  watcher.watch(new Set([1, 2]));
+  await watcher.look();
+  assert.deepEqual(watcher.routes(2), [{ service: "api", port: 8080, failure: null }]);
+  await watcher.look();
+  assert.deepEqual(watcher.routes(2), [{ service: "api", port: 8080, failure: "connection refused" }]);
+  assert.deepEqual(watcher.routes(1), [{ service: "web", port: 3000, failure: null }]);
+  code = 1; await watcher.look();
+  assert.equal(watcher.routes(2), null);
+  code = 0; stdout = "0 0\n1 0\n"; watcher.watch(new Set([1])); await watcher.look();
+  assert.equal(watcher.routes(2), null, "a project whose containers do not run is not looked at");
 });
 
 // ---- request statistics
@@ -84,8 +203,8 @@ test("Stackport's own health checks, unowned hosts and lines without a host are 
 // ---- alerts: something is wrong with X, now
 
 const traffic = (over: Partial<NonNullable<ProjectStatus["traffic"]>> = {}): ProjectStatus["traffic"] => ({ windowS: 300, requests: 100, serverErrors: 0, errorRatePct: 0, p95Ms: 100, ...over });
-const project = (over: Partial<ProjectStatus & { latestDeployFailedAt: string | null }> = {}): AlertInput["projects"][number] => ({
-  id: 1, name: "shop", group: null, state: "ready", containers: { running: 2, total: 2 }, health: "ok", lastCheckedAt: null, traffic: traffic(), latestDeployFailedAt: null, ...over,
+const project = (over: Partial<AlertInput["projects"][number]> = {}): AlertInput["projects"][number] => ({
+  id: 1, name: "shop", group: null, state: "ready", reason: null, containers: { running: 2, total: 2 }, health: "ok", lastCheckedAt: null, traffic: traffic(), latestDeployFailedAt: null, ...over,
 });
 const healthyHost: AlertInput["host"] = { dockerAvailable: true, nginxRunning: true, disk: { state: "normal", freePct: 50 } };
 const alertsFor = (projects: AlertInput["projects"], host = healthyHost) => evaluateAlerts({ now: NOW, projects, host });
@@ -99,9 +218,12 @@ test("a down project and a failing health check are critical, and carry a stable
   const down = alertsFor([project({ state: "down", containers: { running: 1, total: 2 } })]);
   assert.deepEqual(down.map((a) => [a.code, a.severity, a.id]), [["project_down", "critical", "project_down:1"]]);
   assert.match(down[0]!.message, /1 of 2 containers/);
-  const failing = alertsFor([project({ state: "problem", health: "failing" })]);
-  assert.deepEqual(codes(failing), ["project_unhealthy"]);
-  assert.deepEqual(alertsFor([project({ state: "problem", health: "unknown" })]), [], "a health check that has not run yet is not a failure");
+  const failing = alertsFor([project({ state: "down", health: "failing", reason: "the health check failed twice in a row" })]);
+  assert.deepEqual(failing.map((a) => [a.code, a.severity, a.message]), [["project_unhealthy", "critical", "shop is down: the health check failed twice in a row."]]);
+  const unstable = alertsFor([project({ state: "problem", reason: "web restarted 4 times in 5 minutes" })]);
+  assert.deepEqual(unstable.map((a) => [a.code, a.severity, a.message]), [["project_unhealthy", "warning", "shop is unstable: web restarted 4 times in 5 minutes."]]);
+  assert.deepEqual(alertsFor([project({ state: "problem", health: "failing", unconfirmed: true })]), [], "one failed check waits for the second");
+  assert.deepEqual(alertsFor([project({ state: "starting", health: "unknown" })]), [], "a project that is starting has not failed");
 });
 
 test("paused and not-deployed projects raise nothing", () => {
@@ -137,8 +259,8 @@ test("host conditions: Docker down, Nginx down, disk", () => {
 const snapshot: StatusSnapshot = {
   host: { cpuPercent: 1, memPercent: 1, memUsedMb: 1, memTotalMb: 2, load1: 0, diskUsedPct: 1, netRxBps: 0, netTxBps: 0, sampledAt: "x" },
   projects: [
-    { id: 1, name: "shop", group: "production", state: "ready", containers: { running: 1, total: 1 }, health: "ok", lastCheckedAt: null, traffic: null },
-    { id: 2, name: "shop-staging", group: "staging", state: "down", containers: { running: 0, total: 1 }, health: "failing", lastCheckedAt: null, traffic: null },
+    { id: 1, name: "shop", group: "production", state: "ready", reason: null, containers: { running: 1, total: 1 }, health: "ok", lastCheckedAt: null, traffic: null },
+    { id: 2, name: "shop-staging", group: "staging", state: "down", reason: null, containers: { running: 0, total: 1 }, health: "failing", lastCheckedAt: null, traffic: null },
   ],
   actions: [
     { id: "a", kind: "deploy", projectId: 1, projectName: "shop", startedAt: "x", phase: null, percent: 10, etaSeconds: null, basis: "time" },
@@ -238,8 +360,8 @@ test("a group is matched as stored, not as cut for the wire: a long name still w
   const snap: StatusSnapshot = {
     host: null,
     projects: [
-      { id: 1, name: "long", group: cut, state: "ready", containers: { running: 1, total: 1 }, health: "ok", lastCheckedAt: null, traffic: null },
-      { id: 2, name: "spaced", group: "Team A", state: "ready", containers: { running: 1, total: 1 }, health: "ok", lastCheckedAt: null, traffic: null },
+      { id: 1, name: "long", group: cut, state: "ready", reason: null, containers: { running: 1, total: 1 }, health: "ok", lastCheckedAt: null, traffic: null },
+      { id: 2, name: "spaced", group: "Team A", state: "ready", reason: null, containers: { running: 1, total: 1 }, health: "ok", lastCheckedAt: null, traffic: null },
     ],
     actions: [], alerts: [],
   };
@@ -253,7 +375,7 @@ test("a group is matched as stored, not as cut for the wire: a long name still w
 test("with Docker out of reach a project is not said to have 0 of 0 containers running", () => {
   const alerts = evaluateAlerts({
     now: NOW,
-    projects: [project({ state: "down", containers: { running: 0, total: 0 } })],
+    projects: [project({ state: "down", reason: null, containers: { running: 0, total: 0 } })],
     host: { dockerAvailable: false, nginxRunning: null, disk: { state: "normal", freePct: 50 } },
   });
   const forProject = alerts.filter((a) => a.scope === "project");
@@ -362,4 +484,22 @@ test("a failed refresh invalidates freshness immediately even with recent cached
   assert.equal(hub.hasFreshSnapshot(), true);
   hub.stop();
   assert.equal(hub.hasFreshSnapshot(), false);
+});
+
+test("something that happened is collected at once, and again when it happened during a collection", async () => {
+  let calls = 0;
+  let release: (() => void) | null = null;
+  const hub = new StatusHub(async () => { calls += 1; if (calls === 1) await new Promise<void>((resolve) => { release = resolve; }); return { snapshot: emptySnapshot(), conditions: [], groups: new Map() }; });
+  hub.refreshSoon();
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(calls, 0, "nobody is listening");
+  const stop = hub.subscribe(() => undefined);
+  const first = hub.refresh();
+  hub.refreshSoon(); hub.refreshSoon();
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(calls, 1);
+  release!(); await first;
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(calls, 2, "the running one may have looked before it happened");
+  stop();
 });

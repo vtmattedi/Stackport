@@ -33,6 +33,7 @@ import { stopFullBackups } from "./modules/backup/fullBackup";
 import { reconcileBackupHelpers } from "./modules/backup/volumeEngine";
 import { hostingerUsageMonitor } from "./modules/domainManagement/usageMonitor";
 import { statusHub } from "./modules/status/hub";
+import { startStatusTriggers } from "./modules/status/triggers";
 import { peerMonitor } from "./modules/peers/monitor";
 import { logger } from "./shared/logger";
 import { getNetworkHeadroom } from "./modules/maintenance/networkHeadroom";
@@ -74,6 +75,8 @@ try {
   setInterval(() => { try { pruneDeliveries(); } catch { /* retried tomorrow */ } }, 24 * 60 * 60 * 1000).unref();
   void warnIfNetworkPoolIsNearlyFull();
   void reconcileNetworkGroups();
+  // Before the health checker: its first results are judged as those of a server that just started.
+  const stopStatusTriggers = startStatusTriggers();
   healthChecker.start();
   resetPendingAutoDeploys();
   githubPoller.start();
@@ -108,6 +111,7 @@ try {
     console.log(`[server] ${signal} received - shutting down gracefully`);
     io.close();
     statusStream.close();
+    stopStatusTriggers();
     statusHub.stop();
     stopProgressTicker();
     socketManager.stop();
