@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { busiestSeries } from "../client/src/lib/charts";
+import { busiestSeries } from "../client/src/lib/busiestSeries";
 import { classificationDraft, organizationPatch } from "../client/src/lib/projectClassification";
 import { projectStatus, type ProjectStatusKind } from "../client/src/lib/projectStatus";
 import { githubErrorMessage } from "../src/modules/automation/githubPolling";
