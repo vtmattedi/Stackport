@@ -46,13 +46,24 @@ self.addEventListener("push", (event) => {
   event.waitUntil(self.registration.showNotification(
     typeof payload["title"] === "string" ? payload["title"].slice(0, 160) : "Stackport alert",
     { body: typeof payload["body"] === "string" ? payload["body"].slice(0, 500) : "Open Stackport for details.",
-      icon: "/pwa-192x192.png", badge: "/pwa-192x192.png",
+      icon: "/pwa-192x192.png", badge: "/badge-96x96.png",
       tag: payload["version"] === 1 && typeof payload["eventKey"] === "string"
         ? payload["eventKey"].slice(0, 220)
         : typeof payload["tag"] === "string" ? payload["tag"].slice(0, 220) : undefined,
       data: { url: internalUrl(payload["url"]) } },
   ));
 });
+
+/** Asks a running app to go there itself. False when it does not answer, as on the sign-in page. */
+function openInApp(client: WindowClient, url: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    const finish = (answered: boolean) => { clearTimeout(timer); channel.port1.close(); resolve(answered); };
+    const timer = setTimeout(() => finish(false), 1_000);
+    channel.port1.onmessage = () => finish(true);
+    client.postMessage({ type: "OPEN_URL", url }, [channel.port2]);
+  });
+}
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
@@ -62,8 +73,8 @@ self.addEventListener("notificationclick", (event) => {
     for (const client of windows) {
       if (new URL(client.url).origin !== self.location.origin) continue;
       try {
-        const navigated = await client.navigate(url);
-        await (navigated ?? client).focus();
+        await client.focus();
+        if (!await openInApp(client, url)) await client.navigate(url);
         return;
       } catch { /* Try another window, or open one below. */ }
     }

@@ -27,7 +27,17 @@ export default defineConfig({
         theme_color: "#0b0d14",
         background_color: "#0b0d14",
         display: "standalone",
-        start_url: "/",
+        // The id is what installed copies already have, so they stay the same app.
+        id: "/",
+        scope: "/",
+        start_url: "/overview",
+        // Long-pressing the icon. Android shows the first three or four.
+        shortcuts: [
+          { name: "Projects", url: "/projects", icons: [{ src: "shortcut-projects.png", sizes: "96x96", type: "image/png" }] },
+          { name: "New project", url: "/projects?new=1", icons: [{ src: "shortcut-new.png", sizes: "96x96", type: "image/png" }] },
+          { name: "Activity", url: "/activity", icons: [{ src: "shortcut-activity.png", sizes: "96x96", type: "image/png" }] },
+          { name: "Server health", url: "/server/health", icons: [{ src: "shortcut-server.png", sizes: "96x96", type: "image/png" }] },
+        ],
         icons: [
           { src: "pwa-192x192.png", sizes: "192x192", type: "image/png" },
           { src: "pwa-512x512.png", sizes: "512x512", type: "image/png" },

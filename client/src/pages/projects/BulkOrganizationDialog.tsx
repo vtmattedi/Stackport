@@ -3,6 +3,7 @@ import { Dialog } from "radix-ui";
 import { ApiError, api } from "../../api/client";
 import type { OrganizationBatchInput, OrganizationBatchResult } from "../../api/types";
 import { toInventoryItem, type ProjectInventoryItem } from "../../lib/projectInventory";
+import { useCloseWatcher } from "../../hooks/useCloseWatcher";
 import { AppSelect } from "../../components/AppSelect";
 import { LabelCombobox, TagEditor } from "../../components/ProjectClassificationFields";
 import { ProjectGroupField } from "../../components/ProjectGroupField";
@@ -129,7 +130,10 @@ export function BulkOrganizationDialog({ selected, inventory, hiddenCount, onClo
 
   const title = stage === "edit" ? "Edit organization" : stage === "review" ? "Review organization changes"
     : stage === "group" ? "Confirm group change" : "Organization updated";
-  return <Dialog.Root open onOpenChange={(open) => { if (!open && !busy) (result ? onDone : onClose)(); }}>
+  const dismiss = () => { if (!busy) (result ? onDone : onClose)(); };
+  useCloseWatcher(true, dismiss);
+
+  return <Dialog.Root open onOpenChange={(open) => { if (!open) dismiss(); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="modal-backdrop">
         <Dialog.Content className="modal-panel" aria-describedby={undefined}

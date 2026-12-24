@@ -32,5 +32,9 @@
     span { color: var(--dim); font-variant-numeric: tabular-nums; }
   }
 
-  @media (max-width: 760px) { width: 100%; button { flex: 1 0 auto; } }
+  // The whole height of the control takes the tap, not just the chip drawn in it.
+  @media (max-width: 760px) {
+    width: 100%;
+    button { position: relative; flex: 1 0 auto; &::after { content: ""; position: absolute; inset: -3px -1px; } }
+  }
 }

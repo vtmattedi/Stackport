@@ -284,7 +284,7 @@ $top: 56px;
   }
 
   .running-word { display: none; }
-  .running { height: 32px; padding: 0 10px; }
+  .running { height: 40px; padding: 0 12px; }
 }
 
 // ── Phone bottom bar and menu sheet ─────────────────────────────────────────
@@ -297,6 +297,9 @@ $top: 56px;
   padding: 4px 4px calc(4px + env(safe-area-inset-bottom));
   background: var(--side);
   border-top: 1px solid var(--border);
+
+  // The keyboard leaves little room; what is being typed needs it more.
+  :global([data-keyboard]) & { display: none; }
 
   > a, > button {
     display: grid;

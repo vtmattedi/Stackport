@@ -156,11 +156,13 @@ test("push delivery works independently of email, and payloads contain no diagno
   assert.equal(transport.mock.calls.length, 0, "producers enqueue synchronously without HTTP");
   const events = getDatabase().prepare("SELECT payload_json FROM push_events").all() as { payload_json: string }[];
   assert.equal(events.length, 2);
+  const urls: string[] = [];
   for (const { payload_json } of events) {
     const payload = JSON.parse(payload_json) as { url: string };
-    assert.equal(payload.url, "/instances/7");
+    urls.push(payload.url);
     assert.ok(!payload_json.includes("SECRET"));
   }
+  assert.deepEqual(urls.sort(), ["/instances/7", "/instances/7/deployments"]);
   await new PushDeliveryWorker().poll();
   const logs = getDatabase().prepare("SELECT channel, result FROM notification_logs").all();
   assert.deepEqual(logs, [{ channel: "web_push", result: "ok" }]);

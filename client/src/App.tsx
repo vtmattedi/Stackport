@@ -166,7 +166,7 @@ function AppRoutes() {
           </Route>
         </Routes>
         {/* Beside the sidebar on a desktop: the corner on the right belongs to panels and their buttons. */}
-        <Toaster position={phone ? "top-center" : "bottom-left"} offset={{ bottom: 20, left: 260 }} />
+        <Toaster position={phone ? "top-center" : "bottom-left"} offset={{ bottom: 20, left: 260 }} mobileOffset={{ top: "calc(64px + env(safe-area-inset-top))" }} />
       </UnsavedChangesProvider>
     </ConfirmProvider>
   );
