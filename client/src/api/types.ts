@@ -873,7 +873,9 @@ export interface NetworkOverview {
 
 /** Which 1.3 protections a project has; the Settings view lists the ones missing any. */
 export interface ProjectEnforcement {
+  /** The instance. */
   id: number;
+  projectId: number;
   name: string;
   composePolicyEnforced: boolean;
   volumesManaged: boolean;

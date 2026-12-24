@@ -120,6 +120,9 @@ export interface InstanceContext {
   updatedAt: string;
 }
 
+/** Checks do not run closer together than this. */
+export const MIN_HEALTH_INTERVAL_S = 30;
+
 export const DEPLOY_TRIGGERS = ["poller", "webhook", "manual"] as const;
 export type DeployTrigger = (typeof DEPLOY_TRIGGERS)[number];
 

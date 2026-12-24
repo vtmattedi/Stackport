@@ -12,7 +12,10 @@ const PHRASES = new Map<string, [thing: string, verb: string]>(Object.entries({
   "ssl-issue": ["certificate", "issued"], "certbot-issue": ["certificate", "issued"], "certbot-renew": ["certificate", "renewed"],
   "certbot-delete": ["certificate", "removed"], "nginx-apply": ["proxy configuration", "applied"], "nginx-app": ["Stackport address", "changed"],
   "docker-prune": ["Docker space", "freed"], move: ["", "moved"], backup: ["", "backed up"], "backup-recovery": ["", "restarted after a backup"],
-  "instance-remove": ["instance", "removed"],
+  "instance-remove": ["", "removed"], "domain-add": ["hostname", "added"],
+
+  // Finished by an app over MCP; the others are the runs above.
+  "mcp.write.hostname.finished": ["hostname", "changed"], "mcp.write.project-delete.finished": ["", "deleted"],
 
   // Projects.
   "project.create": ["", "created"], "project.delete": ["", "deleted"], "project.update": ["settings", "changed"],
@@ -69,6 +72,7 @@ const PHRASES = new Map<string, [thing: string, verb: string]>(Object.entries({
   "scheduled-backup.settings": ["backup schedule", "changed"], "scheduled-backup.run-now": ["backup", "started"], "scheduled-backup.download": ["backup", "downloaded"],
   "scheduled-backup.retry-upload": ["backup upload", "retried"], "scheduled-backup.project-copy-mode": ["backup method", "changed"],
   "project-backup.schedule": ["backup schedule", "changed"], "project-backup.run-now": ["backup", "started"], "project-backup.download": ["backup", "downloaded"],
+  "project-backup.restore.started": ["restore of a backup", "started"], "project-backup.restore.finished": ["backup", "restored as a new project"],
   "project-backup.retry-upload": ["backup upload", "retried"],
 
   // Other servers.

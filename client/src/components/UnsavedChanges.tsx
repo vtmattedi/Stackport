@@ -41,15 +41,25 @@ export function UnsavedChangesProvider({ children }: { children: ReactNode }) {
     return [...forms.current.values()].some((keeps) => !keeps(nextLocation));
   });
 
+  // Pressing back again while the question is open makes a new blocker; the answer goes to the latest one.
+  const latest = useRef(blocker);
+  const asking = useRef(false);
   useEffect(() => {
-    if (blocker.state !== "blocked") return;
+    latest.current = blocker;
+    if (blocker.state !== "blocked" || asking.current) return;
+    asking.current = true;
     void confirm({
       title: "Leave without saving?",
       description: "Your changes on this page have not been saved.",
       confirmLabel: "Discard changes",
       cancelLabel: "Keep editing",
       destructive: true,
-    }).then((leave) => { if (leave) blocker.proceed(); else blocker.reset(); });
+    }).then((leave) => {
+      asking.current = false;
+      const current = latest.current;
+      if (current.state !== "blocked") return;
+      if (leave) current.proceed(); else current.reset();
+    });
   }, [blocker, confirm]);
 
   return <UnsavedChangesContext.Provider value={registry}>{children}</UnsavedChangesContext.Provider>;

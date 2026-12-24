@@ -17,8 +17,10 @@ export interface DeploymentEntry {
   restorable: boolean;
 }
 
-/** A version is recorded just before its run ends, so a little slack either side is enough. */
+/** A version is recorded while its run is going, or a moment after. Never before it: that one belongs to the run before. */
 const SLACK_MS = 60_000;
+/** Times are kept in whole seconds in places. */
+const ROUNDING_MS = 1_000;
 
 /** A version the server would accept to restore, as far as the client can tell; the server also compares the stored Compose files. */
 export function isRestorable(revision: ProjectDeploymentRevision, live: ProjectDeploymentRevision | null): boolean {
@@ -31,7 +33,7 @@ function belongsTo(revision: ProjectDeploymentRevision, deploy: ProjectDeploy): 
   const at = Date.parse(revision.createdAt);
   const start = Date.parse(deploy.createdAt);
   const end = deploy.completedAt ? Date.parse(deploy.completedAt) : Infinity;
-  return at >= start - SLACK_MS && at <= end + SLACK_MS;
+  return at >= start - ROUNDING_MS && at <= end + SLACK_MS;
 }
 
 function stateOf(deploy: ProjectDeploy | null, revision: ProjectDeploymentRevision | null): DeploymentState {

@@ -54,7 +54,7 @@ export default function Overview() {
       <Vitals />
       <div className={styles.two}>
         <RecentActivity />
-        <ComingUp certificates={system?.certbot.entries} reclaimable={system?.docker.diskUsage.find(({ type }) => type === "Images")?.reclaimable} />
+        <ComingUp certificates={system?.certbot.entries} reclaimable={system?.docker.diskUsage.find(({ type }) => type === "Build Cache")?.reclaimable} />
       </div>
     </main>
   );

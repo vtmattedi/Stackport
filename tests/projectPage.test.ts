@@ -5,7 +5,7 @@ import { deploymentHistory, isRestorable } from "../client/src/lib/deploymentHis
 import { appendLogLines, createLogReader, logLevel } from "../client/src/lib/logLines";
 import { deploySteps, failureLines } from "../client/src/lib/deploySteps";
 import { mergeVariables, variableProblem } from "../client/src/lib/env";
-import { certificateNote, routeFailure } from "../client/src/lib/ingress";
+import { certificateNote, openPorts, routeFailure } from "../client/src/lib/ingress";
 import type { ProjectDeploy, ProjectDeploymentRevision } from "../client/src/api/types";
 
 const at = (minute: number): string => new Date(Date.UTC(2026, 0, 1, 10, minute)).toISOString();
@@ -41,6 +41,12 @@ test("a run and the version it produced are one entry", () => {
   );
   assert.deepEqual(entries.map((e) => [e.key, e.state, e.revision?.id ?? null]), [["run-c", "failed", null], ["run-b", "live", 2], ["run-a", "previous", 1]]);
   assert.deepEqual(entries.map((e) => e.restorable), [false, false, true]);
+});
+
+test("a failed run started right after a deploy does not take its live version", () => {
+  const again = { ...deploy("b", 12, { commitSha: "sha1", status: "failed" as const }), createdAt: new Date(Date.parse(at(12)) + 30_000).toISOString(), completedAt: at(14) };
+  const entries = deploymentHistory([again, deploy("a", 10, { commitSha: "sha1" })], [revision(1, 12, { status: "active" })]);
+  assert.deepEqual(entries.map((e) => [e.key, e.state]), [["run-b", "failed"], ["run-a", "live"]]);
 });
 
 test("a version whose run is no longer on record keeps its own entry", () => {
@@ -116,4 +122,20 @@ test("variables that a shell would not take are named before saving", () => {
   assert.match(variableProblem([{ key: "1A", value: "" }]) ?? "", /^1A is not a valid name/);
   assert.equal(variableProblem([{ key: "A", value: "1" }, { key: "A ", value: "2" }]), "A is there twice.");
   assert.equal(variableProblem([{ key: "", value: "x" }]), "Give every value a name.");
+});
+
+test("the reason of a failure includes exit codes of more than one digit", () => {
+  assert.deepEqual(failureLines("step 1\nprocess exited with code 137\ncleaning up"), ["process exited with code 137"]);
+});
+
+test("ports open to any address are told from the ones only this server reaches", () => {
+  assert.deepEqual(openPorts("0.0.0.0:5432->5432/tcp, [::]:5432->5432/tcp, 127.0.0.1:9000->9000/tcp, 80/tcp"), [5432]);
+  assert.deepEqual(openPorts(":::8080->80/tcp"), [8080]);
+  assert.deepEqual(openPorts("3000/tcp"), []);
+});
+
+test("a run that is not a deploy is one step, so it claims nothing about building or starting", () => {
+  const input = { phase: null, healthCheck: true, log: "", ok: false };
+  assert.deepEqual(deploySteps({ kind: "backup", ...input }).map(({ id, state }) => [id, state]), [["run", "failed"]]);
+  assert.deepEqual(deploySteps({ kind: "restart", ...input }).map(({ id }) => id), ["start", "health"]);
 });

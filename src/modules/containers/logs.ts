@@ -9,6 +9,8 @@ const MAX_SESSIONS_PER_USER = 12;
 const MAX_SESSION_DURATION_MS = 4 * 60 * 60_000; // 4h hard cap, defense-in-depth
 const KILL_GRACE_MS = 5_000;
 const TAIL_LINES = 200;
+/** A longer unfinished line is sent as it is, not kept in memory. */
+const MAX_LINE_CHARS = 256 * 1024;
 
 interface LogSession {
   containerId: string;
@@ -31,6 +33,19 @@ export interface LogsStartArgs {
 export type LogsStartResult = { ok: true; sessionId: string } | { ok: false; error: string };
 
 const sessions = new Map<string, LogSession>();
+
+/** Normal output and errors arrive on two pipes, cut anywhere. Whole lines only, so one cannot land in the middle of the other. */
+function sendWholeLines(pipe: Readable, onData: (chunk: string) => void): void {
+  let rest = "";
+  pipe.setEncoding("utf8");
+  pipe.on("data", (chunk: string) => {
+    const text = rest + chunk;
+    const end = text.length > MAX_LINE_CHARS ? text.length : text.lastIndexOf("\n") + 1;
+    rest = text.slice(end);
+    if (end > 0) onData(text.slice(0, end));
+  });
+  pipe.on("end", () => { if (rest) onData(`${rest}\n`); });
+}
 
 export function startStream(args: LogsStartArgs): LogsStartResult {
   if (!CONTAINER_REF_RE.test(args.containerId)) {
@@ -62,8 +77,8 @@ export function startStream(args: LogsStartArgs): LogsStartResult {
     args.onExit({ code, signal });
   };
 
-  child.stdout.on("data", (chunk: Buffer) => args.onData(chunk.toString("utf8")));
-  child.stderr.on("data", (chunk: Buffer) => args.onData(chunk.toString("utf8")));
+  sendWholeLines(child.stdout, args.onData);
+  sendWholeLines(child.stderr, args.onData);
   child.on("error", () => finish(null, null));
   child.on("close", (code, signal) => finish(code, signal));
 

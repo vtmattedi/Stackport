@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useRef, useState, type ReactNod
 import { AlertTriangle, CircleHelp } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { useCloseWatcher } from "../hooks/useCloseWatcher";
+import { keepOpenForToast } from "../lib/keepOpenForToast";
 import { Button } from "./ui/button";
 
 interface ConfirmOptions {
@@ -67,6 +68,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
           <Dialog.Overlay className="confirm-backdrop">
             <Dialog.Content className={state.body ? "confirm-panel confirm-panel-wide" : "confirm-panel"}
               {...(!state.description && { "aria-describedby": undefined })}
+              onInteractOutside={keepOpenForToast}
               onOpenAutoFocus={(event) => {
                 if (!confirmationInput.current) return;
                 event.preventDefault();

@@ -32,7 +32,7 @@ export function ImportPanel({ scan, onClose, onImported }: { scan: ImportScan; o
       footer={<div className={parts.footer}>{outcomes ? <Button type="button" onClick={onClose}>Done</Button> : <Button type="button" disabled={busy || chosen.length === 0} onClick={() => void run()}>{busy && <Loader size={14} className="spin" />}{chosen.length === 0 ? "Import" : `Import ${chosen.length}`}</Button>}</div>}>
       {outcomes ? (
         <ul className={parts.list}>{outcomes.map((outcome) => <li key={outcome.repositoryId} className={parts.row}><span>{outcome.fullName ?? outcome.repositoryId}</span>
-          <span>{outcome.status === "created" && outcome.project ? <>Now the project <Link className="ext-link" to={`/projects/${outcome.project.id}`}>{outcome.project.name}</Link></> : `Skipped. ${outcome.reason ?? ""}`}</span></li>)}</ul>
+          <span>{outcome.status === "created" && outcome.project ? <>Now the project <Link className="ext-link" to={`/instances/${outcome.project.id}`}>{outcome.project.name}</Link></> : `Skipped. ${outcome.reason ?? ""}`}</span></li>)}</ul>
       ) : <div className="grid gap-3">
         {scan.warning && <p className="text-sm text-[var(--warning)]">{scan.warning}</p>}
         {(scan.truncated || scan.entries.length > MAX_IMPORT) && <p className="text-sm text-[var(--dim)]">{scan.truncated && "Only the first 100 repositories are listed. "}{scan.entries.length > MAX_IMPORT && `Up to ${MAX_IMPORT} at a time.`}</p>}

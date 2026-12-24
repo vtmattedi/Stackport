@@ -99,7 +99,7 @@ export default function Login() {
           <Button type="button" size="lg" autoFocus disabled={!!busy} onClick={() => void withPasskey()}>{busy ? <Loader size={17} className="spin" /> : <Fingerprint size={17} />}Sign in with a passkey</Button>
           <Button type="button" size="lg" variant="ghost" disabled={!!busy} onClick={() => { setUsePassword(true); setError(""); }}>Use your password</Button>
         </div> : <form className={styles.form} onSubmit={(event) => void submit(event)}>
-          {mode === "setup" && <p className={styles.help}>Use the name and one-time password that <code>stackport.sh</code> printed when it was installed.</p>}
+          {mode === "setup" && <p className={styles.help}>Use the name and one-time password that the installer or <code>stackport admin-recovery</code> printed.</p>}
           {messages}
           <Field label="Username" htmlFor="username"><Input key={mode} id="username" autoFocus autoComplete="username" autoCapitalize="none" spellCheck={false} value={username} required onChange={(event) => setUsername(event.target.value)} /></Field>
           <Field label={mode === "setup" ? "One-time password" : "Password"} htmlFor="password" hint={choosing ? "At least 8 characters." : undefined}><SecretInput id="password" autoComplete={mode === "login" ? "current-password" : choosing ? "new-password" : "off"} value={password} required onChange={setPassword} /></Field>

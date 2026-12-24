@@ -13,6 +13,8 @@ import { useConfirm } from "../ConfirmDialog";
 import { useGithubRepositories } from "./useGithubRepositories";
 import { IDLE_STEPS, INITIAL, LOG_LIMIT, draftKey, errorMessage, readDraftConfiguration, reducer, type DeployStepId, type SavedConfiguration, type Source } from "./wizardState";
 
+const defaultBase = (domains: ManagedDomain[]): number | null => domains.find((d) => d.isDefault)?.id ?? domains[0]?.id ?? null;
+
 /**
  * Sets a project up in three stages. Source creates it and fetches its files without
  * starting anything, configure gathers every setting, and deploy applies them and
@@ -62,7 +64,7 @@ export function useProjectSetup(resumeProject: Instance | null | undefined, onCl
     let live = true;
     setBaseDomainsFailed(false);
     api.getManagedDomains()
-      .then(({ domains }) => { if (live) { setBaseDomains(domains); set((s) => ({ domainBaseId: s.domainBaseId ?? domains.find((d) => d.isDefault)?.id ?? domains[0]?.id ?? null })); } })
+      .then(({ domains }) => { if (live) { setBaseDomains(domains); set((s) => ({ domainBaseId: s.domainBaseId ?? defaultBase(domains) })); } })
       .catch(() => { if (live) setBaseDomainsFailed(true); });
     return () => { live = false; };
   }, [baseDomainsTry]);
@@ -303,7 +305,7 @@ export function useProjectSetup(resumeProject: Instance | null | undefined, onCl
   // One label, or @ for the bare domain: the same rule the server applies, so a full hostname is caught before anything is deployed.
   const labelInvalid = label !== "" && label !== "@" && !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label);
   const domain = chosenBase && label && !labelInvalid ? (label === "@" ? chosenBase.name : `${label}.${chosenBase.name}`) : "";
-  const routingIncomplete = (!!domain && !state.ingress) || labelInvalid;
+  const routingIncomplete = (!!domain && !state.ingress) || labelInvalid || (label !== "" && !chosenBase && !!baseDomains?.length);
 
   // ── Deploy ────────────────────────────────────────────────────────────────
 
@@ -444,7 +446,7 @@ export function useProjectSetup(resumeProject: Instance | null | undefined, onCl
       }
     }
     try {
-      await api.deleteProject(target.id);
+      await api.deleteProject(target.projectId);
       clearDraft(target);
       notify.success(`${target.name} discarded.`);
     } catch (err) {
@@ -459,7 +461,7 @@ export function useProjectSetup(resumeProject: Instance | null | undefined, onCl
   function addAnother() {
     runIdRef.current += 1;
     routedDomainRef.current = null;
-    set(INITIAL);
+    set({ ...INITIAL, domainBaseId: defaultBase(baseDomains ?? []), authMode: github.appReady ? "app" : "token" });
   }
 
   function openProject() {

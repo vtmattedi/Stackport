@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ClipboardPaste, Copy, Eye, EyeOff, FilePlus, Plus, Search, Trash2, Upload, WandSparkles, X } from "lucide-react";
@@ -32,14 +32,18 @@ const same = (a: Draft, b: Draft) => a.path === b.path && JSON.stringify(a.varia
  * A project's variables, edited where they are listed. Values stay hidden until asked for.
  * Nothing reaches a running container until the next deploy or restart.
  */
-export function EnvEditor({ projectId, files, onFilesChange, initialPath }: {
+export function EnvEditor({ projectId, files, onFilesChange, initialPath, onEditedChange }: {
   projectId: number; files: ProjectEnvFile[]; onFilesChange: (files: ProjectEnvFile[]) => void;
   /** Opens on this file, or starts it when it does not exist yet. */
   initialPath?: string;
+  /** Told when there is something to lose, for a panel that asks before it closes. */
+  onEditedChange?: (edited: boolean) => void;
 }) {
   const confirm = useConfirm();
   const queries = useQueryClient();
   const [draft, setDraft] = useState<Draft>(() => draftOf(initialPath === undefined ? files[0] : files.find((file) => file.relativePath === initialPath), initialPath));
+  // The saved file these edits started from. The file can change meanwhile, from another tab or over MCP.
+  const [base, setBase] = useState<Draft>(draft);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
@@ -52,9 +56,19 @@ export function EnvEditor({ projectId, files, onFilesChange, initialPath }: {
   const file = files.find((item) => item.id === draft.id);
   const saved = draftOf(file, draft.id === null ? draft.path : undefined);
   const isNew = draft.id === null;
-  const changed = isNew ? draft.variables.some((item) => item.key || item.value) : !same(draft, saved);
+  const changed = isNew ? draft.variables.some((item) => item.key || item.value) : !same(draft, base);
+  const newer = file !== undefined && !same(saved, base);
   const problem = variableProblem(draft.variables) ?? (normalizeEnvRelativePath(draft.path) ? null : "The file name has to end in .env and stay inside the project.");
   useUnsavedChanges(changed);
+  useEffect(() => onEditedChange?.(changed), [changed, onEditedChange]);
+  // Untouched, the editor follows the file; saving would otherwise put the old values back.
+  useEffect(() => {
+    if (!newer || changed) return;
+    setDraft(saved);
+    setBase(saved);
+    setShown(new Set());
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `saved` is made anew each time; `file` says when it changed
+  }, [newer, changed, file]);
 
   // What the Compose file reads that has no value: Compose leaves those empty.
   const used = useQuery({ queryKey: ["project", projectId, "compose-variables"], queryFn: () => api.getProjectComposeVariables(projectId), retry: false });
@@ -66,8 +80,9 @@ export function EnvEditor({ projectId, files, onFilesChange, initialPath }: {
   const rows = draft.variables.map((variable, index) => ({ variable, index })).filter(({ variable }) => !needle || variable.key.toLowerCase().includes(needle));
   const elsewhere = needle ? files.filter((item) => item.id !== draft.id && item.variables.some((variable) => variable.key.toLowerCase().includes(needle))) : [];
 
-  function show(next: Draft) {
+  function show(next: Draft, from = next) {
     setDraft(next);
+    setBase(from);
     setShown(new Set());
     setPaste(null);
     setError("");
@@ -129,7 +144,7 @@ export function EnvEditor({ projectId, files, onFilesChange, initialPath }: {
     if (draft.path !== ROOT) {
       if (!(await leaveDraft())) return;
       const root = draftOf(files.find((item) => item.relativePath === ROOT));
-      show({ ...root, variables: mergeVariables(root.variables, names).variables });
+      show({ ...root, variables: mergeVariables(root.variables, names).variables }, root);
     } else setDraft((current) => ({ ...current, variables: mergeVariables(current.variables, names).variables }));
     setSearch("");
   }
@@ -205,6 +220,7 @@ export function EnvEditor({ projectId, files, onFilesChange, initialPath }: {
           <input ref={picker} type="file" hidden accept=".env,text/plain" onChange={(event) => { void read(event.target.files?.[0]); event.target.value = ""; }} />
         </header>
 
+        {newer && changed && <p className={styles.unreadable} role="alert">This file was changed somewhere else after you started. Saving replaces that; Discard shows the newer values.</p>}
         {(isNew || draft.path !== ROOT) && (
           <div className={styles.path}>
             <Field label="File" htmlFor="variables-path" hint="Where it is written inside the project, such as services/api/.env.">

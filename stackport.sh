@@ -78,7 +78,7 @@ repair:   reconcile StackPort-owned infrastructure (network, nginx scaffold,
           directory permissions) without touching admin/secrets/certs/project data.
 reboot:   schedule a reboot of this machine (now, or in a number of minutes, up
           to 60) after listing the containers that will not come back by
-          themselves. Host > Power in the UI asks for the same thing through a
+          themselves. Server > Updates and power in the UI asks for the same thing through a
           signed request file and a systemd path unit that install and repair set up.
 network-pool: show Docker's address pools, or enlarge them. `set` writes
           default-address-pools into /etc/docker/daemon.json after checking the
@@ -377,7 +377,7 @@ ensure_secrets() {
   # Encrypts stored credentials and tokens, separate from JWT_SECRET so rotating the
   # session secret cannot break them. Back up secrets.env: without this key they are lost.
   generate_secret_if_missing "ENCRYPTION_KEY"
-  # Signs the reboot requests Host > Power writes; this script refuses any request that is not signed with it (see power_verify).
+  # Signs the reboot requests Server > Updates and power writes; this script refuses any request that is not signed with it (see power_verify).
   generate_secret_if_missing "STACKPORT_POWER_KEY"
 
   # Bootstrap password: generated once, here, by bash — the app only ever consumes
@@ -1594,7 +1594,7 @@ uninstall_stackport() {
   fi
 }
 
-# ── power (reboot the host, from SSH or from Host > Power) ─────────────────────
+# ── power (reboot the host, from SSH or from Server > Updates and power) ─────────────────────
 # Stackport runs in a container with no way to reboot the machine it is on, and it should not get one. Instead the app writes a signed
 # request file into its data directory and a systemd path unit on the host acts on it. The request carries an HMAC made with
 # STACKPORT_POWER_KEY (secrets.env, root only; the app has the same value in its environment), a timestamp and the action; this script
@@ -1765,7 +1765,7 @@ reboot_host() {
   power_schedule "cli" "$delay"
 }
 
-# Installs the systemd units that act on a request from Host > Power, and tells the app they are there ($POWER_STATE_DIR/ready).
+# Installs the systemd units that act on a request from Server > Updates and power, and tells the app they are there ($POWER_STATE_DIR/ready).
 ensure_power_units() {
   # Root's directory: created by root, so nothing the app does can redirect what is written in it.
   mkdir -p "$POWER_STATE_DIR"
@@ -1776,17 +1776,17 @@ ensure_power_units() {
   chown -h "${STACKPORT_UID:-1000}:${STACKPORT_GID:-1000}" "$POWER_DIR" 2>/dev/null || true
   if ! command -v systemctl >/dev/null 2>&1 || [[ ! -d /run/systemd/system ]]; then
     rm -f "$POWER_STATE_DIR/ready"
-    warn "systemd is not running here, so Host > Power cannot reboot the machine; use 'sudo stackport reboot' over SSH"
+    warn "systemd is not running here, so Server > Updates and power cannot reboot the machine; use 'sudo stackport reboot' over SSH"
     return 0
   fi
   if ! command -v setpriv >/dev/null 2>&1; then
     rm -f "$POWER_STATE_DIR/ready"
-    warn "setpriv (util-linux) is missing, so Host > Power cannot read requests safely; use 'sudo stackport reboot' over SSH"
+    warn "setpriv (util-linux) is missing, so Server > Updates and power cannot read requests safely; use 'sudo stackport reboot' over SSH"
     return 0
   fi
   cat > "$POWER_UNIT_DIR/stackport-power.path" <<UNIT
 [Unit]
-Description=Act on a reboot or cancel request from Stackport (Host > Power)
+Description=Act on a reboot or cancel request from Stackport (Server > Updates and power)
 
 [Path]
 PathExistsGlob=$POWER_DIR/*-request
@@ -1806,7 +1806,7 @@ UNIT
   systemctl daemon-reload
   systemctl enable --now stackport-power.path >/dev/null 2>&1 || { warn "could not start stackport-power.path"; rm -f "$POWER_STATE_DIR/ready"; return 0; }
   : > "$POWER_STATE_DIR/ready"
-  log "Host > Power is enabled"
+  log "Server > Updates and power is enabled"
 }
 
 remove_power_units() {

@@ -6,9 +6,10 @@ import type { ContainerInfo, IngressHealth, ProjectDomain } from "../../api/type
 import { TimeAgo } from "../../components/TimeAgo";
 import { Button } from "../../components/ui/button";
 import { jsonEqual, useSystemSelector } from "../../context/SystemContext";
-import { certificateNote, routeFailure } from "../../lib/ingress";
+import { certificateNote, openPorts, routeFailure } from "../../lib/ingress";
 import { cn } from "../../lib/utils";
 import { useProjectPage } from "./ProjectContext";
+import { useProjectTcpExposures } from "./useProjectData";
 import styles from "./TrafficPath.module.scss";
 
 const SHOWN_ROUTES = 4;
@@ -29,7 +30,20 @@ export function TrafficPath() {
 
   const targets = [...new Set(routed.map((host) => `${host.service}:${host.containerPort}`))];
   const routedServices = new Set(routed.map((host) => host.service));
-  const others = containers.filter((item) => !routedServices.has(item.service ?? item.name));
+  // Ports are a second way in, with or without a hostname.
+  const [forwards] = useProjectTcpExposures(instance.id, true);
+  const doors = containers.map((item) => {
+    const service = item.service ?? item.name;
+    return { item, service, ports: [...new Set([...forwards.filter((forward) => forward.service === service).map((forward) => forward.publicPort), ...openPorts(item.ports)])] };
+  });
+  const open = doors.filter(({ ports }) => ports.length > 0);
+  const others = doors.filter(({ service, ports }) => ports.length === 0 && !routedServices.has(service));
+  const openList = open.length > 0 && (
+    <div className={styles.inside}>
+      <small>Open to the internet on a port</small>
+      <ul>{open.map(({ item, service, ports }) => <li key={item.id} data-running={item.state === "running" || undefined} className="mono">{service} :{ports.join(", :")}</li>)}</ul>
+    </div>
+  );
 
   return (
     <section className={styles.card} aria-labelledby="traffic-heading">
@@ -46,8 +60,9 @@ export function TrafficPath() {
       </header>
       {targets.length === 0 ? (
         <div className={styles.none}>
-          <p>{domains.length > 0 ? "Its hostname does not lead to a container yet." : "Nothing on the internet leads here yet."}</p>
+          <p>{domains.length > 0 ? "Its hostname does not lead to a container yet." : open.length > 0 ? "No hostname leads here." : "Nothing on the internet leads here yet."}</p>
           <Button asChild variant="outline"><Link to={path("domains")}>{domains.length > 0 ? "Choose where it leads" : "Add a hostname"}</Link></Button>
+          {openList}
         </div>
       ) : (
         <div className={styles.path}>
@@ -72,10 +87,11 @@ export function TrafficPath() {
             })}
             {targets.length > SHOWN_ROUTES && <li className={styles.more}><Link to={path("domains")}>{targets.length - SHOWN_ROUTES} more routes</Link></li>}
           </ul>
+          {openList}
           {others.length > 0 && (
             <div className={styles.inside}>
               <small>Not reachable from the internet</small>
-              <ul>{others.map((item) => <li key={item.id} data-running={item.state === "running" || undefined} className="mono">{item.service ?? item.name}</li>)}</ul>
+              <ul>{others.map(({ item, service }) => <li key={item.id} data-running={item.state === "running" || undefined} className="mono">{service}</li>)}</ul>
             </div>
           )}
         </div>

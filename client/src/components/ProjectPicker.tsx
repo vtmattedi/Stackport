@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Popover } from "radix-ui";
+import { Popover as PopoverRoot } from "./ui/popover";
 import { ChevronDown, FolderDot, Search, X } from "lucide-react";
 import { cn } from "../lib/utils";
 import styles from "./ProjectPicker.module.scss";
@@ -113,7 +114,7 @@ export function ProjectPicker({
   }
 
   return (
-    <Popover.Root onOpenChange={(open) => { if (!open) setQuery(""); }}>
+    <PopoverRoot onOpenChange={(open) => { if (!open) setQuery(""); }}>
       <Popover.Trigger asChild>
         <button type="button" className={cn(styles.trigger, !isAll && styles.triggerScoped, triggerClassName)}>
           <FolderDot size={13} className={styles.triggerIcon} />
@@ -207,6 +208,6 @@ export function ProjectPicker({
           </div>
         </Popover.Content>
       </Popover.Portal>
-    </Popover.Root>
+    </PopoverRoot>
   );
 }

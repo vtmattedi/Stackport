@@ -1,7 +1,6 @@
 import { Fragment, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowLeft, Loader, Search } from "lucide-react";
-import { useCloseWatcher } from "../../hooks/useCloseWatcher";
 import { openCommandPalette, PALETTE_SHORTCUT } from "../CommandPalette";
 import { ActionsPanel, useRunningActions } from "../RunningActions";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
@@ -42,7 +41,6 @@ export function TopBar() {
 function RunningButton() {
   const [open, setOpen] = useState(false);
   const running = useRunningActions();
-  useCloseWatcher(open, () => setOpen(false));
   if (running.length === 0 && !open) return null;
   return (
     <Popover open={open} onOpenChange={setOpen}>

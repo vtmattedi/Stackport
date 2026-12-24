@@ -1,7 +1,7 @@
 import { Router, Request, Response } from "express";
 import { requireAuth } from "../../identity/middleware/session";
 import { queryAuditEntries } from "../../../shared/auditStore";
-import { ACTIVITY_KINDS, listActivity, type ActivityKind } from "../activity";
+import { ACTIVITY_KINDS, listActivity, parseActivityCursor, type ActivityKind } from "../activity";
 
 const router = Router();
 
@@ -33,7 +33,7 @@ router.get("/activity", requireAuth, (req: Request, res: Response): void => {
   const kind = getQueryString(req.query["kind"]);
   if (kind && !ACTIVITY_KINDS.includes(kind as ActivityKind)) { res.status(400).json({ error: "Unknown kind" }); return; }
   const before = getQueryString(req.query["before"]);
-  if (before && !Number.isFinite(Date.parse(before))) { res.status(400).json({ error: "Invalid time" }); return; }
+  if (before && !parseActivityCursor(before)) { res.status(400).json({ error: "Invalid time" }); return; }
   res.json(listActivity({
     kind: kind as ActivityKind | undefined,
     q: getQueryString(req.query["q"]),

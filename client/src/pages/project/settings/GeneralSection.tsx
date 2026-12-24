@@ -8,12 +8,13 @@ import { useSystemSelector } from "../../../context/SystemContext";
 import { formatShortDateTime } from "../../../lib/format";
 import { classificationDraft, classificationLabelError, organizationPatch, type ClassificationDraft } from "../../../lib/projectClassification";
 import { useProjectPage } from "../ProjectContext";
-import { useSettingsDraft } from "./drafts";
+import { useSettingsDraft, useStoreProject } from "./drafts";
 import { SettingsCard, SettingsSection } from "./parts";
 import styles from "./Settings.module.scss";
 
 export function GeneralSection() {
   const { project, instance, setInstance, siblings } = useProjectPage();
+  const store = useStoreProject();
   const allProjects = useSystemSelector((snap) => snap.projects);
   const allInstances = useSystemSelector((snap) => snap.instances);
   const environments = useMemo(() => [...new Set((allInstances ?? []).flatMap((item) => item.classification?.environment ?? []))].sort(), [allInstances]);
@@ -29,11 +30,12 @@ export function GeneralSection() {
   const groupValue = group ?? project.groupName ?? "";
   const labelsValue = labels ?? classificationDraft(project.classification);
   const projectPatch = { ...(nameValue.trim() !== project.name ? { name: nameValue.trim() } : {}), ...organizationPatch(project, groupValue, labelsValue) };
+  const discardProject = () => { setName(undefined); setGroup(undefined); setLabels(undefined); };
   useSettingsDraft("project", {
     changed: Object.keys(projectPatch).length > 0,
     problem: nameValue.trim() ? null : "Give the project a name.",
-    save: async () => { await api.updateProject(project.id, projectPatch); },
-    discard: () => { setName(undefined); setGroup(undefined); setLabels(undefined); },
+    save: async () => { store(await api.updateProject(project.id, projectPatch)); discardProject(); },
+    discard: discardProject,
   });
 
   const instanceValue = instanceName ?? instance.instanceName;

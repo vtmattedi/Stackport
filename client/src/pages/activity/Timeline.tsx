@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { keepPreviousData, useInfiniteQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { keepPreviousData, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, Loader, Search } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../../api/client";
@@ -35,7 +35,8 @@ export function Timeline() {
     return next;
   }, { replace: true });
 
-  useEffect(() => { setText(q); }, [q]);
+  // Not while typing: the address has no space at the end, and the next word needs it.
+  useEffect(() => { setText((current) => (current.trim() === q ? current : q)); }, [q]);
   useEffect(() => {
     if (text.trim() === q) return;
     const timer = window.setTimeout(() => set("q", text.trim()), 250);
@@ -44,13 +45,21 @@ export function Timeline() {
   }, [text, q]);
 
   const query = useInfiniteQuery({
-    queryKey: ["activity", "timeline", q, kind, reads, running],
+    queryKey: ["activity", "timeline", q, kind, reads],
     queryFn: ({ pageParam }) => api.getActivity({ q, kind: kind === "all" ? undefined : kind, reads, before: pageParam || undefined, limit: 50 }),
     initialPageParam: "",
     getNextPageParam: (page) => page.next,
     refetchInterval: (state) => (state.state.data && state.state.data.pages.length > 1 ? false : 20_000),
     placeholderData: keepPreviousData,
   });
+  // Loads the pages that are open again, so "Show older" keeps what it brought.
+  const queries = useQueryClient();
+  const seen = useRef(running);
+  useEffect(() => {
+    if (seen.current === running) return;
+    seen.current = running;
+    void queries.invalidateQueries({ queryKey: ["activity", "timeline"] });
+  }, [running, queries]);
   const items = useMemo(() => query.data?.pages.flatMap((page) => page.items) ?? [], [query.data]);
   const days = groupByDay(items);
 

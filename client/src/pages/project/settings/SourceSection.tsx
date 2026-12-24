@@ -14,7 +14,7 @@ import { Hint } from "../../../components/ui/text";
 import { queryKeys } from "../../../lib/queryKeys";
 import { useProjectPage } from "../ProjectContext";
 import { useCredentials } from "../useProjectData";
-import { useSettingsDraft } from "./drafts";
+import { useSettingsDraft, useStoreProject } from "./drafts";
 import { GithubAccess } from "./GithubAccess";
 import { GithubDeployOnField } from "./GithubDeployOnField";
 import { SettingsCard, SettingsSection } from "./parts";
@@ -22,6 +22,7 @@ import styles from "./Settings.module.scss";
 
 export function SourceSection() {
   const { project, instance, setInstance } = useProjectPage();
+  const store = useStoreProject();
   const github = project.sourceType === "github";
   const [credentials] = useCredentials();
   const [repo, setRepo] = useState<string>();
@@ -52,7 +53,11 @@ export function SourceSection() {
     changed: repoChanged || branchChanged || composeChanged,
     // The repository first: the branch and the Compose file are looked up in it.
     save: async () => {
-      if (repoChanged) await api.updateProject(project.id, { githubRepo: repoValue.trim() || null, githubCredentialId: tokenValue });
+      if (repoChanged) {
+        store(await api.updateProject(project.id, { githubRepo: repoValue.trim() || null, githubCredentialId: tokenValue }));
+        setRepo(undefined);
+        setTokenId(undefined);
+      }
       let next: Instance | null = null;
       if (branchChanged) next = await api.updateInstance(instance.id, { desiredBranch: branchValue });
       if (composeChanged) next = await api.setProjectComposeFile(instance.id, composeValue);

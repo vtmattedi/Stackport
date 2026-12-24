@@ -472,11 +472,13 @@ router.post("/:id/restart", requireAuth, async (req: Request<{ id: string }>, re
   const id = parseInt(req.params.id, 10);
   if (isNaN(id)) { res.status(400).json({ error: "Invalid id" }); return; }
   if (!getInstance(id)) { res.status(404).json({ error: "Project not found" }); return; }
+  const key = projectRepoKey(id);
+  // Asked first: the check below runs Compose, which must not touch a deploy that is under way.
+  if (actionRegistry.get(key)?.status === "running") { respondActionBusy(res, key, "An action is already running for this project"); return; }
   const blocker = await restartBlocker(id);
   if (blocker) { res.status(409).json({ error: blocker }); return; }
 
   const user = req.user ?? "unknown";
-  const key = projectRepoKey(id);
   const started = actionRegistry.tryStart(key, "restart", { projectId: id }, async () => {
     const result = await restartProject(id);
     auditLog(user, "project.restart", String(id), result.ok ? "ok" : "fail", {

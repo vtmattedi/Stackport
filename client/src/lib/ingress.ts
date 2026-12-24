@@ -7,6 +7,11 @@ const FAILURES: Record<string, string> = {
   "probe-failed": "It could not be checked",
 };
 
+/** Host ports in Docker's own list of a container's ports that any address can reach, such as "0.0.0.0:5432->5432/tcp". */
+export function openPorts(ports: string): number[] {
+  return [...new Set([...ports.matchAll(/(?:^|[\s,])(?:0\.0\.0\.0|\[::\]|::):(\d+)(?:-\d+)?->/g)].map((match) => Number(match[1])))];
+}
+
 /** Why the proxy could not reach a container, in words. */
 export function routeFailure(failure: string | null): string {
   return (failure && FAILURES[failure]) || "The proxy cannot reach it";

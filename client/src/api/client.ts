@@ -146,8 +146,8 @@ export function markSignedOut(): void {
 
 /** Sends the browser to the sign-in page, remembering the page it was on so Login can return there (the OAuth consent page needs this). */
 export function redirectToLogin(): void {
-  const { pathname, search } = window.location;
-  window.location.href = pathname === "/" ? "/" : `/?next=${encodeURIComponent(pathname + search)}`;
+  const { pathname, search, hash } = window.location;
+  window.location.href = pathname === "/" ? "/" : `/?next=${encodeURIComponent(pathname + search + hash)}`;
 }
 
 export function isAuthenticated(): boolean {

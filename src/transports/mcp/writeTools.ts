@@ -117,7 +117,7 @@ export function defaultWriteDeps(): WriteDeps {
       };
       // "restart" is the recreate action; the other kinds keep their own names.
       const actionKind = kind === "restart" ? "recreate" : kind;
-      return actionRegistry.tryStart(projectRepoKey(project.id), actionKind, { instanceId: project.id, triggeredBy: MCP_TRIGGER, ...params }, run);
+      return actionRegistry.tryStart(projectRepoKey(project.id), actionKind, { projectId: project.id, triggeredBy: MCP_TRIGGER, ...params }, run);
     },
     now: Date.now,
   };
@@ -353,7 +353,7 @@ export function defaultHostnameDeps(): HostnameDeps {
     },
     start: (plan, actor) => {
       const kind = plan.replaces ? "domain-rename" : "domain-add";
-      return actionRegistry.tryStart(projectRepoKey(plan.instanceId), kind, { instanceId: plan.instanceId, triggeredBy: MCP_TRIGGER }, async () => {
+      return actionRegistry.tryStart(projectRepoKey(plan.instanceId), kind, { projectId: plan.instanceId, triggeredBy: MCP_TRIGGER }, async () => {
         const deps = realRenameDeps(plan.instanceId);
         if (plan.replaces) {
           const result = await renameProjectHostname(plan.instanceId, plan.replaces.id, { managedDomainId: plan.managedDomainId, label: plan.label, canonical: plan.canonical, allowHttp: plan.allowHttp }, deps);

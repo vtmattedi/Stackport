@@ -69,7 +69,13 @@ const RUN_AUDIT = new Map(Object.entries({
   "project.stop-purge": "stop-purge", "project.redeploy-service": "redeploy-service", "project.drop-volumes": "drop-volumes", "project.ssl-issue": "ssl-issue",
   "system.nginx-apply": "nginx-apply", "system.nginx-app-config": "nginx-app", "system.docker-prune": "docker-prune",
   "system.certbot-issue": "certbot-issue", "system.certbot-renew": "certbot-renew", "system.certbot-delete": "certbot-delete",
+  "instance.delete": "instance-remove", "mcp.write.instance-delete.finished": "instance-remove",
+  "mcp.write.deploy.finished": "deploy", "mcp.write.pull.finished": "pull", "mcp.write.rollback.finished": "rollback",
+  "mcp.write.restart.finished": "recreate", "mcp.write.stop.finished": "stop", "mcp.write.hostname.finished": "domain-rename",
 }));
+/** The key of a project's run holds its instance, also when the run was recorded without it. */
+const PROJECT_KEY = /^project:(\d+):/;
+const CERTBOT_KEY = /^system:certbot:(.+):[a-z]+$/;
 
 /** What a server-wide action is about when its recorded target says nothing to a person. */
 function serverSubject(action: string, target: string): string {
@@ -84,66 +90,110 @@ export function listActivity(query: ActivityQuery = {}): ActivityPage {
   const byId = new Map(instances.map((instance) => [instance.id, instance]));
   const primaryOf = new Map(instances.filter((instance) => instance.isPrimary).map((instance) => [instance.projectId, instance.id]));
   const byName = new Map(instances.map((instance) => [instance.name, instance.id]));
-  const before = query.before ? Date.parse(query.before) : Number.POSITIVE_INFINITY;
+  const cursor = query.before ? parseActivityCursor(query.before) : null;
+  const isPast = (at: string, id: string): boolean => !cursor || at < cursor.at || (at === cursor.at && cursor.id !== null && id > cursor.id);
 
   const rows = getDatabase().prepare(
     `SELECT id, key, kind, instance_id, status, triggered_by, commit_sha, commit_message, branch, started_at, finished_at, log_path
-     FROM actions ${query.before ? "WHERE started_at < ?" : ""} ORDER BY started_at DESC LIMIT ${RUN_LIMIT}`,
-  ).all(...(query.before ? [query.before] : [])) as RunRow[];
+     FROM actions ${cursor ? "WHERE started_at <= ?" : ""} ORDER BY started_at DESC LIMIT ${RUN_LIMIT}`,
+  ).all(...(cursor ? [cursor.at] : [])) as RunRow[];
 
   const finishedRuns = new Map<string, { item: ActivityItem; finished: number }[]>();
   const items: ActivityItem[] = rows.map((row) => {
     const ok = row.status === "running" ? null : row.status === "success";
-    const named = row.instance_id === null ? undefined : byId.get(row.instance_id)?.name;
-    const domain = /^system:certbot:(.+)$/.exec(row.key)?.[1];
+    const inKey = PROJECT_KEY.exec(row.key)?.[1];
+    const instanceId = row.instance_id ?? (inKey ? Number(inKey) : null);
+    const named = instanceId === null ? undefined : byId.get(instanceId)?.name;
+    const domain = CERTBOT_KEY.exec(row.key)?.[1];
     const item: ActivityItem = {
       id: `run:${row.id}`, at: row.started_at, kind: DEPLOY_LIKE.has(row.kind) ? "deploy" : "change",
-      subject: named ?? domain ?? (row.instance_id === null ? "Server" : "A removed project"),
+      subject: named ?? domain ?? (instanceId === null ? "Server" : row.kind === "instance-remove" ? "An instance" : "A removed project"),
       text: row.status === "cancelled" ? `${activityText(row.kind, false).replace(/ (failed|could not be .*)$/, "")} canceled` : activityText(row.kind, ok),
-      ok, actor: null, trigger: row.triggered_by, instanceId: named ? row.instance_id : null, action: row.kind, target: null,
+      ok, actor: null, trigger: row.triggered_by, instanceId: named ? instanceId : null, action: row.kind, target: null,
       runId: row.log_path ? row.id : null,
       durationS: row.finished_at ? Math.max(0, Math.round((Date.parse(row.finished_at) - Date.parse(row.started_at)) / 1000)) : null,
       commit: row.commit_sha || row.commit_message || row.branch ? { sha: row.commit_sha, message: row.commit_message, branch: row.branch } : null,
       meta: null,
     };
     if (row.finished_at) {
-      const key = `${row.instance_id ?? "-"}:${row.kind}`;
+      const key = `${instanceId ?? domain ?? "-"}:${row.kind}`;
       finishedRuns.set(key, [...(finishedRuns.get(key) ?? []), { item, finished: Date.parse(row.finished_at) }]);
     }
     return item;
   });
 
-  getAuditEntries(1_000).forEach((entry, index) => {
+  const claimed = new Set<ActivityItem>();
+  const seenIds = new Map<string, number>();
+  for (const entry of getAuditEntries(1_000)) {
     const instanceId = auditInstance(entry, byId, byName, primaryOf);
     const runKind = RUN_AUDIT.get(entry.action);
     if (runKind) {
       // An audit line is written when the run ends, a moment before the run itself is closed.
-      const run = finishedRuns.get(`${instanceId ?? "-"}:${runKind}`)?.find(({ finished }) => Math.abs(finished - Date.parse(entry.ts)) < MATCH_MS);
-      if (run) { run.item.actor = entry.actor; return; }
+      const about = instanceId ?? removedInstance(entry, runKind) ?? (runKind.startsWith("certbot-") ? entry.target : "-");
+      const ended = Date.parse(entry.ts);
+      const runs = finishedRuns.get(`${about}:${runKind}`) ?? (runKind === "domain-rename" ? finishedRuns.get(`${about}:domain-add`) : undefined);
+      const run = runs?.filter(({ item, finished }) => !claimed.has(item) && Math.abs(finished - ended) < MATCH_MS)
+        .sort((a, b) => Math.abs(a.finished - ended) - Math.abs(b.finished - ended))[0];
+      if (run) {
+        claimed.add(run.item);
+        run.item.actor = entry.actor;
+        if (entry.action === "instance.delete") run.item.subject = entry.target;
+        continue;
+      }
     }
-    if (Date.parse(entry.ts) >= before) return;
-    if (!query.includeReads && READS.has(entry.action) && entry.result === "ok") return;
+    // Its place in the list would change with every new entry, and an opened line would close.
+    const base = `audit:${entry.ts}:${entry.action}:${entry.target}`;
+    const repeat = seenIds.get(base) ?? 0;
+    seenIds.set(base, repeat + 1);
+    const id = repeat ? `${base}:${repeat}` : base;
+    if (!query.includeReads && READS.has(entry.action) && entry.result === "ok") continue;
+    // The run it started has a line of its own.
+    if (entry.action === "mcp.write" && entry.meta?.["actionId"] !== undefined && entry.result === "ok" && !query.includeReads) continue;
     const signIn = SIGN_IN.test(entry.action);
     const named = instanceId === null ? undefined : byId.get(instanceId)?.name;
     items.push({
-      id: `audit:${entry.ts}:${index}`, at: entry.ts, kind: signIn ? "sign-in" : runKind && DEPLOY_LIKE.has(runKind) ? "deploy" : "change",
+      id, at: entry.ts, kind: signIn ? "sign-in" : runKind && DEPLOY_LIKE.has(runKind) ? "deploy" : "change",
       subject: named ?? (signIn ? /^(oauth\.(approve|deny)|api-token\.)/.test(entry.action) ? entry.target : entry.actor : serverSubject(entry.action, entry.target)),
-      text: activityText(runKind ?? entry.action, entry.result === "ok"),
+      text: entry.action === "mcp.write" ? mcpText(entry.target, entry.result === "ok") : activityText(runKind ?? entry.action, entry.result === "ok"),
       ok: entry.result === "ok", actor: entry.actor, trigger: null, instanceId: named ? instanceId : null, action: entry.action,
       target: entry.target === "-" ? null : entry.target, runId: null, durationS: null, commit: null, meta: entry.meta ?? null,
     });
-  });
+  }
 
   const terms = (query.q ?? "").toLowerCase().split(/\s+/).filter(Boolean);
   const matching = items.filter((item) => {
+    if (!isPast(item.at, item.id)) return false;
     if (query.kind && item.kind !== query.kind) return false;
     if (query.instanceIds?.size && (item.instanceId === null || !query.instanceIds.has(item.instanceId))) return false;
     if (!terms.length) return true;
     const text = [item.subject, item.text, item.actor, item.action, item.target, item.trigger, item.commit?.message, item.commit?.branch, item.commit?.sha].filter(Boolean).join(" ").toLowerCase();
     return terms.every((term) => text.includes(term));
-  }).sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id));
+  }).sort((a, b) => compare(b.at, a.at) || compare(a.id, b.id));
   const page = matching.slice(0, limit);
-  return { items: page, next: matching.length > limit ? page[page.length - 1]!.at : null };
+  return { items: page, next: matching.length > limit ? cursorOf(page[page.length - 1]!) : null };
+}
+
+const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+const cursorOf = (item: ActivityItem): string => `${item.at}|${item.id}`;
+
+/** A page's `next`, or a plain time. Null when it is neither. */
+export function parseActivityCursor(value: string): { at: string; id: string | null } | null {
+  const split = value.indexOf("|");
+  const at = split === -1 ? value : value.slice(0, split);
+  return Number.isFinite(Date.parse(at)) ? { at, id: split === -1 ? null : value.slice(split + 1) } : null;
+}
+
+/** An instance that was deleted is not in the list any more, but its removal still names it. */
+function removedInstance(entry: AuditEntry, runKind: string): number | null {
+  if (runKind !== "instance-remove") return null;
+  const id = entry.meta?.["instanceId"] ?? Number(entry.target);
+  return typeof id === "number" && Number.isInteger(id) ? id : null;
+}
+
+/** What an app asked for over MCP, from the tool's name: "stackport_set_instance_env_file". */
+function mcpText(tool: string, ok: boolean): string {
+  const words = tool.replace(/^stackport_/, "").replaceAll("_", " ");
+  return `${ok ? "changed" : "change refused"} by an app: ${words}`;
 }
 
 /** The instance an audit line is about: by recorded id, by the id in its target, or by name. */
@@ -151,7 +201,7 @@ function auditInstance(entry: AuditEntry, byId: ReadonlyMap<number, unknown>, by
   const known = (id: unknown): number | null => typeof id === "number" && byId.has(id) ? id : null;
   const recorded = known(entry.meta?.["instanceId"]);
   if (recorded !== null) return recorded;
-  if (!/^(project|instance|project-backup|repo-folder|scheduled-backup\.project|move|transfer)/.test(entry.action) || entry.action === "instance.rename") return null;
+  if (!/^(mcp\.write\.[a-z-]+\.finished$|project|instance|project-backup|repo-folder|scheduled-backup\.project|move|transfer)/.test(entry.action) || entry.action === "instance.rename") return null;
   if (BY_PROJECT_ID.test(entry.action)) {
     const projectId = typeof entry.meta?.["projectId"] === "number" ? entry.meta["projectId"] : Number(entry.target);
     return primaryOf.get(projectId) ?? null;

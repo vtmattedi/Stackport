@@ -2,14 +2,13 @@ import { getInstanceRow } from "../projects/instances";
 import { getDatabase } from "../../config/database";
 import { auditLog, logger } from "../../shared/logger";
 import { randomUUID } from "crypto";
-import { INSTANCE_SELECT, rowToInstance, type InstanceRow } from "../projects/types";
+import { INSTANCE_SELECT, MIN_HEALTH_INTERVAL_S, rowToInstance, type InstanceRow } from "../projects/types";
 import { enqueueNotificationTx, sendNotificationEmail } from "../notifications/operations";
 import { healthFailureEvent } from "../notifications/events";
 import { cancelEvent } from "../notifications/push/outbox";
 import type { StackportNotification } from "../notifications/types";
 import { getProjectHealthCheckDomain } from "../ingress/domains";
 
-const MIN_INTERVAL_S = 30;
 const PROBE_TIMEOUT_MS = 10_000;
 
 // Tags outbound health-check requests so nginx metrics can identify and
@@ -65,7 +64,7 @@ export class HealthChecker {
          WHERE i.paused = 0 AND i.health_check_interval_s >= ? AND i.health_check_endpoint IS NOT NULL
            AND EXISTS (SELECT 1 FROM project_domains pd WHERE pd.instance_id = i.id)`
       )
-      .all(MIN_INTERVAL_S) as InstanceRow[];
+      .all(MIN_HEALTH_INTERVAL_S) as InstanceRow[];
 
     for (const row of rows) {
       this.schedule(rowToInstance(row));
@@ -77,7 +76,7 @@ export class HealthChecker {
     this.unschedule(project.id);
     if (project.paused) return;
     const domain = getProjectHealthCheckDomain(project.id, project.healthCheckDomainId);
-    if (!domain || !project.healthCheckEndpoint || project.healthCheckIntervalS < MIN_INTERVAL_S) return;
+    if (!domain || !project.healthCheckEndpoint || project.healthCheckIntervalS < MIN_HEALTH_INTERVAL_S) return;
     const ms = project.healthCheckIntervalS * 1000;
     const timer = setInterval(() => void this.check(project.id).catch(() => logger.error({ projectId: project.id }, "health-check.commit-failed")), ms);
     this.timers.set(project.id, timer);

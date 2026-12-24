@@ -1,7 +1,7 @@
 /* eslint-disable security/detect-object-injection -- keys come from a fixed list of project fields. */
 import { getDatabase } from "../../config/database";
 import { rowToCredential, type Credential, type CredentialRow } from "../credentials/types";
-import { type InstanceContext, type ProjectRecord } from "./types";
+import { MIN_HEALTH_INTERVAL_S, type InstanceContext, type ProjectRecord } from "./types";
 import { getInstance, getProjectRecord, listProjectRecords } from "./instances";
 import { getNginxAppConfig } from "../ingress/nginx/appConfig";
 import { addProjectDomain, getProjectDomain, ProjectDomainError } from "../ingress/domains";
@@ -478,7 +478,9 @@ function parseHealthCheckDomainId(value: unknown, projectId: number): number | n
 function parseHealthCheckInterval(value: unknown, fallback: number): number {
   if (value === undefined || value === null || value === "") return fallback;
   const parsed = typeof value === "number" ? value : Number(String(value).trim());
-  return Number.isFinite(parsed) ? Math.max(0, Math.floor(parsed)) : fallback;
+  if (!Number.isFinite(parsed)) return fallback;
+  // 0 checks only after a deploy. Anything shorter than the checker runs would be saved and never happen.
+  return parsed < 1 ? 0 : Math.max(MIN_HEALTH_INTERVAL_S, Math.floor(parsed));
 }
 
 const MAX_DEPLOY_HEALTH_GRACE_S = 600;

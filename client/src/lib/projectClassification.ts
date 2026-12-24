@@ -27,9 +27,12 @@ export function classificationValue(value: ClassificationDraft): ProjectClassifi
   return purpose || environment || tags.length ? { purpose, environment, tags } : null;
 }
 
+/** The server sorts tags and drops repeated ones, so their order is not a change. */
+const tagSet = (value: ProjectClassification | null): string => [...new Set(value?.tags ?? [])].sort().join("\n");
+
 function sameClassification(a: ProjectClassification | null, b: ProjectClassification | null): boolean {
   return (a?.purpose ?? null) === (b?.purpose ?? null) && (a?.environment ?? null) === (b?.environment ?? null) &&
-    (a?.tags ?? []).join("\n") === (b?.tags ?? []).join("\n");
+    tagSet(a) === tagSet(b);
 }
 
 export function organizationPatch(

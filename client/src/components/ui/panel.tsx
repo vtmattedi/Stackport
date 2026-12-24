@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ComponentProps, type PointerEvent, ty
 import { Dialog } from "radix-ui";
 import { X } from "lucide-react";
 import { useCloseWatcher } from "../../hooks/useCloseWatcher";
+import { keepOpenForToast } from "../../lib/keepOpenForToast";
 import { cn } from "../../lib/utils";
 import { Button } from "./button";
 import styles from "./panel.module.scss";
@@ -35,7 +36,7 @@ export function Panel({ open, onOpenChange, title, description, children, footer
         <Dialog.Overlay className={styles.overlay} />
         <Dialog.Content {...(description ? {} : { "aria-describedby": undefined })}
           // Not the close button, and not a field either: that would raise the keyboard on a phone.
-          onOpenAutoFocus={(event) => { event.preventDefault(); (event.currentTarget as HTMLElement | null)?.focus(); }} {...contentProps}
+          onOpenAutoFocus={(event) => { event.preventDefault(); (event.currentTarget as HTMLElement | null)?.focus(); }} onInteractOutside={keepOpenForToast} {...contentProps}
           style={{ "--keyboard": `${keyboard}px`, ...contentProps?.style } as React.CSSProperties}
           className={cn(styles.panel, size === "wide" && styles.wide, contentProps?.className)}>
           <div className={styles.handle} {...drag}>

@@ -47,6 +47,7 @@ export function GithubDeliveries() {
   const instances = useSystemSelector((snapshot) => snapshot.instances);
   const instance = requested ? instances?.find(({ id }) => String(id) === requested) : undefined;
   if (requested && !instances) return <p className={styles.none}>Loading…</p>;
+  if (requested && !instance) return <p className={styles.none}>That project is not here any more. <Link className="ext-link" to="/activity/github">Show every project</Link></p>;
   return (
     <>
       {instance && <p className="text-sm text-[var(--dim)]">Only {instance.name}. <Link className="ext-link" to="/activity/github">Show every project</Link></p>}

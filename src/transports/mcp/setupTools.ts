@@ -338,7 +338,7 @@ export function registerSetupWriteTools(server: McpServer, token: ApiToken): voi
       name: z.string().min(1).max(80).optional(),
       environment: z.string().max(64).optional(),
       healthCheckEndpoint: z.string().max(512).optional(),
-      healthCheckIntervalS: z.number().int().min(0).max(86400).optional(),
+      healthCheckIntervalS: z.number().int().min(0).max(86400).optional().describe("Seconds between checks, at least 30. 0 checks only after a deploy."),
     },
     annotations: destructive,
   }, (input) => change(updateTool, input, (project) => {

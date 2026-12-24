@@ -141,7 +141,7 @@ export function upcoming({ certificates = [], schedules = [], update, tokens = [
   schedules?: Pick<BackupSchedule, "scope" | "enabled" | "nextRun">[];
   update?: AppUpdateSummary | null;
   tokens?: { id: number; name: string; expiresAt: string | null; revokedAt: string | null }[];
-  /** Docker's own words for what old images take up, like "6.4GB (52%)". */
+  /** Docker's own words for what the build cache takes up, like "6.4GB (52%)". */
   reclaimable?: string | null;
   now?: number;
 }): Upcoming[] {
@@ -174,7 +174,7 @@ export function upcoming({ certificates = [], schedules = [], update, tokens = [
   }
   const size = /^([\d.]+)\s*(GB|TB)/i.exec(reclaimable ?? "");
   if (size && (size[2]!.toUpperCase() === "TB" || Number(size[1]) >= 1)) {
-    out.push({ id: "docker", subject: "Docker", text: `can free ${size[1]} ${size[2]!.toUpperCase()} of old images`, to: "/server/storage", at: null, tone: "ok" });
+    out.push({ id: "docker", subject: "Docker", text: `can free ${size[1]} ${size[2]!.toUpperCase()} of build cache`, to: "/server/storage", at: null, tone: "ok" });
   }
   return out.sort((a, b) => Number(b.tone === "bad") - Number(a.tone === "bad") || (a.at ?? "9").localeCompare(b.at ?? "9"));
 }

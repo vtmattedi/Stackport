@@ -1,12 +1,25 @@
 import * as React from "react"
 import { Popover as PopoverPrimitive } from "radix-ui"
 
+import { useCloseWatcher } from "../../hooks/useCloseWatcher"
+
 import { cn } from "@/lib/utils"
 
 function Popover({
+  open: given,
+  defaultOpen = false,
+  onOpenChange,
   ...props
 }: React.ComponentProps<typeof PopoverPrimitive.Root>) {
-  return <PopoverPrimitive.Root data-slot="popover" {...props} />
+  const [own, setOwn] = React.useState(defaultOpen)
+  const open = given ?? own
+  const change = (next: boolean) => {
+    setOwn(next)
+    onOpenChange?.(next)
+  }
+  // The back gesture closes this, not what is under it.
+  useCloseWatcher(open, () => change(false))
+  return <PopoverPrimitive.Root data-slot="popover" open={open} onOpenChange={change} {...props} />
 }
 
 function PopoverTrigger({
