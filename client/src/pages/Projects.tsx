@@ -1,279 +1,171 @@
-import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
-import {
-  AlertTriangle,
-  FolderDot,
-  ChevronRight,
-  Plus,
-  Search,
-} from "lucide-react";
-import styles from "./Projects.module.scss";
-import { ProjectPicker } from "../components/ProjectPicker";
-import { AppSelect } from "../components/AppSelect";
-import { Field } from "../components/ui/field";
-import { OrganizationFilterButton, OrganizationFilterChips } from "../components/OrganizationFilters";
-import { deriveOrganization, GROUP_BY_OPTIONS, inventoryOrganization, ORGANIZATION_DIMENSIONS, summarizeOrganization, type GroupBy } from "../lib/projectOrganization";
-import { useProjectInventoryView } from "../hooks/useProjectInventoryView";
-import { Alert, AlertDescription, AlertTitle } from "../components/ui/alert";
-import { Button } from "../components/ui/button";
-import { NewProjectWizard } from "../components/project-wizard/NewProjectWizard";
-import { TooltipProvider } from "../components/ui/tooltip";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useSearchParams } from "react-router-dom";
+import { ChevronRight, ListChecks, Loader, Plus, Search } from "lucide-react";
 import { api } from "../api/client";
-import type { Credential, Instance, ProjectView } from "../api/types";
-import { useSystem } from "../context/SystemContext";
-import { projectStatusLabel } from "../lib/projectStatus";
-import { useLocalTelemetry } from "../hooks/useLocalTelemetry";
-import { projectNeedsAttention } from "../lib/homeStatus";
-import { notify } from "../lib/notify";
-import { cn } from "../lib/utils";
+import type { Instance, ProjectView } from "../api/types";
+import { AppSelect } from "../components/AppSelect";
 import { useDeployPanel } from "../components/deploy/DeployPanel";
-import { projectStatus } from "../lib/projectStatus";
+import { OrganizationFilterButton, OrganizationFilterChips } from "../components/OrganizationFilters";
+import { NewProjectWizard } from "../components/project-wizard/NewProjectWizard";
+import { Button } from "../components/ui/button";
+import { Segmented } from "../components/ui/segmented";
+import { useSystem } from "../context/SystemContext";
+import { useLocalTelemetry } from "../hooks/useLocalTelemetry";
+import { usePhone } from "../hooks/useMediaQuery";
+import { useProjectInventoryView } from "../hooks/useProjectInventoryView";
+import { notify } from "../lib/notify";
+import { summarizeProject, type ProjectSummary } from "../lib/overview";
 import { toInventoryItem, type ProjectInventoryItem } from "../lib/projectInventory";
-import { FirstRun } from "./projects/FirstRun";
-import { ProjectInventoryRow } from "./projects/ProjectInventoryRow";
+import { deriveOrganization, inventoryOrganization, ORGANIZATION_DIMENSIONS, type GroupBy } from "../lib/projectOrganization";
+import { cn } from "../lib/utils";
 import { BulkOrganizationDialog } from "./projects/BulkOrganizationDialog";
+import { FirstRun } from "./projects/FirstRun";
+import { ProjectRow } from "./projects/ProjectRow";
+import styles from "./projects/ProjectList.module.scss";
 
 const EMPTY_PROJECTS: ProjectView[] = [];
+const GROUPS: { value: GroupBy; label: string }[] = [
+  { value: "group", label: "By group" }, { value: "purpose", label: "By purpose" }, { value: "environment", label: "By environment" }, { value: "none", label: "No groups" },
+];
+
+type Show = "all" | "live" | "needs" | "paused";
+const SHOWN: Record<Show, (summary: ProjectSummary | undefined) => boolean> = {
+  all: () => true,
+  live: (summary) => summary?.status === "ready",
+  needs: (summary) => !!summary?.needs,
+  paused: (summary) => summary?.status === "paused",
+};
 
 export default function Projects() {
-  const { projects: projectsData, refreshProjects: refresh } = useSystem();
-  const openDeployPanel = useDeployPanel();
+  const { projects: loaded, refreshProjects: refresh } = useSystem();
+  const openPanel = useDeployPanel();
   const telemetry = useLocalTelemetry();
-  const projectViews = projectsData ?? EMPTY_PROJECTS;
-  const projects = useMemo(() => projectViews.map(toInventoryItem), [projectViews]);
-  const loading = projectsData === null;
-  const [searchParams, setSearchParams] = useSearchParams();
-  const { groupBy, setGroupBy, scope, scopeIds, changeScope, filters, setFilters, clearFilters, collapsed, toggleSection } = useProjectInventoryView();
-  const sectionId = useId();
-  const scopeItems = useMemo(() => projects.map(project => ({ value: String(project.id), label: project.name, group: project.groupName })), [projects]);
-  const filtered = !!(scopeIds.size || filters.query.trim() || filters.tags.kind !== "any"
-    || ORGANIZATION_DIMENSIONS.some((dimension) => filters[dimension].kind !== "any"));
-  const authorizedInventory = useMemo(() => [...projects].sort((a, b) =>
-    Number(b.favorite) - Number(a.favorite) || a.name.localeCompare(b.name) || a.id - b.id).map(inventoryOrganization), [projects]);
-  const organization = useMemo(() => deriveOrganization(authorizedInventory, {
-    groupBy,
-    scope: scopeIds,
-    filters,
-  }), [authorizedInventory, scopeIds, filters, groupBy]);
-  const visibleProjects = organization.items.map(({ project }) => project);
-  // The state is the primary instance's, but one unhealthy instance still means the project needs attention.
-  const signals = useMemo(() => new Map(projects.map((project) => {
-    const observed = project.instances.flatMap((instance) => telemetry.projects.get(instance.id) ?? []);
-    return [project.id, {
-      state: projectStatus(project.instances, (id) => telemetry.projects.get(id)?.displayState),
-      needsAttention: observed.some(projectNeedsAttention),
-    }] as const;
-  })), [projects, telemetry.projects]);
+  const [params, setParams] = useSearchParams();
+  const view = useProjectInventoryView("projects", { keepScope: false });
+  const { groupBy, scope, scopeIds, filters, setFilters, clearFilters, collapsed } = view;
+  const id = useId();
+  const phone = usePhone();
+  const views = loaded ?? EMPTY_PROJECTS;
+  const projects = useMemo(() => views.map(toInventoryItem), [views]);
+  const summaries = useMemo(() => new Map(projects.map((project) => [project.id, summarizeProject(project.instances, telemetry.projects)] as const)), [projects, telemetry.projects]);
+  const inventory = useMemo(() => [...projects].sort((a, b) => Number(b.favorite) - Number(a.favorite) || a.name.localeCompare(b.name) || a.id - b.id).map(inventoryOrganization), [projects]);
 
-  const [credentials, setCredentials] = useState<Credential[]>([]);
-  const githubCredentials = credentials.filter((credential) => credential.type === "github");
-  const [togglingFavoriteId, setTogglingFavoriteId] = useState<number | null>(null);
+  const show: Show = (Object.keys(SHOWN) as Show[]).find((key) => key === params.get("show")) ?? "all";
+  const filtered = useMemo(() => deriveOrganization(inventory, { scope: scopeIds, filters }), [inventory, scopeIds, filters]);
+  const organization = useMemo(() => deriveOrganization(filtered.items.filter(({ project }) => SHOWN[show](summaries.get(project.id))), { groupBy }), [filtered.items, groupBy, show, summaries]);
+  const counted = (key: Show) => filtered.items.filter(({ project }) => SHOWN[key](summaries.get(project.id))).length;
+  const narrowed = !!(scopeIds.size || filters.query.trim() || filters.tags.kind !== "any" || ORGANIZATION_DIMENSIONS.some((dimension) => filters[dimension].kind !== "any"));
+
+  const cpu = useQuery({ queryKey: ["projects-cpu"], queryFn: () => api.getProjectResourcesTimeseries({ hours: 24, metric: "cpu" }), staleTime: 5 * 60_000, retry: false });
+  const usage = useMemo(() => new Map(cpu.data?.series.map((series) => [series.projectId, series.values] as const)), [cpu.data]);
+  const credentials = useQuery({ queryKey: ["credentials", "list"], queryFn: api.listCredentials, staleTime: 60_000 }).data ?? [];
+
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   const [editing, setEditing] = useState(false);
-  const selectionTrigger = useRef<HTMLButtonElement>(null);
   const editTrigger = useRef<HTMLButtonElement>(null);
-  const visibleIds = new Set(organization.sections.flatMap(({ key, items }) => collapsed.has(key) && groupBy !== "none" ? [] : items.map(({ project }) => project.id)));
-  const selectedProjects = projects.filter(({ id }) => selected.has(id));
-  const hiddenCount = selectedProjects.filter(({ id }) => !visibleIds.has(id)).length;
-  const unavailableCount = selected.size - selectedProjects.length;
+  const selectTrigger = useRef<HTMLButtonElement>(null);
+  const visible = organization.sections.flatMap(({ key, items }) => groupBy !== "none" && collapsed.has(key) ? [] : items.map(({ project }) => project.id));
+  const selectedProjects = projects.filter((project) => selected.has(project.id));
+  const hidden = selectedProjects.filter((project) => !visible.includes(project.id)).length;
 
-  function selectProject(id: number, checked: boolean) {
-    setSelected((current) => {
-      const next = new Set(current);
-      if (checked) next.add(id); else next.delete(id);
-      return next;
-    });
+  const [wizard, setWizard] = useState<{ key: number; resume: Instance | null } | null>(null);
+  const openWizard = (resume: Instance | null = null) => setWizard((current) => ({ key: (current?.key ?? 0) + 1, resume }));
+
+  // `?new=1` starts a project, `?setup=<instance>` continues one that was left unfinished.
+  const setup = Number(params.get("setup"));
+  const unfinished = setup ? projects.flatMap((project) => project.instances).find((instance) => instance.id === setup) ?? null : null;
+  const starting = params.has("new");
+  useEffect(() => {
+    if (!unfinished && !starting) return;
+    openWizard(unfinished);
+    setParams((current) => { const next = new URLSearchParams(current); next.delete("setup"); next.delete("new"); return next; }, { replace: true });
+  }, [unfinished, starting, setParams]);
+
+  function changeShow(next: Show) {
+    setParams((current) => { const search = new URLSearchParams(current); if (next === "all") search.delete("show"); else search.set("show", next); return search; }, { replace: true });
+  }
+
+  async function togglePinned(project: ProjectInventoryItem) {
+    try {
+      if (project.favorite) await api.unfavoriteProject(project.id); else await api.favoriteProject(project.id);
+      refresh();
+    } catch (error) { notify.error(error, "Could not change the pinned projects"); }
   }
 
   function endSelection() {
-    setEditing(false);
-    setSelecting(false);
-    setSelected(new Set());
+    setEditing(false); setSelecting(false); setSelected(new Set());
+    requestAnimationFrame(() => selectTrigger.current?.focus());
   }
 
-  async function toggleFavorite(p: ProjectInventoryItem) {
-    setTogglingFavoriteId(p.id);
-    try {
-      if (p.favorite) await api.unfavoriteProject(p.id);
-      else await api.favoriteProject(p.id);
-      refresh();
-    } catch (err) {
-      notify.error(err, p.favorite ? `Failed to unfavorite ${p.name}` : `Failed to favorite ${p.name}`);
-    } finally {
-      setTogglingFavoriteId(null);
-    }
-  }
+  const row = ({ project }: { project: ProjectInventoryItem }) => (
+    <ProjectRow key={project.id} project={project} summary={summaries.get(project.id)} usage={project.primary ? usage.get(project.primary.id) : undefined}
+      selection={selecting ? { checked: selected.has(project.id), onChange: (checked) => setSelected((current) => { const next = new Set(current); if (checked) next.add(project.id); else next.delete(project.id); return next; }) } : undefined}
+      onPin={() => void togglePinned(project)} onOpen={openPanel} onResume={openWizard} />
+  );
 
-  const [wizard, setWizard] = useState<{ key: number; resume: Instance | null } | null>(null);
-
-  useEffect(() => {
-    void api.listCredentials().then(setCredentials).catch(() => {});
-  }, []);
-
-  function openWizard(resume: Instance | null = null) {
-    setWizard((current) => ({ key: (current?.key ?? 0) + 1, resume }));
-  }
-
-  function closeWizard() {
-    setWizard(null);
-    refresh();
-  }
-
-  // `/projects?setup=<id>` reopens the wizard for a project whose setup was left unfinished.
-  const setupId = Number(searchParams.get("setup"));
-  const setupProject = setupId ? projects.flatMap((project) => project.instances).find((instance) => instance.id === setupId) ?? null : null;
-  useEffect(() => {
-    if (!setupProject) return;
-    openWizard(setupProject);
-    setSearchParams((params) => {
-      const next = new URLSearchParams(params);
-      next.delete("setup");
-      return next;
-    }, { replace: true });
-  }, [setupProject, setSearchParams]);
-
-  // The projects that are down or whose health check fails, named above the list so they are not found by scanning the table.
-  const needAttention = telemetry.stale ? [] : visibleProjects.flatMap((project) => project.instances.flatMap((instance) => {
-    const observed = telemetry.projects.get(instance.id);
-    return observed && projectNeedsAttention(observed) ? [{ instance, observed }] : [];
-  }));
-
-  function renderProjectRow(project: ProjectInventoryItem) {
-    return <ProjectInventoryRow key={project.id} project={project} observed={telemetry.projects}
-      groupBy={groupBy} githubCredentials={githubCredentials} favoriteBusy={togglingFavoriteId === project.id} deployBusy={false}
-      selection={selecting ? { checked: selected.has(project.id), onChange: (checked) => selectProject(project.id, checked) } : undefined}
-      onFavorite={(item) => void toggleFavorite(item)} onDeploy={(instance) => openDeployPanel({ mode: "deploy", instance })} onResume={openWizard} />;
-  }
+  const select = !selecting && <Button ref={selectTrigger} type="button" variant="outline" size={phone ? "icon" : "default"} aria-label={phone ? "Select projects" : undefined} onClick={() => setSelecting(true)}><ListChecks />{!phone && "Select"}</Button>;
 
   return (
-    <>
-      <main className="main main-wide">
-        <header className={styles.heading}>
-          <div>
-            <h1 className="page-title mb-1!"><FolderDot size={20} />Projects</h1>
-            {!loading && <p className="muted-text" role="status">{filtered
-              ? `${visibleProjects.length} of ${organization.scopedTotal} projects${scope.length ? " in scope" : ""}`
-              : `${projects.length} ${projects.length === 1 ? "project" : "projects"}`}</p>}
+    <main className="main main-wide">
+      <header className={styles.heading}>
+        <h1>Projects</h1>
+        {projects.length > 0 && !phone && <div>
+          {select}
+          <Button type="button" onClick={() => openWizard()}><Plus />New project</Button>
+        </div>}
+      </header>
+
+      {loaded === null ? <div className="empty" role="status"><Loader size={16} className="spin" /> Loading the projects…</div>
+        : projects.length === 0 ? <FirstRun onAdd={() => openWizard()} />
+        : <>
+          <div className={styles.toolbar}>
+            <label className={styles.search}><Search size={15} />
+              <input type="search" value={filters.query} onChange={(event) => setFilters({ ...filters, query: event.target.value }, true)} placeholder="Filter by name, repository, domain or tag" aria-label="Filter projects" />
+            </label>
+            {phone && <Button type="button" size="icon" aria-label="New project" onClick={() => openWizard()}><Plus /></Button>}
+            <Segmented label="Show" value={show} onChange={changeShow} options={[
+              { value: "all", label: "All", count: counted("all") }, { value: "live", label: "Live", count: counted("live") },
+              { value: "needs", label: "Needs you", count: counted("needs") }, { value: "paused", label: "Paused", count: counted("paused") },
+            ]} />
+            <div className={styles.more}>
+              <OrganizationFilterButton filters={filters} facets={filtered.facets} onChange={setFilters} />
+              <AppSelect ariaLabel="Group projects" value={groupBy} options={GROUPS} onValueChange={(value) => view.setGroupBy(value as GroupBy)} />
+              {phone && select}
+            </div>
           </div>
-          {projects.length > 0 && <div className="form-actions">
-            {!selecting && <Button ref={selectionTrigger} type="button" variant="outline" onClick={() => setSelecting(true)}>Select projects</Button>}
-            <Button type="button" onClick={() => openWizard()}><Plus size={14} />Add project</Button>
+          <OrganizationFilterChips filters={{ ...filters, query: "" }} facets={filtered.facets} onChange={(next) => setFilters({ ...next, query: filters.query })} onClear={clearFilters}
+            scopeLabel={scope.length ? `Only ${filtered.scopedTotal} of ${filtered.inventoryTotal} projects` : undefined} />
+          {telemetry.stale && !telemetry.query.isPending && <p className={styles.stale} role="status">The state of the projects could not be read{telemetry.age !== null ? ` in the last ${Math.round(telemetry.age)} seconds` : ""}, so it may be out of date.</p>}
+
+          {selecting && <div className={styles.selection} role="group" aria-label="Selected projects">
+            <span role="status">{selected.size} selected{hidden > 0 ? `, ${hidden} of them not shown` : ""}</span>
+            <Button type="button" size="sm" variant="ghost" disabled={visible.every((project) => selected.has(project))} onClick={() => setSelected((current) => new Set([...current, ...visible]))}>Select all {visible.length}</Button>
+            <Button ref={editTrigger} type="button" size="sm" disabled={selectedProjects.length === 0} onClick={() => setEditing(true)}>Edit group and tags</Button>
+            <Button type="button" size="sm" variant="outline" onClick={endSelection}>Done</Button>
           </div>}
-        </header>
 
-        {projects.length > 0 && telemetry.stale && <Alert className="mb-4">
-          <AlertDescription>{telemetry.query.isPending && telemetry.query.isFetching ? "Collecting project status…" : "Current project status is unavailable."}
-            {telemetry.age !== null && ` Last successful snapshot was ${Math.round(telemetry.age)} seconds ago.`}
-          </AlertDescription>
-        </Alert>}
-        {needAttention.length > 0 && (
-          <Alert variant="destructive" className="mb-4">
-            <AlertTriangle size={14} />
-            <AlertTitle>{needAttention.length} {needAttention.length === 1 ? "instance needs" : "instances need"} attention</AlertTitle>
-            <AlertDescription>
-              <span className="flex flex-wrap gap-x-4 gap-y-1">
-                {needAttention.map(({ instance, observed }) => (
-                  <Link key={instance.id} to={`/instances/${instance.id}`} className="ext-link">{instance.name} <span className="text-[var(--dim)]">· {observed.alerts[0]?.message ?? projectStatusLabel(observed.displayState)}</span></Link>
-                ))}
-              </span>
-            </AlertDescription>
-          </Alert>
-        )}
+          {organization.items.length === 0 ? <div className="empty">
+            <p>{narrowed ? "No project matches the filter." : show === "needs" ? "Nothing needs you." : `No project is ${show === "paused" ? "paused" : "live"}.`}</p>
+            <Button type="button" size="sm" variant="outline" className="mt-3" onClick={() => { if (narrowed) clearFilters(); else changeShow("all"); }}>Show all projects</Button>
+          </div> : <div className={styles.list}>
+            {organization.sections.map((section, index) => {
+              const open = groupBy === "none" || !collapsed.has(section.key);
+              const listId = `${id}-${index}`;
+              return <section key={section.key} aria-label={section.label}>
+                {groupBy !== "none" && <button type="button" className={styles.group} aria-expanded={open} aria-controls={listId} onClick={() => view.toggleSection(section.key)}>
+                  <ChevronRight size={15} className={cn(open && styles.open)} /><strong>{section.label}</strong><span>{section.items.length}</span>
+                </button>}
+                <ul id={listId} hidden={!open}>{open && section.items.map(row)}</ul>
+              </section>;
+            })}
+          </div>}
+        </>}
 
-        <TooltipProvider>
-          <div className="card">
-            {projects.length > 0 && <div className={styles.filters}>
-              <div className={styles.listToolbar}>
-                <label className={styles.searchBox}>
-                  <Search size={13} />
-                  <input type="search" value={filters.query} onChange={(e) => setFilters({ ...filters, query: e.target.value }, true)}
-                    placeholder="Search by name, repo or domain" aria-label="Search projects" />
-                </label>
-                <ProjectPicker items={scopeItems} selected={scope} onChange={changeScope} align="end" />
-                <OrganizationFilterButton filters={filters} facets={organization.facets} onChange={setFilters} />
-                <Field label="Group by" htmlFor="projects-group-by">
-                  <AppSelect id="projects-group-by" value={groupBy} options={GROUP_BY_OPTIONS} onValueChange={(value) => setGroupBy(value as GroupBy)} />
-                </Field>
-              </div>
-              <OrganizationFilterChips filters={filters} facets={organization.facets} onChange={setFilters} onClear={clearFilters}
-                scopeLabel={scope.length ? `Project scope · ${organization.scopedTotal} of ${organization.inventoryTotal}` : undefined} />
-              {selecting && <div className={styles.selectionBar} aria-label="Project selection" role="group">
-                <p role="status">{selected.size} selected{hiddenCount > 0 ? ` · ${hiddenCount} outside the current view` : ""}{unavailableCount > 0 ? ` · ${unavailableCount} unavailable` : ""}</p>
-                <div className="form-actions">
-                  <Button type="button" size="sm" variant="outline" disabled={visibleIds.size === 0 || [...visibleIds].every((id) => selected.has(id))}
-                    onClick={() => setSelected((current) => new Set([...current, ...visibleIds]))}>Select all visible ({visibleIds.size})</Button>
-                  {unavailableCount > 0 && <Button type="button" size="sm" variant="outline" onClick={() => setSelected(new Set(selectedProjects.map(({ id }) => id)))}>Remove unavailable</Button>}
-                  <Button ref={editTrigger} type="button" size="sm" disabled={selectedProjects.length === 0 || unavailableCount > 0} onClick={() => setEditing(true)}>Edit organization</Button>
-                  <Button type="button" size="sm" variant="ghost" disabled={selected.size === 0} onClick={() => setSelected(new Set())}>Clear selection</Button>
-                  <Button type="button" size="sm" variant="ghost" onClick={() => { endSelection(); requestAnimationFrame(() => selectionTrigger.current?.focus()); }}>Exit selection</Button>
-                </div>
-              </div>}
-            </div>}
-            {loading ? (
-              <div className="empty">Loading...</div>
-            ) : visibleProjects.length === 0 ? (
-              !projects.length ? <FirstRun onAdd={() => openWizard()} /> : <div className="empty">
-                <p>No projects match these filters.</p>
-                <Button type="button" size="sm" variant="outline" className="mt-3" onClick={clearFilters}>Reset filters</Button>
-              </div>
-            ) : (
-              <div className="table-wrap">
-                <table role="table" className={styles.projectTable}>
-                  <thead>
-                    <tr>
-                      <th>Project</th>
-                      <th>Status</th>
-                      <th>Deployed commit</th>
-                      <th>Domain</th>
-                      <th><span className="sr-only">Actions</span></th>
-                    </tr>
-                  </thead>
-                  {organization.sections.map((section, index) => {
-                    const flat = groupBy === "none";
-                    const open = flat || !collapsed.has(section.key);
-                    const id = `${sectionId}-${index}`;
-                    const { ready, attention, unconfirmed } = summarizeOrganization(section.items, signals);
-                    const count = section.items.length;
-                    return <Fragment key={section.key}>
-                      {!flat && <tbody>
-                        <tr className={styles.sectionRow}>
-                          <th colSpan={5}>
-                            <button type="button" aria-expanded={open} aria-controls={id} className={styles.sectionToggle} onClick={() => toggleSection(section.key)}>
-                              <ChevronRight size={14} className={cn(styles.sectionChevron, open && styles.sectionChevronOpen)} />
-                              <strong>{section.label}</strong>
-                              <span className={styles.sectionCounts}>
-                                <span>{count} {count === 1 ? "project" : "projects"}</span>
-                                <span>{unconfirmed === count ? "Unconfirmed" : `${ready}/${count} ready`}</span>
-                                {unconfirmed > 0 && unconfirmed < count && <span>{unconfirmed} unconfirmed</span>}
-                                {attention > 0 && <span className={styles.sectionAttention}>{attention} {telemetry.stale ? "last known" : "need attention"}</span>}
-                              </span>
-                            </button>
-                          </th>
-                        </tr>
-                      </tbody>}
-                      <tbody id={id} hidden={!open}>{open && section.items.map(({ project }) => renderProjectRow(project))}</tbody>
-                    </Fragment>;
-                  })}
-                </table>
-              </div>
-            )}
-          </div>
-        </TooltipProvider>
-      </main>
-
-      {wizard && (
-        <NewProjectWizard
-          key={wizard.key}
-          projects={projectViews}
-          credentials={credentials}
-          resumeProject={wizard.resume}
-          onClose={closeWizard}
-        />
-      )}
-      {editing && <BulkOrganizationDialog selected={selectedProjects} inventory={projects} hiddenCount={hiddenCount}
-        onClose={() => setEditing(false)} onSaved={refresh} onDone={endSelection}
-        focusAfterClose={() => requestAnimationFrame(() => (editTrigger.current ?? selectionTrigger.current)?.focus())} />}
-    </>
+      {wizard && <NewProjectWizard key={wizard.key} projects={views} credentials={credentials} resumeProject={wizard.resume} onClose={() => { setWizard(null); refresh(); }} />}
+      {editing && <BulkOrganizationDialog selected={selectedProjects} inventory={projects} hiddenCount={hidden} onClose={() => setEditing(false)} onSaved={refresh} onDone={endSelection}
+        focusAfterClose={() => requestAnimationFrame(() => (editTrigger.current ?? selectTrigger.current)?.focus())} />}
+    </main>
   );
 }

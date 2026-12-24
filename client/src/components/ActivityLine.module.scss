@@ -1,0 +1,17 @@
+.line { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+
+.text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  a, strong { color: var(--text); font-weight: 600; }
+  a:hover { text-decoration: underline; }
+  span { color: var(--dim); }
+  span[data-failed] { color: var(--danger); }
+
+  @media (max-width: 760px) { white-space: normal; overflow-wrap: anywhere; }
+}
+
+.dim, .when { color: var(--dim); }
+.when { font-size: 13px; white-space: nowrap; }

@@ -1,0 +1,36 @@
+.segmented {
+  display: flex;
+  gap: 2px;
+  max-width: 100%;
+  height: var(--control-h);
+  padding: 3px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+
+  button {
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 11px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--dim);
+    font: inherit;
+    font-size: 13px;
+    white-space: nowrap;
+    cursor: pointer;
+
+    &:hover { color: var(--text); }
+    &:focus-visible { outline-offset: -2px; }
+    &[aria-pressed="true"] { background: var(--raised); color: var(--text); }
+    span { color: var(--dim); font-variant-numeric: tabular-nums; }
+  }
+
+  @media (max-width: 760px) { width: 100%; button { flex: 1 0 auto; } }
+}

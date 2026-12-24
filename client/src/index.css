@@ -129,8 +129,8 @@
   *, ::before, ::after { border-color: var(--border); }
   :focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 
-  /* Plain controls look like the shared ones. Base layer, so a component's own classes always win. */
-  :where(input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"]), select, textarea) {
+  /* Plain controls look like the shared ones. Base layer, so a component's own classes always win; not :where(), which would lose to Tailwind's reset. */
+  input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"]), select, textarea {
     width: 100%;
     border: 1px solid var(--input);
     border-radius: var(--radius);
@@ -139,8 +139,10 @@
     padding: 0 11px;
     font: inherit;
   }
-  :where(input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"]), select) { height: var(--control-h); }
-  :where(textarea) { padding-block: 8px; }
+  input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"]), select { height: var(--control-h); }
+  /* Safari and Chrome give search fields a shape of their own. */
+  input[type="search"] { appearance: none; }
+  textarea { padding-block: 8px; }
   ::placeholder { color: var(--dim); opacity: 0.8; }
 
   /* Phones zoom into fields whose text is under 16px. */
