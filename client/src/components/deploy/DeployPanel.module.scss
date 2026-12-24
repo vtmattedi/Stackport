@@ -54,7 +54,10 @@ $phone: 760px;
   &[data-state="next"] { opacity: 0.55; transform: translateY(-6px); animation: hover 1.6s ease-in-out infinite alternate; }
 }
 
-.stage-done .plate[data-state] { opacity: 1; transform: none; animation: none; }
+.plate[data-state="in"] .face { animation: land 0.7s ease-out; }
+
+// Finished: one lift runs up the stack, from the bottom plate.
+.stage-done .plate[data-state] { opacity: 1; transform: none; animation: wave 0.55s calc(0.25s + var(--i) * 0.07s) cubic-bezier(0.3, 0, 0.3, 1); }
 .stage-failed .plate[data-state="next"] {
   opacity: 1;
   transform: translate(6px, -3px) rotate(4deg);
@@ -65,6 +68,8 @@ $phone: 760px;
   .edge { fill: none; }
 }
 
+@keyframes land { from { fill: #fff; stroke: #fff; } }
+@keyframes wave { 40% { transform: translateY(-7px); } }
 @keyframes hover { to { transform: translateY(-9px); opacity: 0.9; } }
 
 .steps {
@@ -119,5 +124,5 @@ $phone: 760px;
 .details summary { cursor: pointer; padding: 4px 0 10px; color: var(--dim); font-size: 14px; }
 
 @media (prefers-reduced-motion: reduce) {
-  .plate, .stage { transition: none; animation: none !important; }
+  .stage, .stage * { transition: none; animation: none !important; }
 }

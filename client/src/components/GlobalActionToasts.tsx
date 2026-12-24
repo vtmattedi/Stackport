@@ -4,6 +4,7 @@ import { api } from "../api/client";
 import type { ActionSummary } from "../api/types";
 import { actionTracker } from "../context/ActionTracker";
 import { jsonEqual, useSystemSelector } from "../context/SystemContext";
+import { usePhone } from "../hooks/useMediaQuery";
 import { actionLabel, isCancelableProjectAction } from "../lib/actionLabels";
 import { failureLines } from "../lib/deploySteps";
 import { followedRun, onFollowedRunChange } from "../lib/followedRun";
@@ -38,6 +39,8 @@ async function failureMessage(record: ActionSummary, label: string): Promise<str
  * One toast per server action, from start to finish, wherever it was started: this
  * tab, another tab, an auto-deploy, the MCP endpoint. Actions already running when the
  * page loads (or while the socket was down) are picked up by the tracker's resync.
+ * On a phone only the outcome is a toast: the progress would cover the top of the page
+ * for the whole run, and the button in the top bar already shows it.
  */
 export function GlobalActionToasts() {
   const projectNames = useSystemSelector(
@@ -47,9 +50,13 @@ export function GlobalActionToasts() {
   const namesRef = useRef(projectNames);
   namesRef.current = projectNames;
   const navigate = useRef(useNavigate());
+  const phone = usePhone();
+  const phoneRef = useRef(phone);
+  phoneRef.current = phone;
 
   useEffect(() => {
-    const toasts = new Map<string, ToastId>();
+    // Undefined while a run has no toast on screen yet and only its outcome will be one.
+    const toasts = new Map<string, ToastId | undefined>();
     const titleOf = (record: ActionSummary) => {
       const subject = subjectOf(record, namesRef.current);
       return `${subject ? `${subject}: ` : ""}${actionLabel(record.kind)}`;
@@ -60,6 +67,7 @@ export function GlobalActionToasts() {
 
     const show = (record: ActionSummary) => {
       if (toasts.has(record.id) || FLOW_TOASTED_KINDS.has(record.kind) || isFollowed(record)) return;
+      if (phoneRef.current) { toasts.set(record.id, undefined); return; }
       const title = titleOf(record);
       let toastId: ToastId = "";
       const projectId = record.projectId;
@@ -91,8 +99,8 @@ export function GlobalActionToasts() {
     };
 
     const finish = async (record: ActionSummary) => {
+      if (!toasts.has(record.id)) return;
       const toastId = toasts.get(record.id);
-      if (toastId === undefined) return;
       toasts.delete(record.id);
       const title = titleOf(record);
       if (record.meta?.["cancelledByUser"]) notify.success(`${title} cancelled.`, { id: toastId, action: undefined });
@@ -108,16 +116,17 @@ export function GlobalActionToasts() {
     const offFinish = actionTracker.onFinished((record) => { void finish(record); });
     const offFollow = onFollowedRunChange(() => {
       for (const record of actionTracker.runningActions()) {
+        if (!isFollowed(record)) { show(record); continue; }
         const toastId = toasts.get(record.id);
-        if (!isFollowed(record)) show(record);
-        else if (toastId !== undefined) { notify.dismiss(toastId); toasts.delete(record.id); }
+        if (toastId !== undefined) notify.dismiss(toastId);
+        toasts.delete(record.id);
       }
     });
     return () => {
       offFollow();
       offStart();
       offFinish();
-      for (const id of toasts.values()) notify.dismiss(id);
+      for (const id of toasts.values()) if (id !== undefined) notify.dismiss(id);
     };
   }, []);
 

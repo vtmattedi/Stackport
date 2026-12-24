@@ -147,7 +147,7 @@ function Stage({ steps, ok }: { steps: { state: StepState }[]; ok: boolean | nul
           const y = 24 - index * 7;
           const state = index < landed ? "in" : index === landed ? "next" : "out";
           return (
-            <g key={index} className={styles.plate} data-state={state}>
+            <g key={index} className={styles.plate} data-state={state} style={{ "--i": index } as React.CSSProperties}>
               <path d={`M2 ${y}l14 7 14-7v3l-14 7-14-7z`} className={styles.edge} />
               <path d={`M16 ${y - 7}l14 7-14 7-14-7z`} className={styles.face} />
             </g>

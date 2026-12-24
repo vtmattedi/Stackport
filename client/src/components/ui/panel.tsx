@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type PointerEvent, type ReactNode } from "react";
 import { Dialog } from "radix-ui";
 import { X } from "lucide-react";
 import { useCloseWatcher } from "../../hooks/useCloseWatcher";
@@ -28,6 +28,7 @@ interface PanelProps {
 export function Panel({ open, onOpenChange, title, description, children, footer, size = "default", hideTitle, contentProps }: PanelProps) {
   useCloseWatcher(open, () => onOpenChange(false));
   const keyboard = useKeyboardInset(open);
+  const drag = useSheetDrag(() => onOpenChange(false));
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -37,20 +38,53 @@ export function Panel({ open, onOpenChange, title, description, children, footer
           onOpenAutoFocus={(event) => { event.preventDefault(); (event.currentTarget as HTMLElement | null)?.focus(); }} {...contentProps}
           style={{ "--keyboard": `${keyboard}px`, ...contentProps?.style } as React.CSSProperties}
           className={cn(styles.panel, size === "wide" && styles.wide, contentProps?.className)}>
-          <span className={styles.grip} aria-hidden="true" />
-          <header className={cn(styles.header, hideTitle && "sr-only")}>
-            <div className="min-w-0">
-              <Dialog.Title className={styles.title}>{title}</Dialog.Title>
-              {description && <Dialog.Description className={styles.description}>{description}</Dialog.Description>}
-            </div>
-            <Dialog.Close asChild><Button type="button" variant="ghost" size="icon" aria-label="Close"><X size={18} /></Button></Dialog.Close>
-          </header>
+          <div className={styles.handle} {...drag}>
+            <span className={styles.grip} aria-hidden="true" />
+            <header className={cn(styles.header, hideTitle && "sr-only")}>
+              <div className="min-w-0">
+                <Dialog.Title className={styles.title}>{title}</Dialog.Title>
+                {description && <Dialog.Description className={styles.description}>{description}</Dialog.Description>}
+              </div>
+              <Dialog.Close asChild><Button type="button" variant="ghost" size="icon" aria-label="Close"><X size={18} /></Button></Dialog.Close>
+            </header>
+          </div>
           <div className={styles.body}>{children}</div>
           {footer && <footer className={styles.footer}>{footer}</footer>}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
   );
+}
+
+/** Lets a phone's sheet be pulled down by its top. It comes back when the pull is short, or when closing is refused. */
+function useSheetDrag(close: () => void) {
+  const pull = useRef<{ from: number; at: number; sheet: HTMLElement } | null>(null);
+  const end = (event: PointerEvent<HTMLElement>, cancelled: boolean) => {
+    if (!pull.current) return;
+    const { from, at, sheet } = pull.current;
+    pull.current = null;
+    const distance = event.clientY - from;
+    const speed = distance / Math.max(1, event.timeStamp - at);
+    const settle = () => { sheet.style.transform = ""; };
+    sheet.style.transition = "transform 0.18s ease-out";
+    if (cancelled || !(distance > 120 || (distance > 30 && speed > 0.6))) { settle(); return; }
+    sheet.style.transform = "translateY(100%)";
+    window.setTimeout(() => { close(); window.requestAnimationFrame(settle); }, 160);
+  };
+  return {
+    onPointerDown: (event: PointerEvent<HTMLElement>) => {
+      const sheet = event.currentTarget.closest<HTMLElement>("[role=dialog]");
+      if (!sheet || !event.isPrimary || !window.matchMedia("(max-width: 760px)").matches || (event.target as Element).closest("button, a, input")) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      pull.current = { from: event.clientY, at: event.timeStamp, sheet };
+      sheet.style.animation = sheet.style.transition = "none";
+    },
+    onPointerMove: (event: PointerEvent<HTMLElement>) => {
+      if (pull.current) pull.current.sheet.style.transform = `translateY(${Math.max(0, event.clientY - pull.current.from)}px)`;
+    },
+    onPointerUp: (event: PointerEvent<HTMLElement>) => end(event, false),
+    onPointerCancel: (event: PointerEvent<HTMLElement>) => end(event, true),
+  };
 }
 
 /** How much of the window the on-screen keyboard covers, so the footer stays above it. */

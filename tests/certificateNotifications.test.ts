@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { getDatabase, initializeDatabase } from "../src/config/database";
 import { certificateNotifications, EXPIRY_WARNING_DAYS } from "../src/modules/ingress/certificates/notify";
 import type { CertbotEntry } from "../src/modules/ingress/certificates/operations";
+import * as events from "../src/modules/notifications/events";
 import { enqueuePushEventTx } from "../src/modules/notifications/push/outbox";
 
 before(() => { initializeDatabase(); });
@@ -26,8 +27,19 @@ test("a certificate under 14 days from expiry is reported once per certificate a
 
 test("a failed renewal sweep is its own notification, once a day", () => {
   const events = certificateNotifications([], true, NOW);
-  assert.deepEqual(events.map((e) => [e.type, e.eventKey, e.url]), [["certificate_renewal_failed", "certificate_renewal_failed:20261110", "/settings/domains"]]);
+  assert.deepEqual(events.map((e) => [e.type, e.eventKey, e.url]), [["certificate_renewal_failed", "certificate_renewal_failed:20261110", "/domains/hostnames"]]);
   assert.deepEqual(certificateNotifications([], false, NOW), []);
+});
+
+test("the outbox accepts the address every kind of alert points to", () => {
+  const db = getDatabase();
+  const alerts = [
+    events.healthFailureEvent("app", "https://app.example.com", null, 1, "health_check:1:a"), events.deployBlockedEvent("app", "reason", 1, 1),
+    events.deployUnhealthyEvent("app", null, "https://app.example.com", "none", 1, 1), events.rollbackFailedEvent("app", 1, "a"),
+    events.rollbackRecoveredEvent("app", 1, "a"), events.certificateExpiringEvent("app.example.com", 3, "20261110"), events.certificateRenewalFailedEvent("20261110"),
+    events.systemUpdateFailedEvent("a", "failed"), events.backupPartialEvent("a"), events.backupFailedEvent("b", "archive"),
+  ];
+  for (const alert of alerts) assert.doesNotThrow(() => enqueuePushEventTx(db, alert as Parameters<typeof enqueuePushEventTx>[1]), alert.url);
 });
 
 test("the notifications pass the push outbox's identity and URL checks, and the same key is stored once", () => {

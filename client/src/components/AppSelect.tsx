@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Select,
   SelectContent,
@@ -6,6 +6,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "./ui/select";
+import { useCloseWatcher } from "../hooks/useCloseWatcher";
 import { cn } from "../lib/utils";
 
 const EMPTY_VALUE = "__stackport_empty_select_value__";
@@ -54,8 +55,12 @@ export function AppSelect({
   ariaLabel,
   size,
 }: AppSelectProps) {
+  const [open, setOpen] = useState(false);
+  useCloseWatcher(open, () => setOpen(false));
   return (
     <Select
+      open={open}
+      onOpenChange={setOpen}
       value={toRadixValue(value)}
       onValueChange={(nextValue) => {
         // Radix's hidden form select can emit an empty value while async options mount.

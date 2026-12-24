@@ -1,11 +1,15 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { CircleCheck, CircleX, Loader } from "lucide-react";
+import { api } from "../api/client";
 import type { ActionSummary } from "../api/types";
 import { actionTracker, useRecentlyFinishedActions, useRunningActionRecords } from "../context/ActionTracker";
 import { jsonEqual, useSystemSelector } from "../context/SystemContext";
-import { actionLabel } from "../lib/actionLabels";
+import { actionLabel, isCancelableProjectAction } from "../lib/actionLabels";
 import { formatEta } from "../lib/format";
+import { notify } from "../lib/notify";
 import { TimeAgo } from "./TimeAgo";
+import { Button } from "./ui/button";
 import styles from "./RunningActions.module.scss";
 
 export interface RunningItem {
@@ -18,8 +22,11 @@ export interface RunningItem {
   /** The server's estimate of how far along it is, when it has one. */
   percent?: number | null;
   etaSeconds?: number | null;
+  /** Set while it can still be interrupted. */
+  cancelInstanceId?: number;
   /** Set once finished: whether it succeeded, and when. */
   ok?: boolean | null;
+  cancelled?: boolean;
   completedAt?: string | null;
 }
 
@@ -58,7 +65,8 @@ function useActionItems(records: ActionSummary[]): RunningItem[] {
       startedAt: record.startedAt,
       percent: record.estimate?.percent ?? null,
       etaSeconds: record.estimate?.etaSeconds ?? null,
-      ...(record.status !== "running" ? { ok: record.ok, completedAt: record.completedAt } : {}),
+      ...(record.status !== "running" ? { ok: record.ok, cancelled: record.meta?.["cancelledByUser"] === true, completedAt: record.completedAt }
+        : record.projectId !== undefined && isCancelableProjectAction(record.kind) ? { cancelInstanceId: record.projectId } : {}),
     };
   });
 }
@@ -69,7 +77,7 @@ export function RunningActionsList({ items, onNavigate }: { items: RunningItem[]
   return (
     <ul className={styles.list}>
       {items.map((item) => (
-        <li key={item.id}>
+        <li key={item.id} className={styles.row}>
           <Link to={item.href} className={styles.item} onClick={onNavigate}>
             {item.completedAt === undefined ? <Loader size={13} className="spin" />
               : item.ok ? <CircleCheck size={13} className={styles.ok} /> : <CircleX size={13} className={styles.failed} />}
@@ -78,14 +86,29 @@ export function RunningActionsList({ items, onNavigate }: { items: RunningItem[]
               <span className={styles.meta}>
                 {item.completedAt === undefined
                   ? <>started <TimeAgo ts={item.startedAt} />{item.percent != null ? ` · ~${item.percent}%` : ""}{formatEta(item.etaSeconds) ? ` · ${formatEta(item.etaSeconds)}` : ""}</>
-                  : <>{item.ok ? "finished" : "failed"} {item.completedAt ? <TimeAgo ts={item.completedAt} /> : null}</>}
+                  : <>{item.cancelled ? "cancelled" : item.ok ? "finished" : "failed"} {item.completedAt ? <TimeAgo ts={item.completedAt} /> : null}</>}
               </span>
             </span>
           </Link>
+          {item.cancelInstanceId !== undefined && <CancelButton instanceId={item.cancelInstanceId} item={item} />}
         </li>
       ))}
     </ul>
   );
+}
+
+function CancelButton({ instanceId, item }: { instanceId: number; item: RunningItem }) {
+  const [busy, setBusy] = useState(false);
+  async function cancel() {
+    setBusy(true);
+    try {
+      if (!(await api.cancelProjectAction(instanceId, item.id)).ok) throw new Error("It cannot be interrupted at this stage.");
+    } catch (error) {
+      setBusy(false);
+      notify.error(error, "Could not cancel");
+    }
+  }
+  return <Button type="button" variant="outline" size="sm" disabled={busy} aria-label={`Cancel ${item.label}${item.subject ? ` of ${item.subject}` : ""}`} onClick={() => void cancel()}>{busy ? "Cancelling" : "Cancel"}</Button>;
 }
 
 /** The action runner's current state for the status strip: what runs now, then what

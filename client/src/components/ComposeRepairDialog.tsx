@@ -3,6 +3,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { CheckCircle2, Download, FileDiff, Loader, X } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { api, ApiError } from "../api/client";
+import { useCloseWatcher } from "../hooks/useCloseWatcher";
 import { Button } from "./ui/button";
 import styles from "./ComposeRepairDialog.module.scss";
 
@@ -35,8 +36,11 @@ export function ComposeRepairDialog({ projectId, onClose }: { projectId: number;
     void preview.refetch();
   }
 
+  const dismiss = () => { if (!publish.isPending) onClose(); };
+  useCloseWatcher(true, dismiss);
+
   return (
-    <Dialog.Root open onOpenChange={(open) => { if (!open && !publish.isPending) onClose(); }}>
+    <Dialog.Root open onOpenChange={(open) => { if (!open) dismiss(); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="confirm-backdrop">
           <Dialog.Content className={styles.dialog} onEscapeKeyDown={(event) => { if (publish.isPending) event.preventDefault(); }}>

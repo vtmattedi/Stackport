@@ -25,7 +25,9 @@ $narrow: 1300px;
 }
 
 .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 14px; min-width: 0; font-size: 14px; }
-.site { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--link); font-size: 13px; overflow-wrap: anywhere; svg { flex: none; } &:hover { text-decoration: underline; } }
+.site { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--link); font-size: 13px; overflow-wrap: anywhere; svg { flex: none; } &:hover { text-decoration: underline; }
+  @media (max-width: $phone) { position: relative; &::after { content: ""; position: absolute; inset: -11px -4px; } }
+}
 .branch { color: var(--dim); font-size: 13px; }
 
 // A square, a diamond, a circle: the state reads without its colour.

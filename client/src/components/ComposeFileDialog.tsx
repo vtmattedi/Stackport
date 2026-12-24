@@ -3,6 +3,7 @@ import { FileText, Loader, X } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { Button } from "./ui/button";
 import { api, ApiError } from "../api/client";
+import { useCloseWatcher } from "../hooks/useCloseWatcher";
 import { ComposeRepairDialog } from "./ComposeRepairDialog";
 
 interface ComposeFileDialogProps {
@@ -39,6 +40,9 @@ export function ComposeFileDialog({ projectId, projectName, onClose }: ComposeFi
       cancelled = true;
     };
   }, [projectId]);
+
+  // The review that replaces this dialog has its own.
+  useCloseWatcher(!reviewOpen, onClose);
 
   if (reviewOpen) return <ComposeRepairDialog projectId={projectId} onClose={() => setReviewOpen(false)} />;
 

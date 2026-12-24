@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, CircleHelp } from "lucide-react";
 import { Dialog } from "radix-ui";
+import { useCloseWatcher } from "../hooks/useCloseWatcher";
 import { Button } from "./ui/button";
 
 interface ConfirmOptions {
@@ -56,6 +57,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     resolverRef.current = null;
     setState(null);
   }
+  useCloseWatcher(state !== null, () => close(false));
 
   return (
     <ConfirmContext.Provider value={confirm}>

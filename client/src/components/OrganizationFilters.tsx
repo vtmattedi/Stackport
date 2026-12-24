@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { Dialog } from "radix-ui";
 import { Filter, X } from "lucide-react";
+import { useCloseWatcher } from "../hooks/useCloseWatcher";
 import { AppSelect } from "./AppSelect";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
@@ -75,6 +76,8 @@ export function OrganizationFilterButton({ filters, facets, onChange }: {
     if (next) setDraft(filters);
     setOpen(next);
   }
+
+  useCloseWatcher(open, () => changeOpen(false));
 
   return <Dialog.Root open={open} onOpenChange={changeOpen}>
     <Dialog.Trigger asChild><Button type="button" variant="outline"><Filter size={14} />Filters{count > 0 ? ` (${count})` : ""}</Button></Dialog.Trigger>

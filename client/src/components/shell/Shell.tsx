@@ -2,6 +2,8 @@ import { useEffect, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 import { useLocalStorageState } from "../../hooks/useLocalStorageState";
 import { useMediaQuery, usePhone } from "../../hooks/useMediaQuery";
+import { useKeyboardOpen } from "../../hooks/useKeyboardOpen";
+import { useNotificationLinks } from "../../hooks/useNotificationLinks";
 import { BottomBar } from "./BottomBar";
 import { Sidebar } from "./Sidebar";
 import styles from "./Shell.module.scss";
@@ -15,6 +17,8 @@ export function Shell({ children }: { children: ReactNode }) {
   // null until someone chooses: a small window starts collapsed, a normal one open.
   const [choice, setChoice] = useLocalStorageState<boolean | null>("sidebar-collapsed", null);
   const collapsed = choice ?? narrow;
+  useKeyboardOpen(phone);
+  useNotificationLinks();
   const { pathname, hash } = useLocation();
   const crumbs = useCrumbs();
   const title = crumbs[crumbs.length - 1]?.label;

@@ -65,4 +65,12 @@
     &:active:not(:disabled) { background: rgba(125, 128, 255, 0.22); }
     &:disabled { opacity: 0.35; cursor: default; }
   }
+
+  // Side by side on a phone, less on the left, each the size of a fingertip.
+  @media (max-width: 760px) {
+    grid-template: 1fr / 1fr 1fr;
+    flex-basis: 88px;
+    button:first-child { order: 1; border-bottom: 0; border-left: 1px solid var(--input); }
+    svg { width: 16px; height: 16px; }
+  }
 }

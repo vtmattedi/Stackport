@@ -14,6 +14,7 @@ function worker() {
   const opened: string[] = [];
   const navigation: string[] = [];
   const lifecycle: string[] = [];
+  const messages: { type: string; url: string }[] = [];
   let focused = 0;
   let windows: object[] = [];
   let navigate: ((options: { request: Request }) => Promise<Response>) | undefined;
@@ -47,22 +48,24 @@ function worker() {
     if (offline) throw new Error("offline");
     return new Response("current dashboard");
   };
-  vm.runInNewContext(compiled, { self, URL, fetch, exports: {}, __APP_VERSION__: "test", require: (name: string) => imports[name] });
+  vm.runInNewContext(compiled, { self, URL, fetch, MessageChannel, setTimeout, clearTimeout, exports: {}, __APP_VERSION__: "test", require: (name: string) => imports[name] });
   async function fire(name: string, data: object) {
     let completion: Promise<unknown> | undefined;
     handlers[name]({ ...data, waitUntil: (promise: Promise<unknown>) => { completion = promise; } });
     assert.ok(completion, "event keeps the service worker alive until work completes");
     await completion;
   }
-  return { shown, opened, navigation, lifecycle, fire, network, sendMessage: (data: unknown) => handlers["message"]({ data }), get focused() { return focused; },
+  return { shown, opened, navigation, messages, lifecycle, fire, network, sendMessage: (data: unknown) => handlers["message"]({ data }), get focused() { return focused; },
     goOffline() { offline = true; },
     navigate(target: string) {
       const url = new URL(target, self.location.origin);
       if (denylist.some((rule) => rule.test(url.pathname + url.search))) return undefined;
       return navigate?.({ request: new Request(url) });
     },
-    useWindow(url = "https://stackport.example.com/projects") {
-      const client = { url, navigate: async (target: string) => { navigation.push(target); return client; }, focus: async () => { focused++; } };
+    /** `answers`: the app is running and goes to the address itself. */
+    useWindow(answers = false, url = "https://stackport.example.com/projects") {
+      const client = { url, navigate: async (target: string) => { navigation.push(target); return client; }, focus: async () => { focused++; },
+        postMessage: (message: { type: string; url: string }, [port]: MessagePort[]) => { if (answers) { messages.push(message); port.postMessage(true); } } };
       windows = [client];
     },
   };
@@ -101,6 +104,16 @@ test("a click closes the notification, navigates and focuses an existing Stackpo
   assert.equal(closed, true);
   assert.equal(sw.focused, 1);
   assert.deepEqual(sw.navigation, ["/projects/7"]);
+  assert.deepEqual(sw.opened, []);
+});
+
+test("a click lets a running app open the page itself, so nothing unsaved is lost", async () => {
+  const sw = worker();
+  sw.useWindow(true);
+  await sw.fire("notificationclick", { notification: { data: { url: "/projects/7" }, close: () => {} } });
+  assert.deepEqual(sw.messages.map(({ type, url }) => ({ type, url })), [{ type: "OPEN_URL", url: "/projects/7" }]);
+  assert.equal(sw.focused, 1);
+  assert.deepEqual(sw.navigation, []);
   assert.deepEqual(sw.opened, []);
 });
 

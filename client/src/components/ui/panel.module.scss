@@ -35,6 +35,13 @@ $phone: 760px;
   }
 }
 
+.handle {
+  flex: none;
+
+  // The sheet can be pulled down by its top, so the page must not scroll with it.
+  @media (max-width: $phone) { min-height: 28px; touch-action: none; }
+}
+
 .grip {
   display: none;
   flex: none;

@@ -66,6 +66,8 @@ function TabsTrigger({
       className={cn(
         "inline-flex flex-none cursor-pointer items-center justify-center gap-1.5 border-0 bg-transparent text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground focus-visible:-outline-offset-2 disabled:pointer-events-none disabled:opacity-50 data-[state=active]:text-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         "group-data-[variant=default]/tabs-list:h-full group-data-[variant=default]/tabs-list:rounded-md group-data-[variant=default]/tabs-list:px-3 group-data-[variant=default]/tabs-list:text-[13px] group-data-[variant=default]/tabs-list:data-[state=active]:bg-accent",
+        // The whole height of the control takes a tap.
+        "relative max-md:after:absolute max-md:after:-inset-x-px max-md:after:-inset-y-[3px] max-md:after:content-['']",
         "group-data-[variant=line]/tabs-list:h-11 group-data-[variant=line]/tabs-list:border-b-2 group-data-[variant=line]/tabs-list:border-transparent group-data-[variant=line]/tabs-list:px-3 group-data-[variant=line]/tabs-list:data-[state=active]:border-link",
         className
       )}

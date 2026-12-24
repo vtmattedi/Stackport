@@ -75,3 +75,5 @@
 
   &:hover { color: var(--text); }
 }
+
+.row { display: flex; align-items: center; gap: 8px; > a { flex: 1; min-width: 0; } }

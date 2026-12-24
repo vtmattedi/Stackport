@@ -9,6 +9,7 @@
 
   // Clears the phone's bottom bar.
   @media (max-width: 760px) { bottom: calc(76px + env(safe-area-inset-bottom)); }
+  :global([data-keyboard]) & { bottom: 8px; }
   :global([role="dialog"]) & { bottom: 0; }
 }
 
