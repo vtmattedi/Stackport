@@ -5,7 +5,7 @@ import type { WireEdge } from "./Wire";
 
 /**
  * Where everything on the server map goes. Fixed rows, top to bottom: the internet, what listens for it (nginx and the TCP
- * forwards), the shared ingress network, then one box per project or stack. Everything is sorted, so a refresh that changes
+ * forwards), the shared ingress network, then one box per project or stack (with a cluster around those that share a network). Everything is sorted, so a refresh that changes
  * nothing moves nothing.
  */
 
@@ -18,7 +18,7 @@ export interface CardData extends Record<string, unknown> {
   dimmed: boolean;
 }
 
-export type CardNode = Node<CardData, "card" | "box" | "bus">;
+export type CardNode = Node<CardData, "card" | "box" | "cluster" | "bus">;
 
 const CARD_W = 220;
 const CARD_H = 84;
@@ -34,6 +34,7 @@ const LANE = { route: 258, forward: 274, published: 286 };
 const MARGIN_X = -32;
 
 const SHARED_NETWORK = "stackport-proxy";
+const GROUP_PREFIX = "stackport-group-";
 const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 function card(id: string, x: number, y: number, data: CardData, parentId?: string): CardNode {
@@ -64,8 +65,8 @@ export function layoutServer(topology: Topology, options: LayoutOptions): { node
   const severity = containerSeverity(topology);
   const nodes: CardNode[] = [];
   const edges: WireEdge[] = [];
-  /** Where each container's card starts and its box's top, for routing wires to it. */
-  const places = new Map<string, { groupTop: number; cardTop: number }>();
+  /** The tops of each container's card, box and row of boxes, for routing wires to it. */
+  const places = new Map<string, { rowTop: number; boxTop: number; cardTop: number }>();
   const labelled = new Map<string, number>();
   const dim = (c: TopologyContainer): boolean =>
     (options.matches !== null && !options.matches.has(c.id))
@@ -86,29 +87,91 @@ export function layoutServer(topology: Topology, options: LayoutOptions): { node
     members.some((c) => c.role === "project" && reached.has(c.id)) ? 0 : members.some((c) => c.role === "project") ? 1 : 2;
   const groups = [...grouped].sort((a, b) => order(a) - order(b) || a[0].localeCompare(b[0]));
 
+  // Projects on a network they share with each other (a network group) are a cluster, drawn around their boxes.
+  // The ingress network does not count: every routed project joins it.
+  const projectNetworks = (members: TopologyContainer[]): string[] => [...new Set(members.filter((c) => c.role === "project")
+    .flatMap((c) => c.networks.map((n) => n.name)).filter((n) => n !== SHARED_NETWORK && n !== "bridge"))];
+  interface Block { boxes: [string, TopologyContainer[]][]; networks: Set<string>; shared: Set<string> }
+  let blocks: Block[] = [];
+  for (const entry of groups) {
+    const networks = new Set(projectNetworks(entry[1]));
+    const linked = blocks.filter((block) => [...networks].some((n) => block.networks.has(n)));
+    if (!linked.length) { blocks.push({ boxes: [entry], networks, shared: new Set() }); continue; }
+    const [first, ...rest] = linked as [Block, ...Block[]];
+    for (const other of [...rest, { boxes: [entry], networks, shared: new Set<string>() }]) {
+      for (const n of other.networks) if (first.networks.has(n)) first.shared.add(n);
+      for (const n of other.shared) first.shared.add(n);
+      for (const n of other.networks) first.networks.add(n);
+      first.boxes.push(...other.boxes);
+    }
+    blocks = blocks.filter((block) => !rest.includes(block));
+  }
+
+  const describe = (name: string): string | null => {
+    const net = topology.networks.find((n) => n.name === name);
+    return net ? `${net.name.startsWith("stackport-iso-") ? "isolated " : ""}${net.subnets[0] ?? ""}` : null;
+  };
+  const columnsOf = (members: TopologyContainer[]): number => (members.length > 4 ? 3 : Math.min(2, members.length));
+  const boxSize = (members: TopologyContainer[]) => ({
+    w: columnsOf(members) * CARD_W + (columnsOf(members) - 1) * GAP + PAD * 2,
+    h: HEADER + Math.ceil(members.length / columnsOf(members)) * (CARD_H + GAP) - GAP + PAD,
+  });
+
   let x = 0;
   let y = GROUPS_Y;
   let rowHeight = 0;
   let width = 0;
-  for (const [name, members] of groups) {
-    const columns = members.length > 4 ? 3 : Math.min(2, members.length);
-    const w = columns * CARD_W + (columns - 1) * GAP + PAD * 2;
-    const h = HEADER + Math.ceil(members.length / columns) * (CARD_H + GAP) - GAP + PAD;
+  for (const block of blocks) {
+    const clustered = block.boxes.length > 1;
+    // Where each project box sits inside the block: at its corner, or side by side under the cluster's heading.
+    let innerX = clustered ? PAD : 0;
+    let innerY = clustered ? HEADER : 0;
+    let innerRow = 0;
+    let w = 0;
+    let h = 0;
+    const boxes = block.boxes.map(([name, members]) => {
+      const size = boxSize(members);
+      if (clustered && innerX > PAD && innerX + size.w > ROW_W - PAD) { innerX = PAD; innerY += innerRow + GAP; innerRow = 0; }
+      const box = { name, members, x: innerX, y: innerY, ...size };
+      innerX += size.w + GAP;
+      innerRow = Math.max(innerRow, size.h);
+      w = Math.max(w, box.x + size.w + (clustered ? PAD : 0));
+      h = Math.max(h, box.y + size.h + (clustered ? PAD : 0));
+      return box;
+    });
     if (x > 0 && x + w > ROW_W) { x = 0; y += rowHeight + GAP * 2; rowHeight = 0; }
-    const id = `g-${name}`;
-    const networks = [...new Set(members.flatMap((c) => c.networks.map((n) => n.name)))].filter((n) => n !== SHARED_NETWORK);
-    const subnets = networks.map((n) => topology.networks.find((net) => net.name === n)).map((net) => net && `${net.name.startsWith("stackport-iso-") ? "isolated " : ""}${net.subnets[0] ?? ""}`).filter(Boolean);
-    nodes.push({
-      id, type: "box", position: { x, y }, width: w, height: h,
-      data: { selection: { type: "group", key: name }, title: name, lines: [subnets.join(" · ")], severity: null, state: "up", dimmed: members.every(dim) },
-    });
-    members.forEach((c, i) => {
-      places.set(`c-${c.id}`, { groupTop: y, cardTop: y + HEADER + Math.floor(i / columns) * (CARD_H + GAP) });
-      nodes.push(card(`c-${c.id}`, PAD + (i % columns) * (CARD_W + GAP), HEADER + Math.floor(i / columns) * (CARD_H + GAP), {
-        selection: { type: "container", id: c.id }, title: c.service ?? c.name, lines: containerLines(c),
-        severity: severity.get(c.id) ?? null, state: containerState(c), dimmed: dim(c),
-      }, id));
-    });
+
+    const clusterId = `cl-${boxes[0]!.name}`;
+    if (clustered) {
+      const shared = [...block.shared].sort();
+      const group = shared.find((n) => n.startsWith(GROUP_PREFIX));
+      nodes.push({
+        id: clusterId, type: "cluster", position: { x, y }, width: w, height: h,
+        data: {
+          selection: { type: "network", name: shared[0]! }, title: group ? `Cluster · ${group.slice(GROUP_PREFIX.length)}` : "Cluster",
+          lines: [shared.map((n) => `${n} ${describe(n) ?? ""}`.trim()).join(" · ")], severity: null, state: "up",
+          dimmed: boxes.every((box) => box.members.every(dim)),
+        },
+      });
+    }
+    for (const box of boxes) {
+      const id = `g-${box.name}`;
+      const own = [...new Set(box.members.flatMap((c) => c.networks.map((n) => n.name)))].filter((n) => n !== SHARED_NETWORK && !block.shared.has(n));
+      const boxTop = y + box.y;
+      nodes.push({
+        id, type: "box", position: clustered ? { x: box.x, y: box.y } : { x, y }, width: box.w, height: box.h, ...(clustered ? { parentId: clusterId } : {}),
+        data: { selection: { type: "group", key: box.name }, title: box.name, lines: [own.map(describe).filter(Boolean).join(" · ")], severity: null, state: "up", dimmed: box.members.every(dim) },
+      });
+      box.members.forEach((c, i) => {
+        const column = i % columnsOf(box.members);
+        const cardY = HEADER + Math.floor(i / columnsOf(box.members)) * (CARD_H + GAP);
+        places.set(`c-${c.id}`, { rowTop: y, boxTop, cardTop: boxTop + cardY });
+        nodes.push(card(`c-${c.id}`, PAD + column * (CARD_W + GAP), cardY, {
+          selection: { type: "container", id: c.id }, title: c.service ?? c.name, lines: containerLines(c),
+          severity: severity.get(c.id) ?? null, state: containerState(c), dimmed: dim(c),
+        }, id));
+      });
+    }
     x += w + GAP * 2;
     rowHeight = Math.max(rowHeight, h);
     width = Math.max(width, x - GAP * 2);
@@ -165,14 +228,17 @@ export function layoutServer(topology: Topology, options: LayoutOptions): { node
     const place = places.get(target);
     // The entry row: straight across the band under the internet.
     if (!place) return { lane: ENTRY_Y - 40, detour: null, labelY: ENTRY_Y - 18 };
-    const topRow = place.cardTop === place.groupTop + HEADER;
+    const topRow = place.cardTop === place.boxTop + HEADER;
+    // Nothing is above a box in the first row, or above the first boxes inside a cluster there.
+    const direct = place.rowTop === GROUPS_Y && place.boxTop <= GROUPS_Y + HEADER;
     // A second wire into the same card gets its label one line up, so both can be read.
     const nth = labelled.get(target) ?? 0;
     labelled.set(target, nth + 1);
     return {
       lane,
-      detour: place.groupTop === GROUPS_Y ? null : { x: MARGIN_X, y: place.groupTop - 14 },
-      labelY: (topRow ? place.groupTop - 14 : place.cardTop - 12) - nth * 17,
+      detour: direct ? null : { x: MARGIN_X, y: place.boxTop - 14 },
+      // Above the box; for a cluster's first boxes that is above the cluster, clear of its heading.
+      labelY: (topRow ? (place.boxTop === place.rowTop + HEADER ? place.rowTop : place.boxTop) - 14 : place.cardTop - 12) - nth * 17,
     };
   };
 

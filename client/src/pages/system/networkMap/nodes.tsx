@@ -52,4 +52,4 @@ function Bus({ data }: NodeProps<CardNode>) {
   );
 }
 
-export const nodeTypes = { card: Card, box: Box, bus: Bus };
+export const nodeTypes = { card: Card, box: Box, cluster: Box, bus: Bus };

@@ -14,7 +14,7 @@ const counts = (summary: StatusSummary | null): string[] =>
 const severity = (summary: StatusSummary | null) => (summary?.alerts.critical ? "error" as const : summary?.alerts.total ? "warning" as const : null);
 
 /** This server with its paired peers below it. `self` is the server card's id: zooming into it opens the server map. */
-export function layoutCluster(name: string, local: StatusSummary | null, peers: PeersOverview["controlling"]): { nodes: CardNode[]; edges: Edge[] } {
+export function layoutServers(name: string, local: StatusSummary | null, peers: PeersOverview["controlling"]): { nodes: CardNode[]; edges: Edge[] } {
   const width = Math.max(1, peers.length) * (W + GAP) - GAP;
   const nodes: CardNode[] = [{
     id: "self", type: "card", position: { x: (width - W) / 2, y: 0 }, width: W, height: 84,

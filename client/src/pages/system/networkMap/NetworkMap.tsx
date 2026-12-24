@@ -10,18 +10,18 @@ import { Input } from "../../../components/ui/input";
 import { Hint } from "../../../components/ui/text";
 import { queryKeys } from "../../../lib/queryKeys";
 import { usePeers } from "../../../lib/usePeers";
-import { layoutCluster } from "./cluster";
 import { DetailPanel } from "./DetailPanel";
 import { layoutServer, type CardNode } from "./layout";
 import { searchMatches, type Selection } from "./model";
 import { nodeTypes } from "./nodes";
+import { layoutServers } from "./servers";
 import { edgeTypes } from "./Wire";
 import styles from "./NetworkMap.module.scss";
 
-type Level = "cluster" | "server";
+type Level = "servers" | "server";
 
 /** How far past the whole-picture zoom a person has to scroll to change level. */
-const OUT_TO_CLUSTER = 0.7;
+const OUT_TO_SERVERS = 0.7;
 const INTO_SERVER = 1.35;
 
 function Canvas() {
@@ -40,14 +40,14 @@ function Canvas() {
 
   const topology = topologyQuery.data;
   const controlled = peers?.controlling ?? [];
-  // A server on its own is not a cluster: that level exists only once another server is paired.
+  // The level above this server exists only once another server is paired.
   const paired = controlled.length > 0;
   const level: Level = paired ? chosenLevel : "server";
   const serverName = peers?.self.name ?? "This server";
   const network = selection?.type === "network" ? selection.name : null;
 
   const graph = useMemo(() => {
-    if (level === "cluster") return layoutCluster(serverName, local.data?.summary ?? null, peers?.controlling ?? []);
+    if (level === "servers") return layoutServers(serverName, local.data?.summary ?? null, peers?.controlling ?? []);
     if (!topology) return { nodes: [], edges: [] };
     return layoutServer(topology, { matches: searchMatches(topology, query), network, warningsOnly });
   }, [level, serverName, local.data, peers, topology, query, network, warningsOnly]);
@@ -76,16 +76,16 @@ function Canvas() {
   /** `event` is null for moves the code made (fitting, flying into a box): only a person's zoom changes level. */
   function onMoveEnd(event: unknown, viewport: Viewport) {
     if (!event || fitZoom.current === null) return;
-    if (paired && level === "server" && viewport.zoom < fitZoom.current * OUT_TO_CLUSTER) goTo("cluster");
-    else if (level === "cluster" && viewport.zoom > fitZoom.current * INTO_SERVER) goTo("server");
+    if (paired && level === "server" && viewport.zoom < fitZoom.current * OUT_TO_SERVERS) goTo("servers");
+    else if (level === "servers" && viewport.zoom > fitZoom.current * INTO_SERVER) goTo("server");
   }
 
   function onNodeClick(_: unknown, node: CardNode) {
     if (node.id === "self") { goTo("server"); return; }
     const next = node.data.selection;
     setSelection(next);
-    if (next.type === "group") {
-      setFocus(next.key);
+    if (next.type === "group" || node.type === "cluster") {
+      setFocus(next.type === "group" ? next.key : node.data.title);
       void flow.fitView({ nodes: [{ id: node.id }], padding: 0.15, duration: 400, maxZoom: 1.4 });
     }
   }
@@ -97,7 +97,7 @@ function Canvas() {
     <div className={styles.map}>
       <div className={styles.toolbar}>
         <nav className={styles.crumbs} aria-label="Map level">
-          {paired && <button type="button" className={styles.link} aria-current={level === "cluster" ? "page" : undefined} onClick={() => goTo("cluster")}>Cluster</button>}
+          {paired && <button type="button" className={styles.link} aria-current={level === "servers" ? "page" : undefined} onClick={() => goTo("servers")}>All servers</button>}
           {level === "server" && <>
             {paired && <ChevronRight size={12} aria-hidden />}
             <button type="button" className={styles.link} aria-current={focus ? undefined : "page"} onClick={() => { setFocus(null); setSelection(null); void fitAll(); }}>{serverName}</button>
@@ -141,7 +141,7 @@ function Canvas() {
           <span className={styles.keyHttps}>HTTPS</span>
           <span className={styles.keyWarn}>Plain HTTP, public TCP or published port</span>
           <span className={styles.keyDown}>Down</span>
-          <Hint>{paired ? "Click a box to zoom in; zoom out past the whole server to see the cluster." : "Click a box to zoom in."}</Hint>
+          <Hint>{paired ? "Click a box to zoom in; zoom out past the whole server to see your paired servers." : "Click a box to zoom in."}</Hint>
         </div>
       ) : (
         <Hint className="mt-2">Zoom in, or click this server, to go back to its map.</Hint>

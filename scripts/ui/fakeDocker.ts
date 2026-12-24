@@ -48,6 +48,7 @@ const NETWORKS: FakeNetwork[] = [
   { id: "n3".padEnd(64, "0"), name: "none", driver: "null", subnet: null, project: null, attached: [] },
   { id: "n4".padEnd(64, "0"), name: "stackport_default", driver: "bridge", subnet: "172.18.0.0/16", project: "stackport", attached: ["stackport", "stackport-nginx"] },
   { id: "n10".padEnd(64, "0"), name: "stackport-proxy", driver: "bridge", subnet: "172.30.0.0/16", project: null, attached: ["stackport-nginx", "1-shop-web-1", "2-shop-api-api-1", "4-blog-blog-1"] },
+  { id: "n11".padEnd(64, "0"), name: "stackport-group-production", driver: "bridge", subnet: "172.31.0.0/16", project: null, attached: ["1-shop-web-1", "2-shop-api-api-1"] },
   { id: "n5".padEnd(64, "0"), name: "1-shop_default", driver: "bridge", subnet: "172.19.0.0/16", project: "1-shop", attached: ["1-shop-web-1", "1-shop-db-1"] },
   { id: "n6".padEnd(64, "0"), name: "2-shop-api_default", driver: "bridge", subnet: "172.20.0.0/16", project: "2-shop-api", attached: ["2-shop-api-api-1"] },
   { id: "n7".padEnd(64, "0"), name: "3-shop-staging_default", driver: "bridge", subnet: "172.21.0.0/16", project: "3-shop-staging", attached: [] },
