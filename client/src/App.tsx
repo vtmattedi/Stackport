@@ -45,7 +45,7 @@ const HealthPage = lazy(() => import("./pages/server/HealthPage"));
 const ContainersPage = lazy(() => import("./pages/server/ContainersPage"));
 const StorageSection = lazy(() => import("./pages/server/StorageSection"));
 const NetworksSection = lazy(() => import("./pages/server/NetworksSection").then((module) => ({ default: module.NetworksSection })));
-const BackupsPage = lazy(() => import("./pages/server/backups/BackupsPage"));
+const BackupsPage = lazy(() => import("./pages/server/backup/BackupsPage"));
 const UpdatesPage = lazy(() => import("./pages/server/UpdatesPage"));
 
 const SettingsLayout = lazy(() => import("./pages/settings/SettingsLayout"));
