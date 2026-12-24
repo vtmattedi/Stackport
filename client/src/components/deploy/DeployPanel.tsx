@@ -56,12 +56,19 @@ export function DeployPanelProvider({ children }: { children: ReactNode }) {
   );
 }
 
+/** The review that starts a run of this kind again, or null when no review does. */
+function reviewFor(kind: string): "deploy" | "restart" | "rollback" | null {
+  if (kind === "restart" || kind === "rollback") return kind;
+  return ["deploy", "compose", "build", "recreate", "force-rebuild", "pull", "upload"].includes(kind) ? "deploy" : null;
+}
+
 const runningOn = (records: ActionSummary[], instanceId: number) => records.find((record) => record.key === `project:${instanceId}:repo`) ?? null;
 
 function DeployPanel({ request, open, onClose }: { request: DeployRequest; open: boolean; onClose: () => void }) {
   const live = useSystemSelector((snap) => snap.instances?.find((item) => item.id === request.instance.id) ?? null);
   const instance = live ?? request.instance;
   const running = runningOn(useRunningActionRecords(), instance.id);
+  const [mode, setMode] = useState(request.mode);
   const [starting, setStarting] = useState(false);
   const [followed, setFollowed] = useState<ActionSummary | null>(running);
   // A run that this panel started, or that was already going when it opened.
@@ -79,21 +86,22 @@ function DeployPanel({ request, open, onClose }: { request: DeployRequest; open:
     try { await run(); } finally { setStarting(false); }
   }
 
-  const title = { deploy: "Deploy", restart: "Restart", rollback: "Restore", follow: "Deploy" }[request.mode];
+  const title = { deploy: "Deploy", restart: "Restart", rollback: "Restore", follow: "Deploy" }[mode];
   if (followed) {
-    return <FollowPanel key={followed.id} action={followed} instance={instance} open={open} onClose={onClose} onRetry={() => setFollowed(null)} />;
+    const again = mode === "follow" ? reviewFor(followed.kind) : mode;
+    return <FollowPanel key={followed.id} action={followed} instance={instance} open={open} onClose={onClose} onRetry={again ? () => { setMode(again); setFollowed(null); } : undefined} />;
   }
-  if (request.mode === "follow") {
+  if (mode === "follow") {
     return <Panel open={open} onOpenChange={onClose} title={instance.name} footer={<Button type="button" onClick={onClose}>Close</Button>}><Prose>Nothing is running on this project now.</Prose></Panel>;
   }
   const props = { instance, open, onClose, starting, start, title: `${title} ${instance.name}` };
-  if (request.mode === "restart") return <ReviewRestart {...props} />;
-  if (request.mode === "rollback") return <ReviewRollback {...props} revision={request.revision} />;
+  if (mode === "restart") return <ReviewRestart {...props} />;
+  if (mode === "rollback") return <ReviewRollback {...props} revision={request.mode === "rollback" ? request.revision : undefined} />;
   return <ReviewDeploy {...props} />;
 }
 
 function FollowPanel({ action, instance, open, onClose, onRetry }: {
-  action: ActionSummary; instance: Instance; open: boolean; onClose: () => void; onRetry: () => void;
+  action: ActionSummary; instance: Instance; open: boolean; onClose: () => void; onRetry?: () => void;
 }) {
   const run = useRun(action, instance);
   const site = instance.domains?.[0];
@@ -108,7 +116,7 @@ function FollowPanel({ action, instance, open, onClose, onRetry }: {
       </> : <>
         <Button asChild variant="outline"><Link to={projectPath(instance, "logs")}>See the logs</Link></Button>
         <Button type="button" variant="outline" onClick={onClose}>Close</Button>
-        <Button type="button" onClick={onRetry}>Try again</Button>
+        {onRetry && <Button type="button" onClick={onRetry}>Try again</Button>}
       </>}>
       <RunView run={run} />
     </Panel>

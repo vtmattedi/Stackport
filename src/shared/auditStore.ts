@@ -32,10 +32,15 @@ export interface AuditResult {
 }
 
 const CAPACITY = 500;
-const DISK_READ_LIMIT = 1_000;
+const DISK_READ_LIMIT = 5_000;
+/** Reads and connections, written many times an hour. They have a share of their own so they cannot push out what was changed. */
+const ROUTINE = new Set([
+  "mcp.tool", "system.logs-stream-open", "system.logs-stream-close", "system.container-logs", "status-stream.connect", "status-stream.disconnect",
+]);
 const auditLogPath = path.join(config.logDir, "audit.log");
 const appLogPath = path.join(config.logDir, "app.log");
-const store: AuditEntry[] = [];
+const changes: AuditEntry[] = [];
+const routine: AuditEntry[] = [];
 let loadedFromDisk = false;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -100,28 +105,38 @@ function entryKey(entry: AuditEntry): string {
   return `${entry.ts}\0${entry.actor}\0${entry.action}\0${entry.target}\0${entry.result}`;
 }
 
+const bufferOf = (entry: AuditEntry): AuditEntry[] => (ROUTINE.has(entry.action) ? routine : changes);
+
+/** Everything kept, newest first. */
+function allEntries(): AuditEntry[] {
+  return [...changes, ...routine].sort((a, b) => b.ts.localeCompare(a.ts));
+}
+
 function loadFromDisk(): void {
   if (loadedFromDisk) return;
   loadedFromDisk = true;
 
   const entries = [...readJsonLines(auditLogPath, false), ...readJsonLines(appLogPath, true)];
-  const seen = new Set(store.map(entryKey));
+  const seen = new Set(allEntries().map(entryKey));
 
   for (const entry of entries) {
     const key = entryKey(entry);
     if (seen.has(key)) continue;
     seen.add(key);
-    store.push(entry);
+    bufferOf(entry).push(entry);
   }
 
-  store.sort((a, b) => b.ts.localeCompare(a.ts));
-  if (store.length > CAPACITY) store.length = CAPACITY;
+  for (const buffer of [changes, routine]) {
+    buffer.sort((a, b) => b.ts.localeCompare(a.ts));
+    if (buffer.length > CAPACITY) buffer.length = CAPACITY;
+  }
 }
 
 export function pushAuditEntry(entry: AuditEntry): void {
   loadFromDisk();
-  store.unshift(entry);
-  if (store.length > CAPACITY) store.length = CAPACITY;
+  const buffer = bufferOf(entry);
+  buffer.unshift(entry);
+  if (buffer.length > CAPACITY) buffer.length = CAPACITY;
 
   try {
     fs.mkdirSync(config.logDir, { recursive: true });
@@ -133,7 +148,7 @@ export function pushAuditEntry(entry: AuditEntry): void {
 
 export function getAuditEntries(limit = 100): readonly AuditEntry[] {
   loadFromDisk();
-  return store.slice(0, limit);
+  return allEntries().slice(0, limit);
 }
 
 function includesFilter(value: string, filter: string | undefined): boolean {
@@ -155,7 +170,7 @@ export function queryAuditEntries(query: AuditQuery = {}): AuditResult {
   const fromTime = parseTime(query.from);
   const toTime = parseTime(query.to);
   const terms = (query.q ?? "").toLowerCase().split(/\s+/).filter(Boolean);
-  const filtered = store.filter((entry) => {
+  const filtered = allEntries().filter((entry) => {
     const entryTime = Date.parse(entry.ts);
     return terms.every((term) => [entry.actor, entry.action, entry.target].some((field) => includesFilter(field, term))) &&
       includesFilter(entry.actor, query.actor) &&

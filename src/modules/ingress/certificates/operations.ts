@@ -49,6 +49,8 @@ interface RunResult {
   stderr: string;
   ok: boolean;
   notFound: boolean;
+  /** Exit code; null when it did not exit by itself. */
+  code: number | null;
 }
 
 const CERTBOT_IMAGE = "certbot/certbot";
@@ -108,7 +110,8 @@ async function run(cmd: string, args: string[], timeoutMs = 120_000): Promise<Ru
   return new Promise((resolve) => {
     execFile(cmd, args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
       const notFound = !!(err && (err as NodeJS.ErrnoException).code === "ENOENT");
-      resolve({ stdout, stderr, ok: !err, notFound });
+      const code = err ? (typeof err.code === "number" ? err.code : null) : 0;
+      resolve({ stdout, stderr, ok: !err, notFound, code });
     });
   });
 }
@@ -130,7 +133,8 @@ function parseOpenSslDate(value: string): string | null {
 }
 
 interface CertExistenceEntry {
-  exists: boolean;
+  /** Null when nginx could not be asked, which is not the same as having no certificate. */
+  exists: boolean | null;
   path: string;
 }
 
@@ -159,7 +163,9 @@ async function fetchCertExistence(): Promise<Map<string, CertExistenceEntry>> {
   const entries = await Promise.all(lists.domains.map(async (domain): Promise<[string, CertExistenceEntry]> => {
     const certPath = path.join(liveCertDir(domain), "fullchain.pem");
     const exists = await checkFileExists(certPath);
-    return [domain, { exists: exists.ok, path: certPath }];
+    // `test` says nothing when the file is not there; Docker explains itself when nginx is down.
+    const answered = exists.ok || (exists.code === 1 && !exists.stderr.trim());
+    return [domain, { exists: answered ? exists.ok : null, path: certPath }];
   }));
   return new Map(entries);
 }
@@ -236,6 +242,9 @@ export async function getCertbotStatus(): Promise<CertbotStatus> {
     const type = domainType(domain, lists.domainList, lists.subdomainList);
     const certPath = path.join(liveCertDir(domain), "fullchain.pem");
     const existenceEntry = existence.get(domain);
+    if (existenceEntry?.exists === null) {
+      return { domain, type, hasCertificate: false, status: "unknown", expiresAt: null, issuer: null, path: existenceEntry.path };
+    }
     if (!existenceEntry?.exists) {
       return { domain, type, hasCertificate: false, status: "missing", expiresAt: null, issuer: null, path: existenceEntry?.path ?? certPath };
     }

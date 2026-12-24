@@ -101,6 +101,12 @@ $narrow: 1300px;
     .commit, .usage { display: none; }
   }
 
+  // With the sidebar open there is no room for the address beside the name.
+  @media (max-width: 1000px) {
+    grid-template-columns: 34px minmax(0, 1fr) minmax(110px, 0.6fr) 128px;
+    .site { display: none; }
+  }
+
   @media (max-width: $phone) {
     grid-template-columns: 30px minmax(0, 1fr) auto 40px;
     gap: 0 12px;

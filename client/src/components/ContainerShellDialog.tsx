@@ -5,6 +5,7 @@ import "@xterm/xterm/css/xterm.css";
 import { Loader, SquareTerminal, X } from "lucide-react";
 import { Button } from "./ui/button";
 import { useContainerShell } from "../hooks/useContainerShell";
+import { useCloseWatcher } from "../hooks/useCloseWatcher";
 import { notify } from "../lib/notify";
 import { handleTerminalSelectionCopy } from "../lib/terminalSelection";
 import type { ContainerInfo } from "../api/types";
@@ -76,6 +77,7 @@ export function ContainerShellDialog({ container, onClose }: ContainerShellDialo
     shellRef.current.stop();
     onClose();
   };
+  useCloseWatcher(true, handleClose);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {

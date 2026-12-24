@@ -1,3 +1,4 @@
+import { isListedDeployment } from "./actionLabels";
 import type { ActivityItem } from "../api/types";
 
 const dayKey = (date: Date) => `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
@@ -43,9 +44,9 @@ const SERVER_PAGES: [RegExp, string][] = [
 export function activityLink(item: Pick<ActivityItem, "instanceId" | "kind" | "action">): string | null {
   if (item.instanceId !== null) {
     const { action } = item;
-    const tab = item.kind === "deploy" ? "/deployments"
+    const tab = item.kind === "deploy" ? (isListedDeployment(action) ? "/deployments" : "")
       : action.includes(".env-") ? "/variables"
-      : /\.(domain|tcp-exposure|ssl|certificate)|^ssl-/.test(action) ? "/domains" : "";
+      : /\.(domain|tcp-exposure|ssl|certificate)|^(ssl|domain)-/.test(action) ? "/domains" : "";
     return `/instances/${item.instanceId}${tab}`;
   }
   return SERVER_PAGES.find(([pattern]) => pattern.test(item.action))?.[1] ?? null;

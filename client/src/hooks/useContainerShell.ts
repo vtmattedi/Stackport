@@ -29,6 +29,9 @@ export function useContainerShell(opts: UseContainerShellOptions): UseContainerS
   const [status, setStatus] = useState<ContainerShellStatus>("idle");
   const sessionIdRef = useRef<string | null>(null);
 
+  // Raised whenever the current shell is given up, so one that is still being opened is closed on arrival.
+  const generationRef = useRef(0);
+
   const containerIdRef = useRef(opts.containerId);
   containerIdRef.current = opts.containerId;
   const onDataRef = useRef(opts.onData);
@@ -40,10 +43,13 @@ export function useContainerShell(opts: UseContainerShellOptions): UseContainerS
 
   const start = useCallback((cols: number, rows: number) => {
     setStatus("starting");
+    const generation = ++generationRef.current;
     const payload: ShellStartPayload = { containerId: containerIdRef.current, cols, rows };
     emitWithAck<ShellStartAck>("shell:start", payload)
       .then((result) => {
-        if (result.ok) {
+        if (generation !== generationRef.current) {
+          if (result.ok) emit("shell:stop", { sessionId: result.sessionId } satisfies ShellStopPayload);
+        } else if (result.ok) {
           sessionIdRef.current = result.sessionId;
           setStatus("open");
         } else {
@@ -52,10 +58,11 @@ export function useContainerShell(opts: UseContainerShellOptions): UseContainerS
         }
       })
       .catch((err: Error) => {
+        if (generation !== generationRef.current) return;
         setStatus("error");
         onErrorRef.current(err.message || "Failed to open shell");
       });
-  }, [emitWithAck]);
+  }, [emit, emitWithAck]);
 
   const write = useCallback((data: string) => {
     const sessionId = sessionIdRef.current;
@@ -86,6 +93,7 @@ export function useContainerShell(opts: UseContainerShellOptions): UseContainerS
     return () => {
       off<ShellDataEvent>("shell:data", handleData);
       off<ShellExitEvent>("shell:exit", handleExit);
+      generationRef.current++;
       const sessionId = sessionIdRef.current;
       if (sessionId) {
         emit("shell:stop", { sessionId } satisfies ShellStopPayload);

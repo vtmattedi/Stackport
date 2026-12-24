@@ -92,8 +92,8 @@ function Exceptions() {
     try {
       const preview = await api.getProjectComposePolicy(project.id).catch(() => null);
       if (!(await confirm({ title: `Enforce the Compose rules for ${project.name}?`, description: "From the next deploy on, a Compose file that breaks the rules stops the deploy instead of only warning.", body: <p className="text-sm wrap-anywhere">{composeReview(preview)}</p>, confirmLabel: "Enforce" }))) return;
-      const { composePolicyEnforced } = await api.setProjectComposePolicyEnforcement(project.id, true);
-      cache.setQueryData<{ projects: ProjectEnforcement[] }>(ENFORCEMENT_KEY, (current) => ({ projects: (current?.projects ?? projects).map((item) => item.id === project.id ? { ...item, composePolicyEnforced } : item) }));
+      const { composePolicyEnforced } = await api.setProjectComposePolicyEnforcement(project.projectId, true);
+      cache.setQueryData<{ projects: ProjectEnforcement[] }>(ENFORCEMENT_KEY, (current) => ({ projects: (current?.projects ?? projects).map((item) => item.projectId === project.projectId ? { ...item, composePolicyEnforced } : item) }));
       void cache.invalidateQueries({ queryKey: queryKeys.project(project.id) });
       void cache.invalidateQueries({ queryKey: queryKeys.projects });
       notify.success(`The rules are enforced for ${project.name}.`);
@@ -109,7 +109,7 @@ function Exceptions() {
           const lacks = missing(project).join(", ");
           return (
             <li key={project.id} className={parts.row}>
-              <span><Link to={`/projects/${project.id}/settings#protections`} aria-label={`Open the protections of ${project.name}`}>{project.name}</Link></span>
+              <span><Link to={`/instances/${project.id}/settings#protections`} aria-label={`Open the protections of ${project.name}`}>{project.name}</Link></span>
               <span>{lacks ? lacks.charAt(0).toUpperCase() + lacks.slice(1) : "Fully protected"}</span>
               <span className={parts.tools}>{!project.composePolicyEnforced && <Button type="button" variant="outline" size="sm" disabled={busy !== null} aria-label={`Enforce the Compose rules for ${project.name}`} onClick={() => void enforce(project)}>{busy === project.id && <Loader size={14} className="spin" />}Enforce rules</Button>}</span>
             </li>

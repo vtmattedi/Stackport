@@ -59,7 +59,7 @@ export function RemovalSection() {
   async function removeProject() {
     if (await confirm({
       title: `Delete ${project.name}${several ? ` and its ${siblings.length} instances` : ""}?`,
-      description: "Its settings, variables, hostnames and history leave Stackport. Containers that are running keep running, so stop it first to take them down. Its files and volumes stay on the server.",
+      description: `Stops ${several ? "every instance" : "it"} and deletes the containers, the volumes with all their data, the files, hostnames, variables and history. External volumes stay. This cannot be undone.`,
       confirmLabel: "Delete the project", destructive: true, requireText: project.name,
     })) await remove(() => api.deleteProject(project.id), project.name, "/projects");
   }
@@ -80,7 +80,7 @@ export function RemovalSection() {
         </ActionRow>}
       </SettingsCard>
       <SettingsCard scope="project">
-        <ActionRow title="Delete the project" hint={several ? "With every instance it has." : "It leaves Stackport. Stop it first: containers that are running keep running."}>
+        <ActionRow title="Delete the project" hint={several ? "With every instance it has, and all their data." : "With its containers, files and all its data."}>
           <Button type="button" variant="destructive" disabled={deleting || !!running} onClick={() => void removeProject()}>{deleting && <Loader size={14} className="spin" />}Delete project</Button>
         </ActionRow>
       </SettingsCard>

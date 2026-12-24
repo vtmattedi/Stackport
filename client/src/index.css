@@ -667,6 +667,8 @@ tr:last-child td { border-bottom: none; }
 }
 
 [data-sonner-toast] {
+  /* An open dialog turns the pointer off for the rest of the page. */
+  pointer-events: auto;
   border-radius: var(--radius) !important;
   border: 1px solid var(--border) !important;
   background: var(--popover) !important;

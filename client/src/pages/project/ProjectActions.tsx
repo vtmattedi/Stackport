@@ -39,6 +39,7 @@ export function ProjectActions() {
       setInstance(instance.paused ? await api.resumeProject(instance.id) : await api.pauseProject(instance.id));
       notify.success(`${instance.name} is ${instance.paused ? "running again" : "paused"}.`);
       refreshSystem();
+      refreshProjects();
     }, instance.paused ? "Could not resume it" : "Could not pause it");
   }
 

@@ -57,6 +57,8 @@ export function CommandPalette() {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "k") {
         event.preventDefault();
+        // It would open behind a question that waits for an answer.
+        if (document.querySelector(".confirm-backdrop")) return;
         if (open) setOpen(false);
         else show(document.activeElement instanceof HTMLElement ? document.activeElement : null);
       }

@@ -8,6 +8,8 @@ test("pages that moved resolve to where they live now", () => {
   const moved: [string, string][] = [
     ["/home", "/overview"],
     ["/logs", "/activity"],
+    ["/logs?actor=admin&range=7d", "/activity?q=admin"],
+    ["/settings/encryption", "/settings/account?view=encryption"],
     ["/fleet", "/settings/servers"],
     ["/host", "/server/health"],
     ["/host/docker", "/server/containers"],

@@ -1,6 +1,7 @@
 import fs from "fs";
 import os from "os";
 import path from "path";
+import { pathToFileURL } from "url";
 import { createServer, type Server } from "http";
 import bcrypt from "bcryptjs";
 
@@ -36,7 +37,10 @@ export async function startHarness(): Promise<Harness> {
   set("ADMIN_PASSWORD_HASH", bcrypt.hashSync(HARNESS_PASSWORD, 10));
 
   // Docker, Nginx and Certbot answer from fixtures (scripts/ui/fakeDocker.ts) unless UI_HARNESS_DOCKER=real.
-  const { installFakeDocker } = await import("./fakeDocker");
+  const { installFakeDocker, useFixtures } = await import("./fakeDocker");
+  const file = process.env["UI_HARNESS_FIXTURES"];
+  const fixtures = file ? ((await import(pathToFileURL(path.resolve(file)).href)) as { fixtures: import("./fakeDocker").Fixtures }).fixtures : null;
+  if (fixtures) useFixtures(fixtures);
   installFakeDocker();
 
   // The app reads its configuration when it is first imported, so it is imported only now.
@@ -46,10 +50,10 @@ export async function startHarness(): Promise<Harness> {
   const { SocketManager } = await import("../../src/transports/socket/manager");
 
   initializeDatabase();
-  // Host > Power shows its reboot form when the host side is installed: this stands in for it (nothing here can reboot anything).
+  // Server > Updates and power shows its reboot form when the host side is installed: this stands in for it (nothing here can reboot anything).
   fs.mkdirSync(path.join(dir, "power-state"), { recursive: true });
   fs.writeFileSync(path.join(dir, "power-state", "ready"), "");
-  await seed();
+  await (fixtures ? fixtures.seed((module) => import(`../../src/${module}`) as Promise<Record<string, unknown>>) : seed());
 
   // A page load is about 11 API requests and a screenshot run loads many pages from one address, so the global limit would answer 429 part way.
   const { globalLimiter } = await import("../../src/application/http/rateLimiter");

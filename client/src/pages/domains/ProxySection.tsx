@@ -200,8 +200,10 @@ export function ProxySection() {
         <div className={styles.file}>
           <p><span className="mono">{doc?.path ?? ""}</span>{doc?.updatedAt && <> Changed {formatShortDateTime(doc.updatedAt)}.</>}</p>
           {loadingDoc ? <p><Loader size={14} className="spin inline" /> Loading…</p>
-            : docResult && !docResult.ok ? <p role="alert" className="text-destructive">{docResult.output}</p>
-            : doc?.editable ? <NginxCode value={docDraft} mode="editable" onChange={setDocDraft} /> : <NginxCode value={docDraft} mode="view" />}
+            : <>
+              {docResult && !docResult.ok && <p role="alert" className="text-destructive">{docResult.output}</p>}
+              {doc && (doc.editable ? <NginxCode value={docDraft} mode="editable" onChange={(next) => { setDocDraft(next); setDocResult(null); }} /> : <NginxCode value={docDraft} mode="view" />)}
+            </>}
         </div>
       </section>
 
@@ -209,7 +211,7 @@ export function ProxySection() {
         <summary>Where the files are on the server</summary>
         <dl>{facts.map(([name, value]) => <div key={name}><dt>{name}</dt><dd className="mono">{value}</dd></div>)}</dl>
       </details>}
-      <SaveBar shown={dirty} saving={savingDoc} saveLabel="Save and apply" disabled={working} onSave={() => void saveTemplate()} onDiscard={() => setDocDraft(doc?.content ?? "")} />
+      <SaveBar shown={dirty} saving={savingDoc} saveLabel="Save and apply" disabled={working} onSave={() => void saveTemplate()} onDiscard={() => { setDocDraft(doc?.content ?? ""); setDocResult(null); }} />
     </>
   );
 }

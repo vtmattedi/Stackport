@@ -62,6 +62,9 @@ function MapView({ topology, nginx, all, filter }: { topology: Topology; nginx: 
   const lit = useMemo(() => litWays(blocks, nginx?.id ?? null, pointed ?? selection), [blocks, nginx, pointed, selection]);
   const tones = new Map(blocks.flatMap(({ projects }) => projects.flatMap(({ ways }) => ways.map((way) => [way.key, way] as const))));
 
+  // The gate says what the server lets in, whatever the filter shows.
+  const openPorts = new Set(all.flatMap(({ projects }) => projects.flatMap(({ ways }) => ways.filter(({ kind }) => kind !== "hostname").map(({ key }) => key)))).size;
+
   const point = (target: Selection) => ({
     onPointerEnter: (event: React.PointerEvent) => { if (event.pointerType === "mouse") setPointed(target); },
     onPointerLeave: () => setPointed(null),
@@ -95,7 +98,7 @@ function MapView({ topology, nginx, all, filter }: { topology: Topology; nginx: 
         <div className={styles.top}>
           <div className={styles.gates}>
             <button type="button" className={styles.gate} data-internet data-measure {...point({ type: "internet" })}>
-              <Globe size={22} aria-hidden="true" /><span><strong>Internet</strong><small>{plural(topology.routes.length, "hostname")}, {plural(new Set([...tones.values()].filter(({ kind }) => kind !== "hostname")).size, "open port")}</small></span>
+              <Globe size={22} aria-hidden="true" /><span><strong>Internet</strong><small>{plural(topology.routes.length, "hostname")}, {plural(openPorts, "open port")}</small></span>
             </button>
             <button type="button" className={styles.gate} data-nginx data-measure data-tone={up ? undefined : "error"} {...point(nginx ? { type: "container", id: nginx.id } : { type: "internet" })}>
               <Server size={20} aria-hidden="true" /><span><strong>nginx</strong><small>{up ? ports.length ? `Listening on ${ports.join(" and ")}` : "No public port" : nginx ? `Not running (${nginx.state})` : "Not running"}</small></span>

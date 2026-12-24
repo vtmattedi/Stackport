@@ -36,5 +36,6 @@ test("the overview lists every project with its flags, the least protected first
   const freshEntry = list.find((p) => p.id === fresh);
   assert.deepEqual(oldEntry && { c: oldEntry.composePolicyEnforced, v: oldEntry.volumesManaged, h: oldEntry.hardenedDefaults }, { c: false, v: false, h: false });
   assert.deepEqual(freshEntry && { c: freshEntry.composePolicyEnforced, v: freshEntry.volumesManaged, h: freshEntry.hardenedDefaults }, { c: true, v: true, h: true });
+  assert.equal(oldEntry?.projectId, getInstance(old)?.projectId);
   assert.ok(list.indexOf(oldEntry!) < list.indexOf(freshEntry!));
 });

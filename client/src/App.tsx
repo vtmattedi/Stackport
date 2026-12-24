@@ -81,7 +81,7 @@ function MovedSetting() {
 function PrivateLayout() {
   const location = useLocation();
   // The page that needed a sign-in (the OAuth consent page, above all) is remembered so Login can return to it.
-  if (!isAuthenticated()) return <Navigate to={`/?next=${encodeURIComponent(location.pathname + location.search)}`} replace />;
+  if (!isAuthenticated()) return <Navigate to={`/?next=${encodeURIComponent(location.pathname + location.search + location.hash)}`} replace />;
   return (
     <SystemProvider>
       <GlobalRealtime />
@@ -166,7 +166,7 @@ function AppRoutes() {
           </Route>
         </Routes>
         {/* Beside the sidebar on a desktop: the corner on the right belongs to panels and their buttons. */}
-        <Toaster position={phone ? "top-center" : "bottom-left"} offset={{ bottom: 20, left: 260 }} mobileOffset={{ top: "calc(64px + env(safe-area-inset-top))" }} />
+        <Toaster position={phone ? "top-center" : "bottom-left"} offset={phone ? { top: "calc(64px + env(safe-area-inset-top))" } : { bottom: 20, left: 260 }} mobileOffset={{ top: "calc(64px + env(safe-area-inset-top))" }} />
       </UnsavedChangesProvider>
     </ConfirmProvider>
   );

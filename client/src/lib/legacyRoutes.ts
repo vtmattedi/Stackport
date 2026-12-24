@@ -9,7 +9,13 @@ type Rule = string | ((params: URLSearchParams) => string);
 
 const RULES: Record<string, Rule> = {
   "/home": "/overview",
-  "/logs": "/activity",
+  "/logs": (params) => {
+    // Its separate fields became one search.
+    const words = [params.get("q"), params.get("target"), params.get("actor"), params.get("action")].find(Boolean);
+    for (const name of ["target", "actor", "action", "range", "page", "pageSize"]) params.delete(name);
+    if (words) params.set("q", words);
+    return "/activity";
+  },
   "/fleet": "/settings/servers",
   "/credentials": "/settings/credentials",
   "/integrations": "/settings/credentials",
@@ -68,7 +74,7 @@ const RULES: Record<string, Rule> = {
   "/settings/backup": "/server/backups",
   "/settings/storage": "/server/storage",
   "/settings/maintenance": "/server/storage",
-  "/settings/encryption": "/settings/account",
+  "/settings/encryption": "/settings/account?view=encryption",
 };
 
 /** The current address of a page that moved, or null when the path was never one of ours. */

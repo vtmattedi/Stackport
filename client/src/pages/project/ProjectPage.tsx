@@ -1,8 +1,9 @@
-import { lazy, Suspense, useMemo, type ReactNode } from "react";
+import { lazy, Suspense, useMemo, useState, type ReactNode } from "react";
 import { ExternalLink, Loader } from "lucide-react";
 import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router-dom";
 import type { Instance, ProjectView } from "../../api/types";
 import { ProjectGlyph } from "../../components/ProjectGlyph";
+import { RunLog } from "../../components/RunLog";
 import { LinkTabs } from "../../components/SubShell";
 import { TimeAgo } from "../../components/TimeAgo";
 import { useDeployPanel } from "../../components/deploy/DeployPanel";
@@ -10,7 +11,7 @@ import { Alert, AlertDescription } from "../../components/ui/alert";
 import { Button } from "../../components/ui/button";
 import { jsonEqual, useSystemSelector } from "../../context/SystemContext";
 import { useLocalTelemetry } from "../../hooks/useLocalTelemetry";
-import { actionLabel } from "../../lib/actionLabels";
+import { actionLabel, isListedDeployment } from "../../lib/actionLabels";
 import { formatEta } from "../../lib/format";
 import { PROJECT_TABS, projectPath, resolveProjectTab, type ProjectTab } from "../../lib/projectRoutes";
 import { explainProjectStatus, findProjectStack, projectStatusLabel } from "../../lib/projectStatus";
@@ -117,6 +118,7 @@ function Header() {
 /** One line for what is happening to this project now, or for a last run that went wrong. */
 function RunStrip() {
   const { instance, running, path } = useProjectPage();
+  const [shown, setShown] = useState<string | null>(null);
   const { last } = useProjectRepoAction(instance.id, true);
   const openPanel = useDeployPanel();
   if (running) {
@@ -131,9 +133,13 @@ function RunStrip() {
   }
   if (!last || last.ok !== false || last.meta?.["cancelledByUser"] === true) return null;
   return (
-    <div className={styles.strip} data-tone="bad">
-      <span>{actionLabel(last.kind)} failed <TimeAgo ts={last.completedAt} /></span>
-      <Button asChild variant="outline" size="sm"><Link to={path("deployments")}>See why</Link></Button>
-    </div>
+    <>
+      <div className={styles.strip} data-tone="bad">
+        <span>{actionLabel(last.kind)} failed <TimeAgo ts={last.completedAt} /></span>
+        {isListedDeployment(last.kind) ? <Button asChild variant="outline" size="sm"><Link to={path("deployments")}>See why</Link></Button>
+          : <Button type="button" variant="outline" size="sm" aria-expanded={shown === last.id} onClick={() => setShown(shown === last.id ? null : last.id)}>{shown === last.id ? "Hide" : "See why"}</Button>}
+      </div>
+      {shown === last.id && <RunLog id={last.id} failed />}
+    </>
   );
 }

@@ -80,7 +80,7 @@ Stackport monitors Docker-root storage pressure (`src/modules/maintenance/storag
 
 - A background monitor checks periodically (10 minutes by default). At warning or critical pressure it attempts to clear **Docker build cache only** and records the result. It does not prune project volumes.
 - Before a build-invoking command, a **critical** free-space result triggers a build-cache prune and a second check. If pressure remains critical, the build is refused with a diagnostic rather than running the host out of disk.
-- Host → Docker exposes storage status and an operator-triggered build-cache cleanup. General image, container or volume reclamation is **not** implied by the automatic build-cache guard.
+- Server > Storage exposes storage status and an operator-triggered build-cache cleanup. General image, container or volume reclamation is **not** implied by the automatic build-cache guard.
 
 Certificate renewal is separate: `src/modules/ingress/certificates/renewal.ts` runs the daily Certbot renewal sweep and reloads Nginx when appropriate.
 
@@ -144,7 +144,7 @@ installs and updates by tag and commit.
 Custom branch installations continue to use their configured branch.
 
 Promotion is not a fleet rollout: running installations update only when
-the operator invokes `stackport update` or reviews a version under Host → Maintenance.
+the operator invokes `stackport update` or reviews a version under Server > Updates and power.
 The updater backs up the Stackport database before switching versions,
 checks the replacement's health, and rolls back to the previous recorded
 version on failure. Managed projects are not updated by this operation.
@@ -342,13 +342,13 @@ The application checkout (`/var/lib/stackport/app`) is disposable and rebuildabl
 
 Every action (deploys, pulls, rollbacks, stops, SSL issuance, nginx applies, certbot runs, Docker prunes) goes through one runner, `src/modules/actions/registry.ts`, which allows one action per slot (a project's build/deploy slot, each domain's SSL slot, nginx, ...).
 
-- **History:** each run is a row in the `actions` table: kind, project, status (`running`, `success`, `failed`, `cancelled`, `interrupted`), who or what triggered it, the commit and branch for deploy-type actions, and start and end times. Rows still `running` when Stackport starts are marked `interrupted`: their processes died with the previous Stackport process. This table is also the deploy log behind Insights and "Recent deploys", replacing `project_deploys` (whose rows were copied in once; the table is kept, unwritten, for `stackport rollback`).
+- **History:** each run is a row in the `actions` table: kind, project, status (`running`, `success`, `failed`, `cancelled`, `interrupted`), who or what triggered it, the commit and branch for deploy-type actions, and start and end times. Rows still `running` when Stackport starts are marked `interrupted`: their processes died with the previous Stackport process. This table is also the deploy log behind Activity and each project's Deployments tab, replacing `project_deploys` (whose rows were copied in once; the table is kept, unwritten, for `stackport rollback`).
 - **Output:** numbered chunks, sent every 100 ms to clients that attach over the socket (`action:attach {id, fromSeq}` replays and then streams), and appended to `<LOG_DIR>/actions/<id>.log`. Actions that don't stream (nginx, certbot, SSL, prune) store their final output. `GET /api/actions/:id/log` returns a stored log; `GET /api/actions/running` lists running actions.
 
 **What is stored, and for how long.** Build output often prints environment values, so:
 
 - **Masking:** before output is streamed or written, every stored credential and the project's managed env values (6 characters or longer) are replaced with `***`. A trailing partial line is held back up to a second so a value split across two writes is still caught. Secrets an app prints that Stackport doesn't manage are not masked.
-- **Retention:** a log file is kept for the newest 20 runs per slot and never longer than 30 days; action rows (no output) are kept 180 days for Insights. Retention runs after every action and at startup.
+- **Retention:** a log file is kept for the newest 20 runs per slot and never longer than 30 days; action rows (no output) are kept 180 days for Activity. Retention runs after every action and at startup.
 - **Deletion:** a project's log files are deleted when the project is deleted, after a successful Stop & Delete Data, and on request (`DELETE /api/projects/:id/action-logs`, the Clear logs button).
 - **Permissions:** the directory is `0700` and each file `0600`, owned by the app user.
 
@@ -356,6 +356,6 @@ Every action (deploys, pulls, rollbacks, stops, SSL issuance, nginx applies, cer
 
 Traffic uses authenticated `/api/metrics/nginx` and `/api/metrics/nginx/requests` endpoints to read `docker logs stackport-nginx`. Generated access logs include host, user agent and request duration for domain filters, health-check exclusion and response-time statistics. No host log mount or sudo is needed.
 
-Docker retains three rotated 10 MB files. Traffic reads at most 20,000 recent lines and a bounded byte window; selected periods filter retained history and do not guarantee archival coverage. Each traffic response includes `coverage` (the oldest entry read, whether the line or byte cap cut the read short, and any Clear cutoff), and Insights says so whenever the data doesn't span the whole selected period. Container recreation starts new log history. Clearing Traffic stores a persistent cutoff without deleting Docker logs. Custom templates must preserve the `stackport` access-log format and stdout destination.
+Docker retains three rotated 10 MB files. Traffic reads at most 20,000 recent lines and a bounded byte window; selected periods filter retained history and do not guarantee archival coverage. Each traffic response includes `coverage` (the oldest entry read, whether the line or byte cap cut the read short, and any Clear cutoff), and Traffic says so whenever the data doesn't span the whole selected period. Container recreation starts new log history. Clearing Traffic stores a persistent cutoff without deleting Docker logs. Custom templates must preserve the `stackport` access-log format and stdout destination.
 
 Host installation and runtime-switch write APIs are removed. Nginx config/template, reload, certificate actions and Docker log APIs remain authenticated and operate on Docker containers.

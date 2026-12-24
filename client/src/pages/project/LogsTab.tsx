@@ -17,6 +17,8 @@ const KEEP = 3000;
 const FLUSH_MS = 150;
 /** The server allows a few more streams than this per person. */
 const MAX_STREAMS = 8;
+/** Before asking again after the server refused, usually because another tab holds the streams. */
+const RETRY_MS = 5_000;
 const AS_BUTTONS = 6;
 const COLOURS = ["#9a9dff", "#5fb7e8", "#4fbfb3", "#c28cf0", "#e9b44c", "#f29bb6"];
 
@@ -78,6 +80,7 @@ export default function LogsTab() {
     URL.revokeObjectURL(link.href);
   }
 
+  const refused = followed.filter((item) => status[item.id] === "error");
   const live = followed.some((item) => status[item.id] === "open");
   const colour = (name: string) => COLOURS[services.indexOf(name) % COLOURS.length];
 
@@ -112,6 +115,7 @@ export default function LogsTab() {
         </div>
         {!atEnd && visible.length > 0 && <Button type="button" size="sm" className={styles.toEnd} onClick={() => setAtEnd(true)}><ArrowDown size={14} />Newest</Button>}
       </div>
+      {refused.length > 0 && <p className={cn("muted-text", styles.capped)} role="status">No lines from {[...new Set(refused.map((item) => item.service ?? item.name))].join(", ")}: {failure} Trying again.</p>}
       {containers.length > MAX_STREAMS && !service && <p className={cn("muted-text", styles.capped)}>Showing the first {MAX_STREAMS} of {containers.length} containers. Choose one to see the others.</p>}
     </div>
   );
@@ -130,18 +134,30 @@ function Stream({ containerId, running, service, nextId, onLines, onStatus, onFa
 }) {
   const read = useRef(createLogReader(service, nextId));
   const { connected } = useSocket();
-  // Opening a stream again sends the last lines again; the ones already shown are left out.
+  // Opening a stream again sends the last lines again; the ones already shown are left out. Only then: errors and
+  // normal output come over separate pipes, so within one stream an older line can follow a newer one.
   const newest = useRef("");
+  const shownUntil = useRef("");
   const receive = (chunk: string) => {
-    const fresh = read.current(chunk).filter((line) => line.at === null || line.at > newest.current);
+    const fresh = read.current(chunk).filter((line) => line.at === null || line.at > shownUntil.current);
     for (const line of fresh) if (line.at && line.at > newest.current) newest.current = line.at;
     onLines(fresh);
   };
   const { status, start } = useContainerLogStream({
     containerId, onData: receive, onExit: () => {}, onError: onFailure,
   });
+  const open = useCallback(() => {
+    read.current = createLogReader(service, nextId);
+    shownUntil.current = newest.current;
+    start();
+  }, [service, nextId, start]);
   // After a lost connection, and when a stopped container runs again.
-  useEffect(() => { if (connected) start(); }, [connected, running, start]);
+  useEffect(() => { if (connected) open(); }, [connected, running, open]);
+  useEffect(() => {
+    if (status !== "error" || !connected) return;
+    const timer = window.setTimeout(open, RETRY_MS);
+    return () => window.clearTimeout(timer);
+  }, [status, connected, open]);
   useEffect(() => { onStatus(containerId, status); }, [containerId, status, onStatus]);
   return null;
 }

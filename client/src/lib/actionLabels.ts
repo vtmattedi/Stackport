@@ -32,3 +32,8 @@ const CANCELABLE_PROJECT_ACTIONS = new Set(["build", "deploy", "pull", "compose"
 export function isCancelableProjectAction(kind: string): boolean {
   return CANCELABLE_PROJECT_ACTIONS.has(kind);
 }
+
+/** Runs that a project's Deployments tab lists. The others leave their output only with the run itself. */
+export function isListedDeployment(kind: string): boolean {
+  return ["deploy", "rollback", "recreate", "force-rebuild", "compose", "upload"].includes(kind);
+}

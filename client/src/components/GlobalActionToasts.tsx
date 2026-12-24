@@ -5,7 +5,7 @@ import type { ActionSummary } from "../api/types";
 import { actionTracker } from "../context/ActionTracker";
 import { jsonEqual, useSystemSelector } from "../context/SystemContext";
 import { usePhone } from "../hooks/useMediaQuery";
-import { actionLabel, isCancelableProjectAction } from "../lib/actionLabels";
+import { actionLabel, isCancelableProjectAction, isListedDeployment } from "../lib/actionLabels";
 import { failureLines } from "../lib/deploySteps";
 import { followedRun, onFollowedRunChange } from "../lib/followedRun";
 import { truncateLabel } from "../lib/format";
@@ -107,7 +107,7 @@ export function GlobalActionToasts() {
       else if (record.ok) notify.success(`${title} done.`, { id: toastId, action: undefined });
       else notify.error(new Error(`${title} failed`), `${title} failed`, {
         id: toastId, description: await failureMessage(record, actionLabel(record.kind)),
-        action: record.projectId === undefined ? undefined : { label: "See why", onClick: () => void navigate.current(`/instances/${record.projectId}/deployments`) },
+        action: record.projectId === undefined ? undefined : { label: "See why", onClick: () => void navigate.current(`/instances/${record.projectId}${isListedDeployment(record.kind) ? "/deployments" : ""}`) },
       });
     };
 

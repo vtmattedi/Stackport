@@ -7,6 +7,7 @@ import util from "util";
  * `child_process.execFile` inside the harness process only, before the app is imported. Commands it does not know answer "not found",
  * including the network commands (the Networks page is built from them).
  *
+ * UI_HARNESS_FIXTURES names a module with other demo data (see `Fixtures`); the public site takes its screenshots with one.
  * UI_HARNESS_DOCKER=real turns it off and shows whatever the machine's own Docker has.
  */
 
@@ -16,7 +17,7 @@ interface Answer { out?: string; err?: string; fail?: boolean }
 const DAY = 24 * 60 * 60 * 1000;
 const label = (project: string, service: string): string => `com.docker.compose.project=${project},com.docker.compose.service=${service}`;
 
-interface FakeContainer { id: string; name: string; image: string; state: "running" | "exited"; status: string; ports: string; project: string | null; service: string; cpu: string; mem: string; memPct: string }
+export interface FakeContainer { id: string; name: string; image: string; state: "running" | "exited"; status: string; ports: string; project: string | null; service: string; cpu: string; mem: string; memPct: string; /** Ports the image declares, such as `3000/tcp`. */ exposed?: string[] }
 
 const CONTAINERS: FakeContainer[] = [
   { id: "a1b2c3d4e5f6", name: "stackport", image: "stackport:1.3.10", state: "running", status: "Up 3 days (healthy)", ports: "127.0.0.1:3000->3000/tcp", project: "stackport", service: "stackport", cpu: "0.4%", mem: "182MiB / 3.8GiB", memPct: "4.6%" },
@@ -41,7 +42,7 @@ const STACKS = [
 /** days until expiry per hostname the harness seeds; absent means no certificate yet. */
 const CERT_DAYS: Record<string, number> = { "shop.example.com": 61, "shop-api.example.com": 12, "shop-staging.example.com": -3 };
 
-interface FakeNetwork { id: string; name: string; driver: string; subnet: string | null; project: string | null; attached: string[] }
+export interface FakeNetwork { id: string; name: string; driver: string; subnet: string | null; project: string | null; attached: string[] }
 const NETWORKS: FakeNetwork[] = [
   { id: "n1".padEnd(64, "0"), name: "bridge", driver: "bridge", subnet: "172.17.0.0/16", project: null, attached: [] },
   { id: "n2".padEnd(64, "0"), name: "host", driver: "host", subnet: null, project: null, attached: [] },
@@ -65,13 +66,37 @@ function inspected(c: FakeContainer): unknown {
     Id: c.id, Name: `/${c.name}`, Image: c.image, State: c.state, Health: c.status.includes("healthy") ? "healthy" : null,
     Compose: c.project ?? "", Service: c.service, Managed: c.name.startsWith("stackport-tcp-") ? "tcp-exposure" : "", NetworkMode: "bridge",
     Networks: Object.fromEntries(on.map((n) => [n.name, { IPAddress: n.subnet!.replace("0.0/16", `0.${n.attached.indexOf(c.name) + 2}`), Aliases: [c.service].filter(Boolean) }])),
-    Ports: c.state === "running" ? ports : {}, Exposed: {},
+    Ports: c.state === "running" ? ports : {}, Exposed: Object.fromEntries((c.exposed ?? []).map((port) => [port, {}])),
   };
+}
+
+/** Demo data that takes the place of the fixtures above. `answer` is asked first: undefined leaves the command to the fixtures. */
+export interface Fixtures {
+  containers: FakeContainer[];
+  stacks: typeof STACKS;
+  networks: FakeNetwork[];
+  certDays: Record<string, number>;
+  answer?(cmd: string, args: string[]): Answer | undefined;
+  /** Fills the database, instead of the harness's own projects. `load` imports one of the app's modules, such as `config/database`. */
+  seed(load: (module: string) => Promise<Record<string, unknown>>): Promise<void>;
+}
+
+let custom: Fixtures["answer"];
+
+export function useFixtures(fixtures: Fixtures): void {
+  CONTAINERS.splice(0, CONTAINERS.length, ...fixtures.containers);
+  STACKS.splice(0, STACKS.length, ...fixtures.stacks);
+  NETWORKS.splice(0, NETWORKS.length, ...fixtures.networks);
+  for (const name of Object.keys(CERT_DAYS)) delete CERT_DAYS[name];
+  Object.assign(CERT_DAYS, fixtures.certDays);
+  custom = fixtures.answer;
 }
 
 const ndjson = (rows: unknown[]): string => rows.map((row) => JSON.stringify(row)).join("\n");
 
 function answer(cmd: string, args: string[]): Answer | null {
+  const own = custom?.(cmd, args);
+  if (own) return own;
   if (cmd === "openssl") {
     const file = args[args.indexOf("-in") + 1] ?? "";
     const domain = /live\/([^/]+)\//.exec(file.replace(/\\/g, "/"))?.[1] ?? "";
